@@ -44,7 +44,10 @@ def floor_pics(root):
         if m:
             n = int(m[1])
             t = [float(v) for v in re.findall(r'-?[\d.]+', g.get('transform') or '')[:2]] or [0, 0]
-            out[n] = (g.find(f".//*[@id='{n}-pic']"), t)
+            # the floor art is "<n>-pic", or (Bank 2F since the Nov 2026 file) the
+            # group's own first image under another id
+            pic = g.find(f".//*[@id='{n}-pic']")
+            out[n] = (pic if pic is not None else g.find('{http://www.w3.org/2000/svg}image'), t)
     return out
 
 
