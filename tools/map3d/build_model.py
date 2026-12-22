@@ -129,6 +129,19 @@ def floor_masks(d, n):
         c, _ = cv2.findContours((lab[y:y + h, x:x + w] == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         hull = cv2.contourArea(cv2.convexHull(max(c, key=cv2.contourArea)))
         keep[i] = hull > 0 and area / hull > 0.93 and area / float(w * h) > 0.6
+    # light glare on the floor photo is a bright spot fading into bright floor;
+    # a real pillar or wall stub has a clearly darker floor right around it
+    for i in np.nonzero(keep)[0]:
+        x, y, w, h, area = st[i]
+        if area > 6000:
+            continue
+        x0, y0 = max(x - 8, 0), max(y - 8, 0)
+        b = (lab[y0:y + h + 8, x0:x + w + 8] == i).astype(np.uint8)
+        ring = (cv2.dilate(b, k(9)) & (1 - cv2.dilate(b, k(3)))).astype(bool)
+        ring &= (a[y0:y + h + 8, x0:x + w + 8] > 200) & (white[y0:y + h + 8, x0:x + w + 8] == 0)
+        if ring.any():
+            g = np.median(mn[y0:y + h + 8, x0:x + w + 8][ring])
+            keep[i] = not (185 <= g < 250)
     walls = keep[lab].astype(np.uint8)
     lay = lambda l: rgba(os.path.join(d, f'f{n}-{l}.png'))[..., 3] > 60
     soft = cv2.dilate(lay('bw').astype(np.uint8), k(5))
