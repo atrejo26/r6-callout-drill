@@ -1093,7 +1093,7 @@ def main(work, mid, svg=None, hd=False):
             return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
         tex = f'floor{n}.webp'
         cloths = [dict(c) for c in extra.get('cloths', [])]
-        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, i[0] in tilt.ROUND) for i in extra.get('items', [])])
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, None if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])])
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])

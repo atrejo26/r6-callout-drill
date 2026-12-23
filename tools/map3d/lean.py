@@ -20,13 +20,13 @@ import numpy as np
 SOLID = ('walls', 'soft', 'windows', 'doors')
 # height of what is seen of each kind of item from above, as viewer.html builds it (metres)
 TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, stool=.44, bed=.54,
-            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, barrel=.9,
+            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, globe=2.3, vault=1.8, barrel=.9,
             partition=1.38, box=.9, toilet=.5, sink=.86, bath=.55, monitor=1.1, screen=1.7, plant=.8, bush=.5, tree=3, pine=2.5,
             palm=4, car=1.1, van=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
-ROUND = {'chandelier', 'folded', 'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
+ROUND = {'chandelier', 'folded', 'globe', 'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
 OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush'}
-OFF = {'chandelier', 'folded'}                       # painted across the floor below them: only filled in, never laid under them
+OFF = {'chandelier', 'folded', 'globe', 'parasol'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
 
@@ -203,6 +203,11 @@ def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, s
     return [float(c[0]), float(c[1]), float(b - a), float(q - p), deg], max(fixed)
 
 
+def off(it):
+    """Hangs clear of the floor, which shows its picture: the picture is only filled in."""
+    return it[0] in OFF or it[0] == 'bush' and len(it) > 8 and (it[8] or 0) > 0.8
+
+
 def stand(extra, lean, mk, storey, ground=False):
     """Items, paths and stairs of a floor as drawn -> where they stand, and for each item the pair of boxes (drawn, standing,
     height, round) that flatten() needs. ground: the street's, seen straight from above, but against walls that moved."""
@@ -222,7 +227,7 @@ def stand(extra, lean, mk, storey, ground=False):
             new[2] = new[3] = min(new[2:4])
         items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
         box = [x, y, w, d, deg or 0]
-        pairs.append((box, box, top, None) if t in OFF else (box, new, top, t in ROUND))
+        pairs.append((box, box, top, None) if off(it) else (box, new, top, t in ROUND))
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):

@@ -569,6 +569,7 @@ const BUILD = {
     for (let i = 0; i <= n; i++) k.raw(slope(new THREE.BoxGeometry(0.08, 0.08, len)).translate((i / n - 0.5) * (w - 0.08), 0, 0), steel);
     k.glass.push(k.place(slope(new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2)).toNonIndexed()));
   },
+  broken(k, c, w, d, h) { BUILD.lantern(k, c, w, d, h); k.glass.pop(); },   // a roof light without its glass
   // steel lattice mast on four spread feet
   mast(k, c, w, d, h = 6) {
     const s = 0.24, n = Math.round((h - 0.6) / 0.55), e = (h - 0.6) / n, bar = (ax, ay, az, bx, by, bz, t) => {
@@ -735,6 +736,22 @@ const BUILD = {
       for (const q of w > 0.7 ? [R, R * 0.68] : [R]) k.raw(new THREE.SphereGeometry(0.055, 8, 6).translate(q, h + 0.05, 0).rotateY(a), bulb);
     }
   },
+  globe(k, c, w, d, h = 2.2) {   // round lamp on a bracket, turned with its back to the wall
+    k.raw(new THREE.SphereGeometry(w / 2, 14, 10).translate(0, h, 0), k.plain ? c : new THREE.Color(0xfff6e0));
+    k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, 0, 0.09, 0.07, 0.09); k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, -w * 0.45, 0.05, 0.05, w * 0.9);
+  },
+  // round door of a strongroom, standing open: w across, d thick, bolts all round and a wheel on its front
+  vault(k, c, w, d) {
+    const r = w / 2, disc = (R, t, z, col) => k.raw(new THREE.CylinderGeometry(R, R, t, 32).rotateX(Math.PI / 2).translate(0, r + 0.06, z), col), dark = c.clone().multiplyScalar(0.55);
+    disc(r, d * 0.35, -d * 0.3, c); disc(r * 0.88, d * 0.6, d * 0.12, c.clone().multiplyScalar(0.85));
+    for (let i = 0; i < 16; i++) { const a = i / 16 * 2 * Math.PI; k.raw(new THREE.CylinderGeometry(0.035, 0.035, d * 0.12, 8).rotateX(Math.PI / 2).translate(Math.cos(a) * r * 0.94, r + 0.06 + Math.sin(a) * r * 0.94, -d * 0.08), dark); }
+    k.raw(new THREE.TorusGeometry(r * 0.3, 0.025, 8, 24).translate(0, r + 0.06, d * 0.5), dark);
+    for (let i = 0; i < 3; i++) k.raw(new THREE.BoxGeometry(r * 0.6, 0.03, 0.03).rotateZ(i * Math.PI / 3).translate(0, r + 0.06, d * 0.5), dark);
+  },
+  lamp(k, c, w, d, h = 1.6) {   // floor or table lamp with a lit shade
+    const cyl = (r0, r1, t, y, col) => k.raw(new THREE.CylinderGeometry(r0, r1, t, 16).translate(0, y + t / 2, 0), col), s = Math.min(0.32, h * 0.4);
+    cyl(w * 0.35, w * 0.4, 0.03, 0, DARK); cyl(0.015, 0.015, h - s, 0, DARK); cyl(w * 0.32, w / 2, s, h - s, k.plain ? c : new THREE.Color(0xffe9bf));
+  },
   parasol(k, c, w) { k.cyl(PALE, 0, 0, 0, 0.03, 0.03, 2.35, 8); k.cyl(DARK, 0, 0, 0, 0.26, 0.24, 0.08); k.cyl(c, 0, 2.05, 0, w / 2, 0.05, 0.4, 8); },
   car(k, c, w, l) { vehicle(k, c, w, l, false); }, van(k, c, w, l) { vehicle(k, c, w, l, true); },
   // plain block of a given height (default 0.9 m) with the photo on top: machines, stages, fireplaces, plinths
@@ -863,10 +880,16 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   if (!photoMat) k.crown = k.soft;
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
+  for (const p of (f.props?.paths || []).filter(p => p.type === 'bars')) for (let i = 1; i < p.pts.length; i++) {
+    const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / 0.16)), H = p.h || 2.4, c = sRGB(p.color);
+    k.at([0, 0, 0, 0, 0, 0]);
+    for (let j = 0; j <= n; j++) k.box(c, ax + (bx - ax) * j / n, 0, -(ay + (by - ay) * j / n), 0.03, H, 0.03);
+    for (const y of [0.05, H / 2, H]) girder(k, { pts: [[ax, ay, y], [bx, by, y]], w: 0.05, h: 0.05, color: p.color });
+  }
   for (const p of (f.props?.paths || []).filter(p => p.type === 'girder')) girder(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
-  for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola' && p.type !== 'girder')) {
+  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars'].includes(p.type))) {
     const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([p.type === 'platform' ? [p.pts] : strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
     g.add(m, outline(m));
   }
