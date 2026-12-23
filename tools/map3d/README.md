@@ -11,6 +11,11 @@ Work in progress. The web app can show it in a "3D maps (beta)" tab, off by defa
     python3 -I tools/map3d/make_demo.py --app <three-dir> 3d/ bank=<work>/model-hd/bank ...  # the app's tab
     python3 tools/map3d/tiles.py <work> <map id> <floor> out.png [x y w h] [--plain]   # photo + overlay
     node tools/map3d/views.js page.html prefix "name:Floor:px,py,h:tx,ty,h" ...        # screenshots
+    python3 tools/map3d/openings.py <work> <map id> <floor> out.png  # every door and window beside the art
+    node tools/map3d/walk.js page.html [open] [out.json]             # walks in from the spawns: rooms that cannot be reached
+
+`marks.js` reads the drawing's symbols (cameras, extinguishers, gas pipes, bomb sites, spawns, room names);
+`build_model.py` runs it by itself.
 
 Map ids: bank border chalet club villa labs fortress kafe lair. Floor numbers: 0 Basement, 1, 2, 3; the
 level above the last playable floor is the roof.
@@ -40,7 +45,9 @@ its metres are about 1.35 times ours, so its storeys of 3.9-4.8 are 2.9-3.6 here
 drops partition walls thinner than 7 px. `faces: false` goes back to an outer stone layer instead of working
 out which side of each wall is outdoors. `label_match` (0.7): how well a floor's
 own room names must line up before they are trusted over the best floor's. `style`: `{"facade": "stone|brick|plaster|wood|concrete|panel",
-"facade_color": "#rrggbb", "wall_color": "#rrggbb"}`, the outside walls and the usual inside wall colour.
+"facade_color": "#rrggbb", "wall_color": "#rrggbb"}`, the outside walls and the usual inside wall colour. `light`:
+`{"sky": "#rrggbb", "horizon": "#rrggbb", "ambient": [above, below, strength], "sun": [colour, strength, compass degrees,
+height degrees]}`, the time of day in the map's own art; without it, plain daylight.
 
 Per floor, all optional:
 
@@ -57,7 +64,7 @@ Per floor, all optional:
 | `not_wall` | `[x,y]` on a white object wrongly read as wall |
 | `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
 | `pillars` | `[x,y,r]` round pillar the build missed |
-| `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse |
+| `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `skip` | `true` leaves a level out |
 
@@ -91,7 +98,14 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 
 ## Reading the art
 
-- Doors are thin white lines across the wall with two small ticks in the middle; windows are the same
-  lines without ticks. A plain gap in a wall is an open archway: leave it.
+- The models must match the game: nothing added, nothing left out, windows as windows and doors as doors.
+  Check every floor with `openings.py` and `tiles.py` against the art before calling it done.
+- A door is a dark line in the white wall with short white ticks across it: one for a single door, two for
+  a double. A window is the same line without ticks. A plain gap in a wall is an open archway: leave it.
+  Kafe's two street doors (Reception and Bakery) have no ticks; twice a window's width, with paving or a
+  step outside. Run `walk.js` after changing openings: a map nobody can walk into has a door built as a window.
+- The same picture in several rooms, turned but otherwise identical and with furniture over its edges, is a
+  rug, however solid it looks (Chalet's framed dark squares).
+- A strip that crosses over a counter, or joins another at a post, hangs overhead: a `beam`, not a `lowwall`.
 - White, flat, sharp-edged shapes are walls or pillars. Soft-edged white is light: not a wall.
 - Paper litter, rugs, floor stains and light patches are not furniture.

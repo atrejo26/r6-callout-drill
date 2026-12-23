@@ -1,5 +1,5 @@
 // node layers.js <svg> <outdir> <vx> <vy> <vw> <vh> <px> <floor> <layer...>
-// Renders each layer of "Floor <floor>" alone (or "bg" = Background group) on a transparent page.
+// Renders each layer of "Floor <floor>" alone on a transparent page.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 (async () => {
@@ -18,7 +18,6 @@ const fs = require('fs'), path = require('path');
     await page.evaluate(([floor, layer]) => {
       const s = document.documentElement;
       for (const g of s.children) if (g.tagName === 'g') g.style.display = 'none';
-      if (layer === 'bg') { s.querySelector('g[id="Background"]').style.display = 'inline'; return; }
       const f = s.querySelector(`g[id="Floor ${floor}"]`); f.style.display = 'inline';
       for (const c of f.children) {
         const id = c.id || '';

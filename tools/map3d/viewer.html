@@ -43,6 +43,9 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 #mode { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); padding: 4px 12px; font-size: 12px; pointer-events: none; }
 .lbl { font: 600 12px system-ui, sans-serif; color: #fff; background: rgba(10,12,16,.72); padding: 2px 6px;
   border-radius: 5px; white-space: nowrap; pointer-events: none; }
+.lbl.site { font-size: 13px; background: #f0a020; color: #15120a; border-radius: 50%; min-width: 26px; padding: 4px; text-align: center; }
+.lbl.cam { font-size: 10px; background: rgba(30,84,140,.86); }
+.lbl.spawn { background: rgba(22,92,66,.9); }
 .lbl.spot { font-weight: 500; font-size: 11px; background: rgba(10,12,16,.5); }
 #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 10px;
   color: #e8eaee; background: rgba(10,12,16,.82); z-index: 6; white-space: nowrap; pointer-events: none; }
@@ -52,7 +55,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 #top { max-width: min(410px, calc(100vw - 24px)); }
 .panel { z-index: 5; }
 @media (max-width: 1040px) { #mode { left: 12px; top: auto; bottom: 12px; transform: none; } }
-@media (hover: none) and (pointer: coarse) { #bFree { display: none; } }  /* freecam needs a keyboard */
+@media (hover: none) and (pointer: coarse) { #bFree, #bWalk { display: none; } }  /* these need a keyboard */
 #bMore { display: none; }
 #touch { display: none; font-size: 12px; color: var(--muted); }
 @media (max-width: 640px) {           /* phones: the map first, the switches folded away */
@@ -85,6 +88,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   <div class="row opts">
     <button id="bLabels" class="on" title="Room names (L)">Names</button>
     <button id="bSpots" title="Every callout spot (K)">Spots</button>
+    <button id="bSites" class="on" title="Bomb sites, cameras and attacker spawns (M)">Sites</button>
     <button id="bProps" class="on" title="Furniture and vehicles (P)">Furniture</button>
     <button id="bGround" class="on" title="Street around the building (G)">Street</button>
     <button id="bSoft" title="Breakable floors (B)">Soft floors</button>
@@ -95,6 +99,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     <button id="bTop" title="Straight down (T)">Overhead</button>
     <button id="bTilt" title="Angled view (Y)">Angled</button>
     <button id="bFree" title="Free camera (F)">Freecam</button>
+    <button id="bWalk" title="Walk through the map at eye level (V)">Walk</button>
     <button id="bMore" aria-expanded="false" aria-controls="top">Options</button>
   </div>
   <div id="touch">One finger moves the map, two fingers zoom and turn it.</div>
@@ -102,9 +107,11 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 <div id="mode" class="panel">Overhead</div>
 <div id="help" class="panel">
   <div id="helpOrbit"><b>Drag</b> pan · <b>Right-drag</b> rotate / tilt · <b>Wheel</b> zoom<br>
-  <b>WASD</b> move · <b>Q/E</b> turn · <b>1-4</b> floors · <b>F</b> freecam</div>
+  <b>WASD</b> move · <b>Q/E</b> turn · <b>1-4</b> floors · <b>F</b> freecam · <b>V</b> walk</div>
   <div id="helpFree" hidden><b>Drag</b> look · <b>WASD</b> fly · <b>Space / C</b> up / down<br>
   <b>Shift</b> faster · <b>Wheel</b> speed · <b>F</b> back to overhead</div>
+  <div id="helpWalk" hidden><b>Drag</b> look · <b>WASD</b> walk · <b>Shift</b> run<br>
+  Stairs work on foot, and open hatches drop you down · <b>V</b> back to overhead</div>
 </div>
 
 <!-- one of these is filled in: a whole model, or the list of maps to load from maps/<id>.json -->
@@ -141,14 +148,28 @@ Object.assign(labelR.domElement.style, { position: 'fixed', inset: '0', pointerE
 document.body.appendChild(labelR.domElement);
 
 const scene = new THREE.Scene();
-const sky = new THREE.Color(0x1a1d22);
-scene.background = sky;
-scene.fog = new THREE.Fog(sky, 180, 420);
+const DIM = new THREE.Color(0x1a1d22), haze = new THREE.Color(0x1a1d22);   // behind a single floor; in the distance
+scene.background = haze;
+scene.fog = new THREE.Fog(haze, 180, 420);
+// sky: a dome that follows the camera, from the haze at the horizon up to the colour overhead
+const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
+  uniforms: { low: { value: new THREE.Vector3() }, high: { value: new THREE.Vector3() }, glow: { value: new THREE.Vector3() }, to: { value: new THREE.Vector3() } },
+  vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `varying vec3 d; uniform vec3 low, high, glow, to;
+    void main() { vec3 n = normalize(d); float h = clamp(n.y, 0.0, 1.0), s = max(dot(n, to), 0.0);
+      gl_FragColor = vec4(mix(low, high, 1.0 - pow(1.0 - h, 2.2)) + glow * (pow(s, 6.0) * 0.35 + pow(s, 90.0) * 0.5) * step(0.0, n.y), 1.0); }`,
+}));
+dome.renderOrder = -10; dome.frustumCulled = false;
+dome.onBeforeRender = (r, sc, cam) => { dome.position.copy(cam.position); dome.updateMatrixWorld(); dome.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, dome.matrixWorld); };
+scene.add(dome);
 
 let cx = 0, cz = 0, fitDist = 50;   // model centre (x east, -z north) and the distance that shows all of it
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 2000);
 
-scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 1.6));
+const LIGHT = { sky: '#3d5878', horizon: '#6f7d8a', ambient: ['#dfe8ff', '#3a3328', 1.6], sun: ['#fff2dd', 2.2, 216, 53] };   // sun: colour, strength, bearing it shines from, height
+const air = new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 1.6);
+scene.add(air);
 const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -743,6 +764,16 @@ function buildStairs(f, z) {
   return finishKit(k, null);
 }
 
+// what hangs on the walls: [x, y, bearing it faces]
+function buildFixtures(f, z) {
+  const k = new Kit(z), at = ([x, y, b]) => k.at(['', x, y, 0, 0, b + 180]);
+  const red = new THREE.Color(0xb3261e), brass = new THREE.Color(0xc8922a), lens = new THREE.Color(0x2f6fb5), top = Math.min(WALL - 0.35, 2.9);
+  for (const c of f.marks?.cameras || []) { at(c); k.box(PALE, 0, top - 0.05, 0.05, 0.16, 0.22, 0.1); k.box(DARK, 0, top, 0.2, 0.13, 0.13, 0.26); k.cyl(lens, 0, top + 0.03, 0.34, 0.045, 0.045, 0.07, 10); }
+  for (const c of f.marks?.extinguishers || []) { at(c); k.cyl(red, 0, 0.75, 0.11, 0.08, 0.08, 0.44, 12); k.cyl(red, 0, 1.19, 0.11, 0.03, 0.08, 0.06, 12); k.box(DARK, 0, 1.25, 0.12, 0.05, 0.07, 0.14); k.box(PALE, 0, 0.92, 0.19, 0.1, 0.12, 0.01); }
+  for (const c of f.marks?.pipes || []) { at(c); k.cyl(brass, 0, 0, 0.1, 0.045, 0.045, WALL - 0.1, 10); k.box(brass, 0, 1.15, 0.1, 0.16, 0.16, 0.14); k.cyl(red, 0, 1.2, 0.24, 0.1, 0.1, 0.05, 12); }
+  return finishKit(k, null);
+}
+
 // ---------- door and window frames ----------
 // each opening is a rectangle across its wall: returns centre, unit direction along the wall, length, thickness
 function opening(ring) {
@@ -769,7 +800,8 @@ const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP -
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
-let ground = null, street = null, skyline = null, choices = [];
+let ground = null, far = null, street = null, skyline = null, choices = [];
+const spawns = [];
 function buildFloors() {
 for (const f of M.floors) {
   const z = elev(f.n), isRoof = f.name === 'Roof';
@@ -781,7 +813,7 @@ for (const f of M.floors) {
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
   const props = buildProps(f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
-  group.add(props, buildStairs(f, z));
+  group.add(props, buildStairs(f, z), buildFixtures(f, z));
   if (lids) group.add(lids);
   let softfloor = null;
   if ((f.softfloor || []).length) {
@@ -828,8 +860,12 @@ for (const f of M.floors) {
     const o = new CSS2DObject(d); o.position.set(l.x, z + 1.6, -l.y);
     (l.room ? labels : spots).push(o); group.add(o);
   }
+  const marks = [];
+  const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + h, -y); group.add(o); marks.push(o); };
+  for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
+  for (const [x, y] of f.marks?.cameras || []) sign('cam', 'CAM', x, y, 3);
   scene.add(group);
-  floors.push({ caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
+  floors.push({ marks, caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
 // street / surroundings, at ground level
 if (M.ground) {
@@ -838,10 +874,19 @@ if (M.ground) {
   const holes = (M.floors.find(f => f.n === 1)?.slab || []).map(p => p[0]);
   const g = new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes]]));
   ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex(M.ground.texture, r), roughness: 1 }));
+  if (M.ground.far) melt(ground.material, r, M.ground.far.rect);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
+  if (M.ground.far) {                       // the rest of the world, coarser, melting into the haze
+    const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
+    const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q), roughness: 1 });
+    melt(m, q, q);
+    far = new THREE.Mesh(new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
+    far.rotation.x = -Math.PI / 2; far.position.y = -0.09; far.receiveShadow = true;
+    scene.add(far);
+  }
   // around the building; what is taller than a van would stand in the way of a single floor
   const all = M.street?.items || [], soft = ['tree', 'pine', 'palm', 'bush', 'car', 'van', 'truck', 'bike', 'rubble'];
   const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) > 2.6);
@@ -859,8 +904,26 @@ if (M.ground) {
 }
 }
 
+// ground picture on rect r: fades into the haze over the last metres before the edge of the world, q
+function melt(m, r, q) {
+  const n = v => v.toFixed(4);
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', `#include <fog_fragment>
+      vec2 at = vMapUv * vec2(${n(r[2])}, ${n(r[3])}) + vec2(${n(r[0] - q[0])}, ${n(r[1] - q[1])});
+      vec2 rim = min(at, vec2(${n(q[2])}, ${n(q[3])}) - at) / 22.0;
+      gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(rim.x, rim.y)));`);
+  };
+  m.customProgramCacheKey = () => [...r, ...q].join();
+}
+function buildSpawns() {
+  for (const [name, letter, x, y] of M.spawns || []) {
+    const d = document.createElement('div'); d.className = 'lbl spawn'; d.textContent = `${letter} · ${name}`;
+    const o = new CSS2DObject(d); o.position.set(x, 2.5, -y); scene.add(o); spawns.push(o);
+  }
+}
+
 // ---------- floor selection ----------
-const state = { floor: 'all', labels: true, spots: false, ground: true, soft: false, props: true, hatch: false };
+const state = { floor: 'all', sites: true, labels: true, spots: false, ground: true, soft: false, props: true, hatch: false };
 const fbox = document.getElementById('floors');
 function floorButtons() {
   choices = [{ id: 'all', name: 'Whole map' }, ...floors.filter(f => !f.isRoof).map(f => ({ id: f.n, name: f.name }))];
@@ -872,7 +935,7 @@ function floorButtons() {
   }));
 }
 function setFloor(id) {
-  redraw();
+  redraw(); grid = null;
   state.floor = id;
   for (const b of fbox.children) b.classList.toggle('on', String(b.dataset.id) === String(id));
   const top = id === 'all' ? Infinity : id;
@@ -882,11 +945,16 @@ function setFloor(id) {
     for (const m of f.caps) m.material[0] = id === 'all' || f.n < top ? WALL_CAP : WALL_TOP;
     for (const o of f.labels) o.visible = lit && state.labels;
     for (const o of f.spots) o.visible = lit && state.spots;
+    for (const o of f.marks) o.visible = lit && state.sites;
     f.props.visible = state.props;
     if (f.lids) f.lids.visible = !state.hatch;
     if (f.softfloor) f.softfloor.visible = state.soft && (id === 'all' ? false : f.n === top);
   }
   if (ground) ground.visible = state.ground && (id === 'all' || id >= 1);
+  if (far) far.visible = ground.visible;
+  dome.visible = !!ground?.visible;
+  scene.background = scene.fog.color = dome.visible ? haze : DIM;
+  for (const o of spawns) o.visible = id === 'all' && state.sites && dome.visible;
   if (street) street.visible = ground.visible && state.props;
   if (skyline) skyline.visible = street.visible && id === 'all';
   renderer.shadowMap.needsUpdate = true;
@@ -900,7 +968,7 @@ const toggle = (btn, key, fn) => {
   b.onclick = () => { state[key] = !state[key]; b.classList.toggle('on', state[key]); fn ? fn() : setFloor(state.floor); };
   return b;
 };
-toggle('bLabels', 'labels'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
+toggle('bLabels', 'labels'); toggle('bSites', 'sites'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
 state.shadows = true;
 toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; renderer.shadowMap.needsUpdate = true; redraw(); });
 
@@ -927,12 +995,93 @@ function angled() {
   controls.update();
 }
 
+// ---------- on foot ----------
+// The triangles around the walker, by 2 m squares, so a step costs next to nothing.
+const EYE = 1.65, STEP_UP = 0.5, CELL = 2;
+let grid = null;
+function walkGrid() {
+  const cells = new Map(), a = new THREE.Vector3(), list = [];
+  const take = o => {
+    if (!o.visible) return;
+    if (o.isMesh && o !== dome) {
+      const p = o.geometry.attributes.position, ix = o.geometry.index, n = ix ? ix.count : p.count;
+      o.updateWorldMatrix(true, false);
+      for (let i = 0; i < n; i += 3) {
+        const t = new Float32Array(9);
+        for (let j = 0; j < 3; j++) { a.fromBufferAttribute(p, ix ? ix.getX(i + j) : i + j).applyMatrix4(o.matrixWorld).toArray(t, j * 3); }
+        const x0 = Math.min(t[0], t[3], t[6]), x1 = Math.max(t[0], t[3], t[6]), z0 = Math.min(t[2], t[5], t[8]), z1 = Math.max(t[2], t[5], t[8]);
+        if ((x1 - x0) * (z1 - z0) > 400) { list.push(t); continue; }        // the ground's big ones: always looked at
+        for (let x = Math.floor(x0 / CELL); x <= Math.floor(x1 / CELL); x++) for (let z = Math.floor(z0 / CELL); z <= Math.floor(z1 / CELL); z++) {
+          const k = x * 4096 + z; let c = cells.get(k); if (!c) cells.set(k, c = []); c.push(t);
+        }
+      }
+    }
+    o.children.forEach(take);
+  };
+  for (const o of [...floors.map(f => f.group), ground, far, street, skyline]) if (o) take(o);
+  grid = { cells, list };
+}
+const ray = new THREE.Ray(), A3 = new THREE.Vector3(), B3 = new THREE.Vector3(), C3 = new THREE.Vector3(), H3 = new THREE.Vector3();
+function hit(x, y, z, dx, dy, dz, reach) {       // distance to the first surface, or Infinity
+  ray.origin.set(x, y, z); ray.direction.set(dx, dy, dz);
+  let best = Infinity;
+  const test = l => { if (l) for (const t of l) {
+    if (dy === 0 && ((t[1] > y && t[4] > y && t[7] > y) || (t[1] < y && t[4] < y && t[7] < y))) continue;
+    if (ray.intersectTriangle(A3.fromArray(t), B3.fromArray(t, 3), C3.fromArray(t, 6), false, H3)) best = Math.min(best, H3.distanceTo(ray.origin));
+  } };
+  test(grid.list);
+  const X0 = Math.floor(Math.min(x, x + dx * reach) / CELL), X1 = Math.floor(Math.max(x, x + dx * reach) / CELL), Z0 = Math.floor(Math.min(z, z + dz * reach) / CELL), Z1 = Math.floor(Math.max(z, z + dz * reach) / CELL);
+  for (let i = X0; i <= X1; i++) for (let j = Z0; j <= Z1; j++) test(grid.cells.get(i * 4096 + j));
+  return best <= reach ? best : Infinity;
+}
+const floorAt = (x, feet, z) => feet + EYE - hit(x, feet + EYE, z, 0, -1, 0, 60);    // height of what is underfoot; -Infinity: nothing
+function step(p, dx, dz) {                       // p: {x, y (feet), z}; the new place, or null when something is in the way
+  const l = Math.hypot(dx, dz); if (l < 1e-6) return p;
+  const ux = dx / l, uz = dz / l, body = 0.24;
+  for (const h of [0.95, 1.6]) for (const s of [-1, 1]) if (hit(p.x - uz * s * body * 0.8, p.y + h, p.z + ux * s * body * 0.8, ux, 0, uz, l + body) < Infinity) return null;
+  const y = floorAt(p.x + dx, p.y, p.z + dz);
+  return y === -Infinity || y - p.y > STEP_UP ? null : { x: p.x + dx, y, z: p.z + dz };
+}
+const underfoot = y => floors.filter(f => !f.isRoof).reduce((a, f) => Math.abs(elev(f.n) - y) < Math.abs(elev(a.n) - y) ? f : a);
+// nearest place to stand to a point: open floor, with room to move at least two ways
+function standNear(x, feet, z) {
+  for (let r = 0; r < 14; r += 0.5) for (let i = 0; i < (r ? 12 : 1); i++) {
+    const p = { x: x + r * Math.cos(i * Math.PI / 6), z: z + r * Math.sin(i * Math.PI / 6) }; p.y = floorAt(p.x, feet + 0.3, p.z);
+    if (Math.abs(p.y - feet) < 1.2 && [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]].filter(([a, b]) => step(p, a, b)).length > 1) return p;
+  }
+  return { x, y: feet, z };
+}
+function whereAmI() {
+  const p = free.at, f = underfoot(p.y);
+  let best = 9, name = '';
+  for (const o of f.labels) { const d = Math.hypot(o.position.x - p.x, o.position.z - p.z); if (d < best) { best = d; name = o.element.textContent; } }
+  return `Walk · ${f.name}${name ? ' · ' + name : ''}`;
+}
+function setWalk(on) {
+  if (!on) { if (free.walk) setFree(false); return; }
+  const from = state.floor, t = controls.target, s = M.spawns?.[0];
+  let x = t.x, z = t.z, y = 0;
+  if (from === 'all') { if (s) { x = s[2]; z = -s[3]; } } else y = elev(from);
+  const back = new THREE.Vector3(cx - x, 0, cz - z);
+  setFloor('all'); setFree(true);
+  free.walk = true; free.from = from; walkGrid();
+  free.at = standNear(x, y, z); ({ x, z } = free.at);
+  free.pitch = 0; if (from === 'all') free.yaw = Math.atan2(-back.x, -back.z);
+  camera.position.set(x, free.at.y + EYE, z);
+  document.getElementById('bWalk').classList.add('on'); document.getElementById('bFree').classList.remove('on');
+  document.getElementById('helpWalk').hidden = false; document.getElementById('helpFree').hidden = true;
+  modeEl.textContent = whereAmI();
+}
+
 // ---------- free camera ----------
 const free = { on: false, yaw: 0, pitch: -0.5, speed: 8, drag: null };
 const keys = new Set();
 const modeEl = document.getElementById('mode');
 function setFree(on) {
-  free.on = on;
+  const walked = free.walk ? free.from : null;
+  free.on = on; free.walk = false; free.from = null;
+  document.getElementById('bWalk').classList.remove('on');
+  document.getElementById('helpWalk').hidden = true;
   controls.enabled = !on;
   document.getElementById('bFree').classList.toggle('on', on);
   document.getElementById('helpOrbit').hidden = on;
@@ -948,6 +1097,7 @@ function setFree(on) {
     const t = dir.y < -0.05 ? (lvl - camera.position.y) / dir.y : 20;
     controls.target.copy(camera.position).addScaledVector(dir, Math.min(Math.max(t, 3), 150));
     controls.update();
+    if (walked !== null) { grid = null; setFloor(walked); angled(); }
   }
 }
 renderer.domElement.addEventListener('pointerdown', e => {
@@ -962,7 +1112,7 @@ renderer.domElement.addEventListener('pointermove', e => {
 });
 renderer.domElement.addEventListener('pointerup', () => { free.drag = null; });
 renderer.domElement.addEventListener('wheel', e => {
-  if (!free.on) return;
+  if (!free.on || free.walk) return;
   free.speed = THREE.MathUtils.clamp(free.speed * (e.deltaY > 0 ? 0.85 : 1.18), 1, 60);
   modeEl.textContent = `Freecam · speed ${free.speed.toFixed(1)}`;
   e.preventDefault();
@@ -973,11 +1123,13 @@ addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
   keys.add(k);
-  if (k === 'f') setFree(!free.on);
+  if (k === 'f') setFree(free.walk || !free.on);
   else if (k === 't') { setFree(false); overhead(); }
   else if (k === 'y') { setFree(false); angled(); }
   else if (k === 'l') document.getElementById('bLabels').click();
   else if (k === 'k') document.getElementById('bSpots').click();
+  else if (k === 'm') document.getElementById('bSites').click();
+  else if (k === 'v') setWalk(!free.walk);
   else if (k === 'g') document.getElementById('bGround').click();
   else if (k === 'p') document.getElementById('bProps').click();
   else if (k === 'h') document.getElementById('bHatch').click();
@@ -990,7 +1142,8 @@ addEventListener('blur', () => keys.clear());
 document.getElementById('bTop').onclick = () => { setFree(false); overhead(); };
 document.getElementById('bTilt').onclick = () => { setFree(false); angled(); };
 document.getElementById('bMore').onclick = e => e.currentTarget.setAttribute('aria-expanded', String(document.getElementById('top').classList.toggle('more')));
-document.getElementById('bFree').onclick = () => setFree(!free.on);
+document.getElementById('bFree').onclick = () => setFree(free.walk || !free.on);
+document.getElementById('bWalk').onclick = () => setWalk(!free.walk);
 
 // ---------- loop ----------
 const clock = new THREE.Clock();
@@ -1000,7 +1153,22 @@ function tick() {
   const has = k => keys.has(k);
   const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
   if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
-  if (free.on) {
+  if (free.walk) {
+    camera.quaternion.setFromEuler(new THREE.Euler(free.pitch, free.yaw, 0, 'YXZ'));
+    fwd.set(-Math.sin(free.yaw), 0, -Math.cos(free.yaw)); right.set(-fwd.z, 0, fwd.x); v.set(0, 0, 0);
+    if (has('w') || has('arrowup')) v.add(fwd);
+    if (has('s') || has('arrowdown')) v.sub(fwd);
+    if (has('d') || has('arrowright')) v.add(right);
+    if (has('a') || has('arrowleft')) v.sub(right);
+    if (v.lengthSq()) {
+      if (!grid) walkGrid();
+      v.normalize().multiplyScalar((has('shift') ? 5.5 : 3.2) * dt);
+      const p = step(free.at, v.x, v.z) || step(free.at, v.x, 0) || step(free.at, 0, v.z);   // slide along what is in the way
+      if (p) { free.at = p; modeEl.textContent = whereAmI(); }
+    }
+    const y = free.at.y + EYE, dy = y - camera.position.y;       // steps are smoothed, a drop is a fall
+    camera.position.set(free.at.x, Math.abs(dy) < 0.002 ? y : camera.position.y + (dy < -1 ? Math.max(dy, -9 * dt) : dy * Math.min(1, dt * 14)), free.at.z);
+  } else if (free.on) {
     camera.quaternion.setFromEuler(new THREE.Euler(free.pitch, free.yaw, 0, 'YXZ'));
     camera.getWorldDirection(fwd); right.crossVectors(fwd, camera.up).normalize();
     v.set(0, 0, 0);
@@ -1054,8 +1222,8 @@ function clearMap() {
     for (const m of [c.material].flat()) if (m && !SHARED.has(m)) { m.map?.dispose(); m.dispose(); }
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
-  for (const o of [ground, street, skyline]) if (o) { scene.remove(o); drop(o); }
-  floors.length = 0; ground = street = skyline = null;
+  for (const o of [ground, far, street, skyline, ...spawns]) if (o) { scene.remove(o); drop(o); }
+  floors.length = spawns.length = 0; ground = far = street = skyline = null;
 }
 function show(model) {
   clearMap();
@@ -1064,18 +1232,25 @@ function show(model) {
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;
   fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);
-  sun.position.set(cx - 40, 90, cz + 55); sun.target.position.set(cx, 0, cz);
+  const L = { ...LIGHT, ...M.light }, [az, el] = [L.sun[2], L.sun[3]].map(THREE.MathUtils.degToRad);
+  const to = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+  sun.color.set(L.sun[0]); sun.intensity = L.sun[1];
+  sun.position.set(cx, 0, cz).addScaledVector(to, 120); sun.target.position.set(cx, 0, cz);
+  air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = L.ambient[2];
+  haze.set(L.horizon);
+  const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
+  const u = dome.material.uniforms; u.low.value = screen(L.horizon); u.high.value = screen(L.sky); u.glow.value = screen(L.sun[0]).multiplyScalar(L.glow ?? 0.5); u.to.value = to;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });
   sun.shadow.camera.updateProjectionMatrix();
   seed = 7;
   document.getElementById('title').textContent = M.name;
   finish(M.style);
-  buildFloors(); floorButtons();
+  buildFloors(); buildSpawns(); floorButtons();
   setFree(false);
   controls.target.set(cx, 0, cz);
   setFloor('all'); overhead();
   document.getElementById('loading').hidden = true;
-  window.__view = { camera, controls, setFree, free, renderer, redraw, M, FH };
+  window.__view = { camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH };
   window.__ready = true;
 }
 const maps = read('maps'), pick = document.getElementById('pick'), loading = document.getElementById('loading');

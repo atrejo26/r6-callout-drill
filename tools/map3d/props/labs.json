@@ -1,6 +1,7 @@
 {
  "_about": "Hand-placed data for Nighthaven Labs, read off the floor photos (format: ../README.md).",
  "metres_per_px": 0.0218, "storey": 3.6, "lintel": 0,
+ "light": {"sky": "#3c78a4", "horizon": "#7f9ea0", "ambient": ["#e4f0f8", "#44463f", 1.9], "sun": ["#fff6e6", 2.2, 45, 50]},
  "style": {"facade": "panel", "facade_color": "#d9d6cf", "wall_color": "#dfe2e4"},
  "floors": {
   "0": {

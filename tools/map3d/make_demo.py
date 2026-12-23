@@ -20,7 +20,9 @@ def load(model_dir):
     for f in model['floors']:
         f['texture'] = uri(f['texture'])
     if model.get('ground'):
-        model['ground']['texture'] = uri(model['ground']['texture'])
+        for g in (model['ground'], model['ground'].get('far')):
+            if g:
+                g['texture'] = uri(g['texture'])
     return model
 
 

@@ -1,6 +1,7 @@
 {
  "_about": "Lair: walls corrected and furniture placed by hand, read off the floor photos. Units and types: tools/map3d/README.md.",
  "metres_per_px": 0.042,
+ "light": {"sky": "#5a7078", "horizon": "#6b7369", "ambient": ["#eaf0ea", "#3c4036", 2.1], "sun": ["#fff6e2", 2.0, 160, 58]},
  "storey": 3.4,
  "style": {"facade": "concrete", "facade_color": "#b9b3a6", "wall_color": "#dcd8d0"},
  "floors": {

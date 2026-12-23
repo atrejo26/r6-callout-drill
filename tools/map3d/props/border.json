@@ -1,6 +1,7 @@
 {
  "_about": "Border, hand-placed from the R6Calls floor photos. Units: layer pixels. See README.md.",
  "metres_per_px": 0.017,
+ "light": {"sky": "#4c6272", "horizon": "#83836f", "ambient": ["#ecebe0", "#44423a", 1.9], "sun": ["#fff0cc", 2.1, 215, 48]},
  "style": {"facade": "plaster", "facade_color": "#cbb48c", "wall_color": "#ddd5c4"},
  "floors": {
   "1": {
