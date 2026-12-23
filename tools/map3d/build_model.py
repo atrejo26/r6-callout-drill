@@ -1051,8 +1051,10 @@ def main(work, mid, svg=None, hd=False):
             fl[key] = [[to_m(r) for r in p] for p in shapes]
             if key in ('walls', 'windows', 'doors') and shapes:
                 inner[key] = shapes
-        if n in leans and inner:
+        if inner:
             art = np.asarray(Image.open(os.path.join(pic_dir, f'f{n}-pic.png')).convert('RGBA'))
+            fl['glow'] = skins.glow(art, art.shape[0] // mk['slab'].shape[0], inner, fl.get('out', {}), masks[n], M * k)
+        if n in leans and inner:
             sheet, skin = skins.straighten(art, art.shape[0] // mk['slab'].shape[0], leans[n], inner, fl.get('out', {}), masks[n], M * k)
             if skin:
                 fl['skin'] = dict(texture=f'walls{n}.webp', **skin)

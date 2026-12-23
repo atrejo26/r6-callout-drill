@@ -30,6 +30,31 @@ def edges(shapes, sides):
                     yield key, i, j, q, a, b, np.array([u[1], -u[0]]) * (1 if left else -1)
 
 
+def glow(art, K, shapes, sides, mk, m, step=1.2):
+    """The light and colour that the painted floor throws on the walls, for walls without a picture of their own: along every
+    indoor edge a colour (rrggbb, 80 = no change) at both ends and about every step metres between, blurred over half a metre."""
+    ok = (mk['slab'] & (1 - cv2.dilate(np.maximum.reduce([mk[k] for k in ('walls', 'soft', 'windows', 'doors')]), np.ones((5, 5), np.uint8)))).astype(np.float32)
+    small = cv2.resize(art[..., :3], ok.shape[::-1], interpolation=cv2.INTER_AREA) if K > 1 else art[..., :3]
+    light = (small / 255.).astype(np.float32) ** 2.2
+    s = .45 / m
+    near = cv2.GaussianBlur(ok, (0, 0), s) + 1e-4
+    soft = cv2.GaussianBlur(light * ok[..., None], (0, 0), s) / near[..., None]
+    lum = soft @ np.float32([.2126, .7152, .0722]) + 1e-4
+    usual = np.median(lum[ok > 0]) if ok.any() else 1
+    tone = (soft + .02) / (lum + .02)[..., None]
+    tint = tone ** .5 * np.clip((lum / usual) ** .35, .66, 1.3)[..., None]
+    h, w = lum.shape
+    out = {key: [[[''] * len(r) for r in p] for p in shapes[key]] for key in shapes}
+    for key, i, j, q, a, b, n in edges(shapes, sides):
+        k = max(1, int(round(np.hypot(*(b - a)) * m / step)))
+        p = a + (b - a) * np.linspace(0, 1, k + 1)[:, None] + n * .5 / m
+        x, y = np.clip(np.round(p[:, 0]).astype(int), 0, w - 1), np.clip(np.round(p[:, 1]).astype(int), 0, h - 1)
+        if near[y, x].max() < .02:                                           # nothing painted there
+            continue
+        out[key][i][j][q] = ''.join('%02x%02x%02x' % tuple(int(v) for v in np.clip(c * 128, 0, 255)) for c in tint[y, x])
+    return out
+
+
 def straighten(art, K, lean, shapes, sides, mk, m):
     """art: the floor picture, K times the size of the masks mk; shapes: rings on the masks' pixels, where they stand;
     m: metres per pixel. Returns the picture of all strips and what goes into the model."""

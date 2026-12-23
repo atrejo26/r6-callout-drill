@@ -330,7 +330,7 @@ def flatten(a, mk, pairs, K=1):
         n = np.bincount(lab.ravel(), minlength=num)
         white = np.bincount(lab.ravel(), (small[..., :3].min(-1) > 235).ravel(), num)
         ticks = (ticks & (white > .15 * n)[lab]).astype(np.uint8)
-    need = grow(ticks, 11) | grow(mk['trim'], 7)
+    need = grow(ticks, 11) | grow(mk['trim'], 7) | grow(now, 7)      # the walls' white paint reaches past their edges
     if 'swept' in mk:
         need |= grow(mk['swept'], 17)                       # with the shadow along the wall
     over = lambda box: (need[shape(size, box, False) > 0]).mean() > .02
