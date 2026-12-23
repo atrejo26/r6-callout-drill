@@ -20,12 +20,13 @@ import numpy as np
 SOLID = ('walls', 'soft', 'windows', 'doors')
 # height of what is seen of each kind of item from above, as viewer.html builds it (metres)
 TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, stool=.44, bed=.54,
-            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, barrel=.9,
+            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, barrel=.9,
             partition=1.38, box=.9, toilet=.5, sink=.86, bath=.55, monitor=1.1, screen=1.7, plant=.8, bush=.5, tree=3, pine=2.5,
             palm=4, car=1.1, van=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
-ROUND = {'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
+ROUND = {'chandelier', 'folded', 'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
 OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush'}
+OFF = {'chandelier', 'folded'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
 
@@ -220,7 +221,8 @@ def stand(extra, lean, mk, storey, ground=False):
         if t in ROUND:
             new[2] = new[3] = min(new[2:4])
         items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
-        pairs.append(([x, y, w, d, deg or 0], new, top, t in ROUND))
+        box = [x, y, w, d, deg or 0]
+        pairs.append((box, box, top, None) if t in OFF else (box, new, top, t in ROUND))
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):
@@ -229,7 +231,7 @@ def stand(extra, lean, mk, storey, ground=False):
             continue
         h = 0 if ground else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
         P = [own.foot(p, h) if own else np.array(p, float) for p in pts]
-        if t != 'pergola':
+        if t not in ('pergola', 'platform'):
             for i, j in ((0, 1), (-1, -2)):                 # ends drawn against a wall reach it
                 p, q = np.array(pts[i], float), np.array(pts[j], float)
                 u = (p - q) / max(np.hypot(*(p - q)), 1e-6)
@@ -238,7 +240,10 @@ def stand(extra, lean, mk, storey, ground=False):
                 if g is not None:
                     P[i] = P[i] + u * ((lean.foot(p + u * g) - P[i]) @ u)
         paths.append([t, w, [[round(float(a), 2) for a in p] for p in P], *r])
-        if t != 'pergola' and not ground:                   # each stretch is a box of its own
+        if t == 'platform' and not ground:
+            a, b = ((*np.min(q, axis=0), *np.max(q, axis=0)) for q in (np.array(pts, float), np.array(P)))
+            pairs.append((*([(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, 0] for x0, y0, x1, y1 in (a, b)), h, False))
+        elif t != 'pergola' and not ground:                   # each stretch is a box of its own
             for (p, q), (p1, q1) in zip(zip(pts, pts[1:]), zip(P, P[1:])):
                 box = lambda a, b: [*(np.add(a, b) / 2), w, float(np.hypot(*np.subtract(b, a))) + w * .6, float(np.degrees(np.arctan2(b[1] - a[1], b[0] - a[0]))) - 90]
                 pairs.append((box(p, q), box(p1, q1), h, False))
@@ -338,7 +343,7 @@ def flatten(a, mk, pairs, K=1):
     if 'swept' in mk:
         need |= grow(mk['swept'], 17)                       # with the shadow along the wall
     over = lambda box: (need[shape(size, box, False) > 0]).mean() > .02
-    moved = [p for p in pairs if np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or over(p[1])]
+    moved = [p for p in pairs if p[3] is None or np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or over(p[1])]
     things = np.zeros(size, np.uint8)
     for box, new, top, round_ in pairs:
         if top > .3:
@@ -348,7 +353,7 @@ def flatten(a, mk, pairs, K=1):
     paint = ((small[..., :3].min(-1) > 215)).astype(np.uint8)
     known = ((small[..., 3] > 230) & (mk['slab'] > 0) & (need == 0) & (now == 0) & (grow(things, 5) == 0) & (grow(paint, 5) == 0)).astype(np.uint8)
     a = refill(a, need & grow(mk['slab'] | now, 5), known, now, K)
-    for box, new, top, round_ in sorted(moved, key=lambda p: p[2]):
+    for box, new, top, round_ in sorted((p for p in moved if p[3] is not None), key=lambda p: p[2]):
         A, B = corners(box)[:3] * K, corners(new)[:3] * K
         x0, y0 = np.maximum(np.floor(corners(new).min(0) * K).astype(int) - 2, 0)
         x1, y1 = np.minimum(np.ceil(corners(new).max(0) * K).astype(int) + 3, a.shape[1::-1])

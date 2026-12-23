@@ -408,7 +408,7 @@ function skinMat(skin) {
   return grain(mat(new THREE.Color(1.4, 1.4, 1.4), { map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), skin.size[0] / 56, skin.size[1] / 32);
 }
 const drawn = { '': STONE };
-function finish({ facade = '', facade_color, wall_color } = {}) {
+function finish({ facade = '', facade_color, wall_color, band_color, rail_color } = {}) {
   const kind = Object.hasOwn(FINISH, facade) ? facade : '';
   FACADE_SIDE.map = drawn[kind] ||= FINISH[kind]();
   FACADE_SIDE.color.set(facade_color || '#ffffff');
@@ -416,6 +416,8 @@ function finish({ facade = '', facade_color, wall_color } = {}) {
   WALL_SIDE.color.set(wall_color || '#d6d1c8');
   WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
   SLAB_SIDE.color.set(facade_color || '#55524c'); if (facade_color) SLAB_SIDE.color.multiplyScalar(0.6);     // floor edges, as a band round the building
+  if (band_color) { SLAB_SIDE.color.set(band_color); FACADE_TOP.color.set(band_color); WALL_CAP.color.set(band_color); }
+  RAIL.color.set(rail_color || 0x8a8d92); RAIL.metalness = rail_color ? 0 : 0.4; BARS.color.set(rail_color || 0xffffff); wooden = !!rail_color;      // wooden balusters in place of glass
 }
 const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 const GLASS_TOP = new THREE.MeshStandardMaterial({ color: 0x9cc8f0, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45, depthWrite: false });
@@ -423,6 +425,8 @@ const METAL = mat(0x5d6168, { roughness: 0.45, metalness: 0.6 });
 const SLAB_SIDE = mat(0x55524c);
 const RAIL = mat(0x8a8d92, { roughness: 0.5, metalness: 0.4 });
 const RAIL_PANE = new THREE.MeshStandardMaterial({ color: 0xb9cad8, transparent: true, opacity: 0.22, depthWrite: false });
+let wooden = false;
+const BARS = new THREE.MeshStandardMaterial({ map: canvasTex(32, 4, (x, w, h) => { x.clearRect(0, 0, w, h); x.fillStyle = '#fff'; x.fillRect(4, 0, 13, h); }, 0.17, 1), alphaTest: 0.5, roughness: 0.8, side: THREE.DoubleSide });
 const SOFTFLOOR = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.32, depthWrite: false });
 
 // ---------- furniture and stairs ----------
@@ -720,6 +724,17 @@ const BUILD = {
       k.raw(g, c.clone().multiplyScalar(0.72 + rnd() * 0.45));
     }
   },
+  folded(k, c, w, d, h = 2.5) { k.cyl(DARK, 0, 0, 0, 0.22, 0.2, 0.08, 10); k.cyl(DARK, 0, 0, 0, 0.025, 0.025, 0.9, 6); k.cyl(c, 0, 0.8, 0, w * 0.5, w * 0.2, h - 1, 10); k.cyl(c, 0, h - 0.2, 0, w * 0.2, 0.02, 0.2, 8); },   // a closed parasol
+  // hanging lamp, h: height of its bulbs over the floor
+  chandelier(k, c, w, d, h = 2.05) {
+    const n = Math.max(5, Math.min(10, Math.round(w * 5))), brass = k.plain ? c : new THREE.Color(0x8a5a1c), bulb = new THREE.Color(0xfff4d6);
+    k.cyl(brass, 0, h - 0.1, 0, 0.05, 0.09, 0.22, 10); k.cyl(brass, 0, h + 0.1, 0, 0.012, 0.012, Math.max(0.1, WALL - h - 0.1), 5);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 2 * Math.PI, R = w / 2 - 0.05;
+      k.raw(new THREE.BoxGeometry(R, 0.025, 0.025).translate(R / 2, h - 0.03, 0).rotateY(a), brass);
+      for (const q of w > 0.7 ? [R, R * 0.68] : [R]) k.raw(new THREE.SphereGeometry(0.055, 8, 6).translate(q, h + 0.05, 0).rotateY(a), bulb);
+    }
+  },
   parasol(k, c, w) { k.cyl(PALE, 0, 0, 0, 0.03, 0.03, 2.35, 8); k.cyl(DARK, 0, 0, 0, 0.26, 0.24, 0.08); k.cyl(c, 0, 2.05, 0, w / 2, 0.05, 0.4, 8); },
   car(k, c, w, l) { vehicle(k, c, w, l, false); }, van(k, c, w, l) { vehicle(k, c, w, l, true); },
   // plain block of a given height (default 0.9 m) with the photo on top: machines, stages, fireplaces, plinths
@@ -852,7 +867,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
   for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola' && p.type !== 'girder')) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([p.type === 'platform' ? [p.pts] : strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
     g.add(m, outline(m));
   }
   return join(g);
@@ -960,7 +975,7 @@ for (const f of M.floors) {
   const slab = prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]);
   if (slab) { slab.castShadow = !isRoof; group.add(slab); }
   const walls = new THREE.Group();
-  const pane = prism(f.rail || [], z + 0.06, z + 1.0, RAIL_PANE);   // see-through railing with a steel top bar
+  const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
   const props = buildProps(f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
   group.add(props, buildStairs(f, z, topMat), buildFixtures(f, z));
