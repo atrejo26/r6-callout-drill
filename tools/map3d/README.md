@@ -102,7 +102,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-chandelier(height = its bulbs over the floor) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
+chandelier(height = its bulbs over the floor) globes(hanging ring of six white globes) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) helicopter(x, y = the rotor's hub, width across the rotor, depth nose to tail, nose at the top) trailer(flat cart, drawbar at the top) bicycle(front wheel at the top) pot(clay) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
@@ -141,6 +141,8 @@ false decides otherwise.
 - Tall things lean away from the middle of the map: a tank's top is drawn beside its foot, and a wall's face beside the wall.
   Place an object by its foot, and don't build what hangs on such a wall face as furniture.
 - Paper litter, rugs, floor stains and light patches are not furniture.
+- Lamps hang under the ceiling or on a wall: `pendant`, `chandelier`, `globes`, `globe`, or a small `box` or `drum` in its own colour
+  with a lift of 1.9 m or more. Their picture is wiped off the floor below.
 
 ## Ground that is not flat
 
