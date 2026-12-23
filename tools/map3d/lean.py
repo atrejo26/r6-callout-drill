@@ -20,13 +20,13 @@ import numpy as np
 SOLID = ('walls', 'soft', 'windows', 'doors')
 # height of what is seen of each kind of item from above, as viewer.html builds it (metres)
 TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, stool=.44, bed=.54,
-            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, globe=2.3, vault=1.8, barrel=.9,
+            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, globe=2.3, pendant=2.2, vault=1.8, barrel=.9,
             partition=1.38, box=.9, toilet=.5, sink=.86, bath=.55, monitor=1.1, screen=1.7, plant=.8, bush=.5, tree=3, pine=2.5,
-            palm=4, car=1.1, van=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
+            palm=4, car=1.1, estate=1.5, van=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
-ROUND = {'chandelier', 'folded', 'globe', 'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
-OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush'}
-OFF = {'chandelier', 'folded', 'globe', 'parasol'}                       # painted across the floor below them: only filled in, never laid under them
+ROUND = {'chandelier', 'folded', 'globe', 'pendant', 'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
+OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush'}
+OFF = {'chandelier', 'folded', 'globe', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
 
@@ -205,7 +205,7 @@ def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, s
 
 def off(it):
     """Hangs clear of the floor, which shows its picture: the picture is only filled in."""
-    return it[0] in OFF or it[0] == 'bush' and len(it) > 8 and (it[8] or 0) > 0.8
+    return it[0] in OFF or it[0] == 'bush' and len(it) > 8 and (it[8] or 0) > 0.3
 
 
 def stand(extra, lean, mk, storey, ground=False):
@@ -335,6 +335,14 @@ def shape(size, box, round_, K=1):
 def flatten(a, mk, pairs, K=1):
     """The floor's picture as seen straight from above: see the top of this file."""
     art, size = a.copy(), mk['slab'].shape
+    for box, _, _, round_ in pairs:
+        if round_ is None:                                   # hangs over something: what is below shows its own picture
+            x, y, r = box[0] * K, box[1] * K, max(box[2:4]) * K * .62
+            x0, y0, x1, y1 = max(int(x - r) - 9, 0), max(int(y - r) - 9, 0), int(x + r) + 10, int(y + r) + 10
+            m = np.zeros(art[y0:y1, x0:x1].shape[:2], np.uint8)
+            cv2.ellipse(m, ((x - x0, y - y0), (box[2] * K * 1.24, box[3] * K * 1.24), box[4]), 1, -1)
+            if m.any():
+                art[y0:y1, x0:x1, :3] = cv2.inpaint(art[y0:y1, x0:x1, :3].copy(), m, 5, cv2.INPAINT_TELEA)
     now = np.maximum.reduce([mk[k] for k in SOLID])
     grow = lambda m, r: cv2.dilate(m, np.ones((r, r), np.uint8))
     small = a[K // 2::K, K // 2::K]

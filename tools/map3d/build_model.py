@@ -695,6 +695,9 @@ def lift_cloths(a, cloths, K, paint=()):
         assert spot[..., 3].max() < 8, f'cloth kept at {sx},{sy} would cover something'
         spot[:] = cv2.resize(art[y0 * K:y1 * K, x0 * K:x1 * K], (w * K, h * K), interpolation=cv2.INTER_AREA)
         c['uv'] = [(sx + (x - int(x0)) * w / (x1 - x0), sy + (y - int(y0)) * h / (y1 - y0)) for x, y in c['pts']]
+    for c in paint:
+        if 'color' in c:             # a plain floor where the art shows nothing
+            cv2.fillPoly(a, [np.int32(np.array(c['pts']) * K)], (*c['color'], 255))
     for c in [*cloths, *paint]:
         if 'fill' in c:
             m = np.zeros(a.shape[:2], np.uint8)
