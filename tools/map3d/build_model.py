@@ -38,6 +38,7 @@ import r6calls  # noqa: E402
 sys.path.insert(0, HERE)
 import hills  # noqa: E402
 import lean as tilt  # noqa: E402
+import skins  # noqa: E402
 
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
@@ -1040,6 +1041,7 @@ def main(work, mid, svg=None, hd=False):
             fl['raise'] = extra['raise'][0]
         outside = FACES and not is_roof and (n >= 1 or 'hills' in extras.get('street', {}))    # a Basement on a slope shows
         air = open_air(mk, covered(n)) if outside else None
+        inner = {}
         for key, mask in mk.items():
             shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',))
             if outside and key in ('walls', 'windows', 'doors') and shapes:
@@ -1047,6 +1049,14 @@ def main(work, mid, svg=None, hd=False):
                 shapes = [[pts for pts, _ in p] for p in sides]
                 fl.setdefault('out', {})[key] = [[s for _, s in p] for p in sides]
             fl[key] = [[to_m(r) for r in p] for p in shapes]
+            if key in ('walls', 'windows', 'doors') and shapes:
+                inner[key] = shapes
+        if n in leans and inner:
+            art = np.asarray(Image.open(os.path.join(pic_dir, f'f{n}-pic.png')).convert('RGBA'))
+            sheet, skin = skins.straighten(art, art.shape[0] // mk['slab'].shape[0], leans[n], inner, fl.get('out', {}), masks[n], M * k)
+            if skin:
+                fl['skin'] = dict(texture=f'walls{n}.webp', **skin)
+                save_webp(Image.fromarray(sheet), os.path.join(out_dir, fl['skin']['texture']), quality=80, method=6)
         fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{n}-pic.png'))[..., :3], extra, H, fit, k, drawn=[p[0] for p in pairs] if pairs else None)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(n, []) for x, y in [fit(p['x'], p['y'])]]

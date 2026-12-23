@@ -222,13 +222,20 @@ function prism(polys, z0, z1, mats, shade = false) {
 // Walls whose faces know which side they are on: polys and, for each ring, '1' where the face
 // from a point to the next is outdoors. mats: cap, indoor face, outdoor face. Textures run on
 // from piece to piece: across by position, up from the floor (indoors) or the street (outdoors).
-function faces(polys, sides, z0, z1, floor, mats) {
+// skin: the walls' own pictures (skins.py), used where an indoor face has one: mats[3]
+function faces(polys, sides, z0, z1, floor, mats, skin, which) {
   if (!polys.length || z1 <= z0) return null;
-  const pos = [], nor = [], uv = [], col = [], groups = [[], [], []];
-  const quad = (a, b, out) => {
+  const pos = [], nor = [], uv = [], col = [], groups = [[], [], [], []];
+  const quad = (a, b, out, strip, back) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-6) return;
     const s = dx > 1e-6 || (Math.abs(dx) <= 1e-6 && dy > 0) ? 1 : -1, u = p => s * (p[0] * dx + p[1] * dy) / l;
     const base = out ? 0 : floor, lit = y => { const h = (y - floor) / Math.min(z1 - floor, 2.6); return 0.62 + 0.38 * Math.min(1, Math.pow(Math.max(h, 0), 0.7)); };
+    if (strip) {
+      const [x, y, w] = strip, [W, H] = skin.size, at = back ? [x + w - 0.5, x + 0.5] : [x + 0.5, x + w - 0.5];
+      for (const [p, h] of [[a, z0], [b, z0], [b, z1], [a, z0], [b, z1], [a, z1]])
+        groups[3].push([p[0], h, -p[1], dy / l, 0, dx / l, at[p === a ? 0 : 1] / W, 1 - (y + 0.5 + (1 - (h - floor) / WALL) * (skin.rows - 1)) / H, 1]);
+      return;
+    }
     for (const [p, y] of [[a, z0], [b, z0], [b, z1], [a, z0], [b, z1], [a, z1]]) {
       groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), lit(y)]);
     }
@@ -236,7 +243,7 @@ function faces(polys, sides, z0, z1, floor, mats) {
   polys.forEach((p, i) => p.forEach((ring, j) => {
     const area = ring.reduce((t, a, n) => { const b = ring[(n + 1) % ring.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0);
     const turn = (area > 0) === (j === 0);      // walk with the solid on the left
-    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; turn ? quad(a, b, sides[i][j][n] === '1') : quad(b, a, sides[i][j][n] === '1'); });
+    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = !out && skin && skin.strips[skin.at[which][i][j][n]]; turn ? quad(a, b, out, strip) : quad(b, a, out, strip, true); });
   }));
   for (const [y, up] of [[z1, 1], [z0, -1]]) {
     if (up < 0 && z0 <= floor) continue;        // stands on the floor
@@ -359,6 +366,12 @@ const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, ve
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+// the walls' own pictures
+function skinMat(skin) {
+  const t = tex(skin.texture, [0, 0, 1, 1]);
+  // painted with their light, so the scene's own shading is given back
+  return grain(mat(new THREE.Color(1.4, 1.4, 1.4), { map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), skin.size[0] / 56, skin.size[1] / 32);
+}
 const drawn = { '': STONE };
 function finish({ facade = '', facade_color, wall_color } = {}) {
   const kind = Object.hasOwn(FINISH, facade) ? facade : '';
@@ -877,12 +890,13 @@ for (const f of M.floors) {
   if (!isRoof) {
     add(prism(f.plug || [], z - SLAB, z, PLUG), false);
     const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
-    if (f.out) {
-      const on = k => f.out[k] || [];
-      add(faces(f.walls, on('walls'), z, z + WALL, z, sided));
-      add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided));
-      add(faces(f.windows, on('windows'), z, z + SILL, z, sided));
-      add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided));
+    if (f.out || f.skin) {
+      const on = k => f.out?.[k] || [];
+      if (f.skin) sided.push(skinMat(f.skin));
+      add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls'));
+      add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided, f.skin, 'doors'));
+      add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows'));
+      add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided, f.skin, 'windows'));
     } else {
       add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));

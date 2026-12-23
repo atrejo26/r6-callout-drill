@@ -30,6 +30,10 @@ the same x, y on each floor. Kafe, Clubhouse, Chalet, Nighthaven Labs and Lair a
 camera, so higher floors are larger; `fit` brings each floor into 1F's frame. To carry a point from one
 floor's picture to another's: `x1F = x * scale + dx`, then undo the other floor's fit.
 
+On floors painted in perspective (`lean`, below) the art also shows the faces of the walls that look towards the
+camera. `skins.py` cuts them out, stretches them to size and packs them into `walls<floor>.webp`; walls that face
+away take the colours of the walls seen in the same room. On the other maps the inner walls are plain.
+
 ## props/<map id>.json
 
     { "metres_per_px": 0.0200,
