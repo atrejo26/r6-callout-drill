@@ -20,7 +20,10 @@ hatches and ladders drawn on), plus the street around the building.
 """
 import json, os, re, subprocess, sys, urllib.request
 import cv2
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
+from shapely.geometry import Polygon
 from lxml import etree
 from PIL import Image
 
@@ -31,7 +34,7 @@ import r6calls  # noqa: E402
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
 M = M_PER_UNIT / PX  # metres per pixel
-OVERLAYS = ['fh', 'ld', 'dt']  # drawn onto the floor texture
+OVERLAYS = ['ld', 'dt']  # drawn onto the floor texture
 LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt', 'ld']
 
 
@@ -65,7 +68,80 @@ def rgba(path):
     return np.asarray(Image.open(path).convert('RGBA'))
 
 
-def polys(mask, eps=0.9, min_area=30):
+def regularize(ring, snap_deg=12, jog=4.0, max_move=11.0):
+    """Straighten a traced ring: edges within snap_deg of a multiple of 45 degrees
+    are snapped to it, runs of same-direction edges (pixel stair steps, tiny jogs)
+    are merged into one straight line, and corners are rebuilt where the lines
+    meet. Curved walls (no near-45 edges) are left as traced."""
+    P = np.asarray(ring, float)
+    n = len(P)
+    if n < 4:
+        return P
+    E = [(P[i], P[(i + 1) % n]) for i in range(n)]
+    ang, ln = [], []
+    for p, q in E:
+        d = q - p
+        ln.append(float(np.hypot(*d)))
+        a = np.degrees(np.arctan2(d[1], d[0])) % 180
+        s45 = round(a / 45) * 45 % 180
+        ang.append(s45 if abs((a - s45 + 90) % 180 - 90) < snap_deg else None)
+    # absorb short jogs between two edges of the same snapped direction
+    for i in range(n):
+        if ln[i] < jog and ang[i - 1] is not None and ang[i - 1] == ang[(i + 1) % n]:
+            ang[i] = ang[i - 1]
+    # group consecutive edges into lines
+    start = next((i for i in range(n) if ang[i] != ang[i - 1] or ang[i] is None), None)
+    if start is None:
+        return P
+    groups, cur = [], [start]
+    for k in range(1, n):
+        i = (start + k) % n
+        if ang[i] is not None and ang[i] == ang[cur[-1]]:
+            cur.append(i)
+        else:
+            groups.append(cur); cur = [i]
+    groups.append(cur)
+    # a short diagonal between two long square edges is a blurred corner
+    glen = lambda g: sum(ln[i] for i in g)
+    if len(groups) > 4:
+        sq = lambda g: ang[g[0]] is not None and ang[g[0]] % 90 == 0
+        m = len(groups)
+        groups = [g for i, g in enumerate(groups)
+                  if not (not sq(g) and glen(g) < 11 and sq(groups[i - 1]) and sq(groups[(i + 1) % m])
+                          and ang[groups[i - 1][0]] != ang[groups[(i + 1) % m][0]]
+                          and min(glen(groups[i - 1]), glen(groups[(i + 1) % m])) > 1.6 * glen(g))]
+    if len(groups) < 3:
+        return P
+    lines = []   # (point, direction)
+    for g in groups:
+        a = ang[g[0]]
+        if a is None:
+            p, q = E[g[0]]
+            lines.append((p, (q - p) / max(np.hypot(*(q - p)), 1e-9), g))
+            continue
+        d = np.array([np.cos(np.radians(a)), np.sin(np.radians(a))])
+        nrm = np.array([-d[1], d[0]])
+        w = np.array([max(ln[i], 0.5) for i in g])
+        mids = np.array([(E[i][0] + E[i][1]) / 2 for i in g])
+        off = float((mids @ nrm * w).sum() / w.sum())
+        lines.append((nrm * off, d, g))
+    out = []
+    for k in range(len(lines)):
+        (p1, d1, g1), (p2, d2, g2) = lines[k - 1], lines[k]
+        orig = E[g2[0]][0]                       # traced corner between them
+        cr = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(cr) < 0.08:                      # (nearly) parallel: keep traced corner
+            v = orig
+        else:
+            t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / cr
+            v = p1 + d1 * t
+            if np.hypot(*(v - orig)) > max_move:
+                v = orig
+        out.append(v)
+    return np.array(out)
+
+
+def polys(mask, eps=1.4, min_area=30, clean=True):
     """Mask -> [[outer, hole, ...], ...] with rings as [[x, y], ...] in pixels."""
     cs, hier = cv2.findContours(mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     out = []
@@ -81,9 +157,25 @@ def polys(mask, eps=0.9, min_area=30):
             if cv2.contourArea(cs[j]) >= min_area / 2:
                 rings.append(cs[j])
             j = hier[j][0]
-        rings = [cv2.approxPolyDP(r, eps, True).reshape(-1, 2) for r in rings]
-        if len(rings[0]) >= 3:
-            out.append([r.tolist() for r in rings if len(r) >= 3])
+        (x, y), rad = cv2.minEnclosingCircle(c)
+        if clean and len(rings) == 1 and 8 < rad < 30 and cv2.contourArea(c) > 0.78 * np.pi * rad * rad:
+            t = np.linspace(0, 2 * np.pi, 24, endpoint=False)   # a round pillar
+            r = np.sqrt(cv2.contourArea(c) / np.pi) + 0.5
+            out.append([np.round(np.c_[x + r * np.cos(t), y + r * np.sin(t)], 2).tolist()])
+            continue
+        raw = [cv2.approxPolyDP(r, eps, True).reshape(-1, 2).astype(float) for r in rings]
+        raw = [r for r in raw if len(r) >= 3]
+        if not raw:
+            continue
+        fixed = [regularize(r) if clean else r for r in raw]
+        if clean:
+            try:   # keep the cleaned shape only if it is valid and close to the trace
+                a, b = Polygon(raw[0], raw[1:]), Polygon(fixed[0], fixed[1:])
+                if not b.is_valid or abs(b.area - a.area) > 0.12 * a.area + 20:
+                    fixed = raw
+            except Exception:
+                fixed = raw
+        out.append([np.round(r, 2).tolist() for r in fixed if len(r) >= 3])
     return out
 
 
@@ -115,33 +207,26 @@ def floor_masks(d, n):
     white = ((a > 200) & (mn > 215) & (mx - mn < 30)).astype(np.uint8)
     k = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r))
     walls = cv2.morphologyEx(white, cv2.MORPH_OPEN, k(7))
-    # drop blobs that aren't walls (lamps, papers, glare): keep wall networks and
-    # anything convex and solid (pillars, short straight wall stubs)
+    # Walls are flat pure white with a clearly darker floor around them. Lamps,
+    # papers and light glare on the photo are off-white or fade into the floor.
     num, lab, st, _ = cv2.connectedComponentsWithStats(walls, 8)
     keep = np.zeros(num, bool)
     for i in range(1, num):
         x, y, w, h, area = st[i]
-        if area < 300:
+        if area < 120:
             continue
         if area > 6000:
             keep[i] = True
             continue
-        c, _ = cv2.findContours((lab[y:y + h, x:x + w] == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        hull = cv2.contourArea(cv2.convexHull(max(c, key=cv2.contourArea)))
-        keep[i] = hull > 0 and area / hull > 0.93 and area / float(w * h) > 0.6
-    # light glare on the floor photo is a bright spot fading into bright floor;
-    # a real pillar or wall stub has a clearly darker floor right around it
-    for i in np.nonzero(keep)[0]:
-        x, y, w, h, area = st[i]
-        if area > 6000:
-            continue
-        x0, y0 = max(x - 8, 0), max(y - 8, 0)
-        b = (lab[y0:y + h + 8, x0:x + w + 8] == i).astype(np.uint8)
-        ring = (cv2.dilate(b, k(9)) & (1 - cv2.dilate(b, k(3)))).astype(bool)
-        ring &= (a[y0:y + h + 8, x0:x + w + 8] > 200) & (white[y0:y + h + 8, x0:x + w + 8] == 0)
-        if ring.any():
-            g = np.median(mn[y0:y + h + 8, x0:x + w + 8][ring])
-            keep[i] = not (185 <= g < 250)
+        box = np.s_[max(y - 8, 0):y + h + 8, max(x - 8, 0):x + w + 8]
+        b = (lab[box] == i).astype(np.uint8)
+        ring = (cv2.dilate(b, k(11)) & (1 - cv2.dilate(b, k(7)))).astype(bool)
+        pure = (mn[box][b > 0] >= 252).mean()
+        edge = np.median(mn[box][ring])
+        keep[i] = pure > 0.9 or (pure > 0.6 and edge < 118) or (pure > 0.4 and edge < 60)
+        if not keep[i] and area > 300 and pure > 0.7 and edge < 185:   # pillar on a pale floor
+            c = max(cv2.findContours(b, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], key=cv2.contourArea)
+            keep[i] = area > 0.93 * cv2.contourArea(cv2.convexHull(c))
     walls = keep[lab].astype(np.uint8)
     lay = lambda l: rgba(os.path.join(d, f'f{n}-{l}.png'))[..., 3] > 60
     soft = cv2.dilate(lay('bw').astype(np.uint8), k(5))
@@ -170,29 +255,132 @@ def floor_masks(d, n):
     return dict(walls=walls, soft=soft, windows=windows, doors=doors & (1 - soft), slab=slab, softfloor=softfloor)
 
 
-def finish(mk, void, upper):
-    """Cut the void out of the slab; on upper floors put a railing on open edges."""
+def finish(d, n, mk, void, upper, roof, extra):
+    """Cut voids and hatches out of the slab, split off the outer (facade) walls,
+    put railings on open upper edges, a parapet and skylights on the roof."""
     k = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r))
+    # shapes the furniture file says are not walls (white table tops, sun patches)
+    for x, y in extra.get('not_wall', []):
+        num, lab = cv2.connectedComponents(mk['walls'], connectivity=8)
+        near = np.unique(lab[y - 12:y + 13, x - 12:x + 13])
+        for i in near[near > 0]:
+            if (lab == i).sum() < 4000:
+                mk['walls'][lab == i] = 0
+    for x, y, r in extra.get('pillars', []):   # round pillars the photo hides
+        cv2.circle(mk['walls'], (x, y), r, 1, -1)
+    for x0, y0, x1, y1 in extra.get('erase', []):   # white trim that isn't wall height
+        mk['walls'][y0:y1, x0:x1] = mk['doors'][y0:y1, x0:x1] = 0
+    s = mk['slab']
+    # outside = everything not enclosed by this floor's slab
+    filled = s.copy()
+    cs, _ = cv2.findContours(s, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(filled, cs, -1, 1, -1)
+    outside = 1 - filled
+    lay = lambda l: rgba(os.path.join(d, f'f{n}-{l}.png'))[..., 3] > 60
+    def boxes(l, size=None):
+        m = np.zeros_like(s)
+        num, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(lay(l).astype(np.uint8), k(5)), 8)
+        for x, y, w, h, area in st[1:]:
+            if area < 100:
+                continue
+            cx, cy = x + w / 2, y + h / 2
+            hw, hh = (size / M / 2, size / M / 2) if size else (w / 2 - 6, h / 2 - 6)
+            m[int(cy - hh):int(cy + hh), int(cx - hw):int(cx + hw)] = 1
+        return m
+    ring = lambda m, r: cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_RECT, (r, r))) & (1 - m)
+    z = np.zeros_like(s)
+    mk.update(facade=z, hatch=z, hatch_rim=z, parapet=z, skylight=z, skylight_rim=z)
+    cut = z.copy()
+    for x0, y0, x1, y1 in extra.get('voids', []):   # stairwells, small atria
+        cut[y0:y1, x0:x1] = 1
+    for poly in extra.get('void_polys', []):   # large openings, traced by hand
+        cv2.fillPoly(cut, [np.array(poly, np.int32)], 1)
+    if roof:
+        s = s & (1 - cut) if void is None else s & (1 - cut) & (1 - void)
+        sky = boxes('sl') & s
+        mk['skylight'], mk['skylight_rim'] = sky, ring(sky, 7) & s
+        mk['parapet'] = s & (1 - cv2.erode(s, k(int(0.35 / M))))
+        mk['slab'] = s & (1 - sky)
+        mk['walls'] = z
+    else:
+        hatch = boxes('fh', 1.45) & s if n >= 1 else z
+        mk['hatch'], mk['hatch_rim'] = hatch, ring(hatch, 7) & s & (1 - hatch)
+        mk['slab'] = s & (1 - hatch)
+        if n >= 1:   # outer walls get the facade material
+            band = cv2.dilate(outside, k(int(0.9 / M)))
+            mk['facade'] = mk['walls'] & band
+            mk['walls'] = mk['walls'] & (1 - mk['facade'])
     if void is not None:
         mk['slab'] = mk['slab'] & (1 - void)
-        mk['softfloor'] = mk['softfloor'] & mk['slab']
-    if upper:
-        s = mk['slab']
-        edge = s & (1 - cv2.erode(s, k(9)))
-        solid = mk['walls'] | mk['soft'] | mk['windows'] | mk['doors']
-        mk['rail'] = edge & (1 - cv2.dilate(solid, k(11)))
-    else:
-        mk['rail'] = np.zeros_like(mk['slab'])
+    solid = mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['doors']
+    mk['slab'] = mk['slab'] & (1 - cut)
+    mk['softfloor'] = mk['softfloor'] & mk['slab']
+    # walls standing over an opening have no slab under them; fill that gap
+    mk['plug'] = z if roof or n < 2 else (solid | mk['walls']) & (1 - mk['slab'])
+    if roof or n < 1:
+        mk['rail'] = z
+        return mk
+    sl = mk['slab'] | mk['hatch']
+    e = sl & (1 - cv2.erode(sl, k(7)))
+    if not upper:   # ground floor: only around the stairwells
+        e &= cv2.dilate(cut, k(15))
+    for x0, y0, x1, y1 in extra.get('norail', []):   # where stairs arrive or leave
+        e[y0:y1, x0:x1] = 0
+    rail = e & (1 - cv2.dilate(solid, k(11)))
+    num, lab, st, _ = cv2.connectedComponentsWithStats(rail, 8)
+    keep = np.maximum(st[:, 2], st[:, 3]) > 0.6 / M      # no stray bits
+    keep[0] = False
+    mk['rail'] = keep[lab].astype(np.uint8)
     return mk
 
 
-def texture(d, n, out):
+def texture(d, n, out, mk=None):
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
     for l in OVERLAYS:
         base.alpha_composite(Image.open(os.path.join(d, f'f{n}-{l}.png')).convert('RGBA'))
+    if mk is not None:   # soft contact shadow where walls meet the floor
+        solid = (mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['parapet']).astype(np.float32)
+        ao = cv2.GaussianBlur(solid, (0, 0), 0.22 / M) * 0.55 + cv2.GaussianBlur(solid, (0, 0), 0.8 / M) * 0.3
+        f = np.clip(1 - ao, 0.45, 1)[..., None]
+        a = np.array(base).astype(np.float32)
+        a[..., :3] *= f
+        base = Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
     bb = base.getchannel('A').getbbox()
-    base.crop(bb).save(out, 'WEBP', quality=82, method=6)
+    base.crop(bb).save(out, 'WEBP', quality=84, method=6)
     return bb
+
+
+def furniture(d, n, extra, H):
+    """Items from props/<map>.json -> metres, each tinted with the colour the
+    floor photo shows inside its footprint (lifted, as the photos are dark)."""
+    pic = rgba(os.path.join(d, f'f{n}-pic.png'))[..., :3]
+    def tint(box):
+        m = np.zeros(pic.shape[:2], np.uint8)
+        cv2.fillPoly(m, [np.round(box).astype(np.int32)], 1)
+        px = pic[m > 0].astype(float)
+        c = np.median(px, axis=0) if len(px) else np.array([128.] * 3)
+        c = c.mean() + (c - c.mean()) * 1.1
+        top = max(c.max(), 1)
+        return [int(v) for v in np.clip(c * min(max(top, 95), 215) / top, 0, 255)]
+    pt = lambda x, y: [round(x * M, 3), round((H - y) * M, 3)]
+    items = []
+    for t, x, y, w, l, *r in extra.get('items', []):
+        r = r[0] if r else 0
+        core = cv2.boxPoints(((float(x), float(y)), (w * .8, l * .8), float(r)))
+        items.append([t, *pt(x, y), round(w * M, 3), round(l * M, 3), r, tint(core)])
+    paths = [dict(type=t, w=round(w * M, 3), pts=[pt(*q) for q in pts],  # colour from its first point
+                 
+                  color=tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
+             for t, w, pts in extra.get('paths', [])]
+    stairs = []
+    for q in extra.get('stairs', []):
+        q = dict(q)
+        q['x'], q['y'] = pt(q['x'], q['y'])
+        for key in ('w', 'l', 'r0', 'r1'):
+            if key in q:
+                q[key] = round(q[key] * M, 3)
+        stairs.append(q)
+    return dict(items=items, paths=paths, stairs=stairs)
 
 
 def label_points(data_map, root, box_svg, floor_name_to_n):
@@ -256,22 +444,32 @@ def main(work, mid, svg=None):
     data = json.load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src', 'callouts.json')))
     dmap = next((m for m in data['maps'] if m['id'] == folder), None)
     labels = label_points(dmap, root, box, names) if dmap else {}
+    pf = os.path.join(HERE, 'props', mid + '.json')
+    extras = json.load(open(pf))['floors'] if os.path.exists(pf) else {}
     model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M,
                  size=[round(box[2] * PX * M, 3), round(H * M, 3)], floors=[])
-    for n in ns:
+    def build_floor(n):
         mk = floor_masks(layer_dir, n)
-        void = void_mask(layer_dir, n, n - 1) if n - 1 in ns and n >= 2 else None
-        mk = finish(mk, void, n >= 2 and n in names.values())
+        is_roof = n not in names.values()
+        extra = extras.get(str(n), {})
+        auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra
+        void = void_mask(layer_dir, n, n - 1) if auto else None
+        mk = finish(layer_dir, n, mk, void, n >= 2, is_roof, extra)
         tex = f'floor{n}.webp'
-        bb = texture(layer_dir, n, os.path.join(out_dir, tex))
+        bb = texture(layer_dir, n, os.path.join(out_dir, tex), mk)
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
         for key, mask in mk.items():
-            fl[key] = [[to_m(r) for r in p] for p in polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30)]
+            fl[key] = [[to_m(r) for r in p] for p in polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30,
+                                                       clean=key not in ('softfloor',))]
+        fl['props'] = furniture(layer_dir, n, extra, H)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(p['x'] * M, 2), y=round((H - p['y']) * M, 2))
                         for p in labels.get(n, [])]
-        model['floors'].append(fl)
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
+        return fl
+
+    with ThreadPoolExecutor() as ex:   # OpenCV and numpy release the GIL
+        model['floors'] = list(ex.map(build_floor, ns))
     bg = Image.open(os.path.join(layer_dir, 'bg.png')).convert('RGB')
     bg.save(os.path.join(out_dir, 'ground.webp'), 'WEBP', quality=78, method=6)
     model['ground'] = dict(texture='ground.webp',
