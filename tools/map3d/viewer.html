@@ -549,6 +549,27 @@ const BUILD = {
       leaf(k, Math.cos(a) * q * w / 2, 2.75 + u * 0.95, Math.sin(a) * q * d / 2, 0.15 + rnd() * 0.17, new THREE.Color().setHSL(0.15 + rnd() * 0.06, 0.42, 0.2 + rnd() * 0.17));
     }
   },
+  palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
+    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, n = 13, R = Math.min(w, d) / 2;
+    for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
+    for (let i = 0; i < n; i++) {
+      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.35, p = [], W = 0.2 + R * 0.09;
+      for (let j = 0; j < 4; j++) for (const [u, v] of [[j, 1], [j, -1], [j + 1, 1], [j + 1, 1], [j, -1], [j + 1, -1]]) {
+        const t = u / 4, o = v * W * Math.sin(Math.PI * Math.min(t + 0.12, 1)) , x = r * t;
+        p.push(Math.cos(a) * x - Math.sin(a) * o + lean, h + up * Math.sin(t * 2.6) - t * t * R * 0.55 - Math.abs(o) * 0.35, Math.sin(a) * x + Math.cos(a) * o);
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
+      k.raw(g, new THREE.Color().setHSL(0.2 + rnd() * 0.05, 0.36, 0.2 + rnd() * 0.12));
+    }
+  },
+  rubble(k, c, w, d) {   // tumbled chunks, thickest in the middle
+    const n = Math.min(60, Math.max(7, Math.round(w * d * 16)));
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * 6.283, q = Math.pow(rnd(), 0.7), e = 0.07 + rnd() * 0.17, h = e * (0.35 + rnd() * 0.4);
+      const g = new THREE.BoxGeometry(e * (0.8 + rnd() * 0.7), h, e).rotateZ((rnd() - 0.5) * 0.7).rotateY(rnd() * 3.14).translate(Math.cos(a) * q * w * 0.46, h / 2 + (1 - q) * 0.12 * rnd(), Math.sin(a) * q * d * 0.46);
+      k.raw(g, c.clone().multiplyScalar(0.72 + rnd() * 0.45));
+    }
+  },
   parasol(k, c, w) { k.cyl(PALE, 0, 0, 0, 0.03, 0.03, 2.35, 8); k.cyl(DARK, 0, 0, 0, 0.26, 0.24, 0.08); k.cyl(c, 0, 2.05, 0, w / 2, 0.05, 0.4, 8); },
   car(k, c, w, l) { vehicle(k, c, w, l, false); }, van(k, c, w, l) { vehicle(k, c, w, l, true); },
   // plain block of a given height (default 0.9 m) with the photo on top: machines, stages, fireplaces, plinths
@@ -711,7 +732,7 @@ const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP -
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
-let ground = null, street = null, choices = [];
+let ground = null, street = null, skyline = null, choices = [];
 function buildFloors() {
 for (const f of M.floors) {
   const z = elev(f.n), isRoof = f.name === 'Roof';
@@ -784,8 +805,11 @@ if (M.ground) {
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
-  street = M.street ? buildProps({ props: M.street }, -0.04, ground.material) : null;
-  if (street) scene.add(street);
+  // around the building; what is taller than a van would stand in the way of a single floor
+  const all = M.street?.items || [], tall = i => !['tree', 'bush', 'car', 'van', 'truck'].includes(i[0]) && (i[7] || 0) + (i[9] || 0) > 2.6;
+  street = buildProps({ props: { items: all.filter(i => !tall(i)), paths: M.street?.paths } }, -0.04, ground.material);
+  skyline = buildProps({ props: { items: all.filter(tall) } }, -0.04, ground.material);
+  scene.add(street, skyline);
 }
 }
 
@@ -818,6 +842,7 @@ function setFloor(id) {
   }
   if (ground) ground.visible = state.ground && (id === 'all' || id >= 1);
   if (street) street.visible = ground.visible && state.props;
+  if (skyline) skyline.visible = street.visible && id === 'all';
   renderer.shadowMap.needsUpdate = true;
   // keep the camera's target on the floor being looked at
   const lvl = id === 'all' ? 0 : elev(id);
@@ -983,8 +1008,8 @@ function clearMap() {
     for (const m of [c.material].flat()) if (m && !SHARED.has(m)) { m.map?.dispose(); m.dispose(); }
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
-  for (const o of [ground, street]) if (o) { scene.remove(o); drop(o); }
-  floors.length = 0; ground = street = null;
+  for (const o of [ground, street, skyline]) if (o) { scene.remove(o); drop(o); }
+  floors.length = 0; ground = street = skyline = null;
 }
 function show(model) {
   clearMap();

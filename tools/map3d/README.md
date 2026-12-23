@@ -61,7 +61,11 @@ Per floor, all optional:
 | `skip` | `true` leaves a level out |
 
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
-(vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative.
+(vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative. What is taller than about 2.6 m, other than
+trees and vehicles, shows only in Whole map, so that it never hides a single floor.
+
+`street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely
+mistakes in a built model (blocked doorways, items in walls, bare rooms).
 
 At 0 degrees the back of a seat, headboard, cistern or cabinet, the FRONT of a vehicle, and the TOP of a
 stair point up the image. 90 turns that to the right, 180 down, 270 left.
@@ -69,7 +73,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite) plant(box planter) bush tree parasol car van truck bike(motorbike).
+monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite) plant(box planter) bush tree palm(height of the trunk) rubble(debris heap) parasol car van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
