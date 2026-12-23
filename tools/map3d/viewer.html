@@ -484,11 +484,9 @@ function vehicle(k, c, w, l, van) {
     k.box(new THREE.Color(0xa01b16), a * w * 0.38, belt - 0.24 * s, l / 2 + 0.01, w * 0.14, 0.12 * s, 0.05);
   }
 }
-// leaf colour: the item's own if it was given one, or else a green
-const foliage = (k, c, hue = 0.2, sat = 0.35) => k.plain ? c.clone().multiplyScalar(0.65 + rnd() * 0.6) : new THREE.Color().setHSL(hue + rnd() * 0.06, sat, 0.2 + rnd() * 0.17);
-const leaf = (k, x, y, z, r, c) => k.raw(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.8, 1).rotateZ(rnd() * 3).rotateY(rnd() * 6).translate(x, y, z), c, k.soft);
+const foliage = c => c.clone().multiplyScalar(0.65 + rnd() * 0.6);
 // a tree's crown: clumps that wear the picture seen from above, or the item's own colour
-const clump = (k, g, c, near) => k.plain ? k.raw(g, foliage(k, c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, k.crown, near);
+const clump = (k, g, c, near) => k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, k.crown, near);
 // one of them: a ragged ball, lit as part of the whole crown (mid, height of its middle) and not face by face
 function tuft(r, x, y, z, mid, flat = 0.75) {
   const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position, n = g.attributes.normal, s = rnd() * 9, v = new THREE.Vector3(), o = new THREE.Vector3();
@@ -638,7 +636,7 @@ const BUILD = {
     k.box(new THREE.Color(0x6b6459), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
     for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) {
       const p = -L / 2 + L * (i + 0.5) / n + (rnd() - 0.5) * D * 0.3, q = (rnd() - 0.5) * D * 0.45, r = D * (0.15 + rnd() * 0.12);
-      leaf(k, x ? p : q, 0.5 + rnd() * 0.42, x ? q : p, r, new THREE.Color().setHSL(0.27 + rnd() * 0.05, 0.3, 0.2 + rnd() * 0.16));
+      clump(k, tuft(r, x ? p : q, 0.5 + rnd() * 0.42, x ? q : p, 0.3), c, 0.9);
     }
   },
   tree(k, c, w, d, h = Math.min(5, Math.max(3.4, w * 0.85))) {
@@ -664,14 +662,18 @@ const BUILD = {
   palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
     const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, n = 13, R = Math.min(w, d) / 2;
     for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
-    for (let i = 0; i < n; i++) {
-      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.35, p = [], W = 0.2 + R * 0.09;
-      for (let j = 0; j < 4; j++) for (const [u, v] of [[j, 1], [j, -1], [j + 1, 1], [j + 1, 1], [j, -1], [j + 1, -1]]) {
-        const t = u / 4, o = v * W * Math.sin(Math.PI * Math.min(t + 0.12, 1)) , x = r * t;
-        p.push(Math.cos(a) * x - Math.sin(a) * o + lean, h + up * Math.sin(t * 2.6) - t * t * R * 0.55 - Math.abs(o) * 0.35, Math.sin(a) * x + Math.cos(a) * o);
+    for (let i = 0; i < n; i++) {      // each frond: a drooping rib with a row of leaflets on both sides, yellower to the tip
+      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.4, W = 0.22 + R * 0.13, N = 11, tone = rnd() * 0.07;
+      const at = (t, o, dy = 0) => [Math.cos(a) * r * t - Math.sin(a) * o + lean, h + up * Math.sin(t * 2.6) - t * t * R * 0.55 + dy, Math.sin(a) * r * t + Math.cos(a) * o];
+      for (let part = 0; part < 3; part++) {
+        const p = [];
+        for (let j = 0; j < N; j++) if (Math.floor(j * 3 / N) === part) for (const s of [-1, 1]) {
+          const t = (j + 0.4) / N, l = W * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.2)) * (0.85 + rnd() * 0.3);
+          p.push(...at(t - 0.055, 0), ...at(t + 0.055, 0), ...at(Math.min(1.08, t + 0.13), s * l, -l * 0.42));
+        }
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
+        k.raw(g, new THREE.Color().setHSL(0.225 - part * 0.02 + tone * 0.4, 0.34 + part * 0.05, 0.17 + part * 0.06 + tone), k.soft);
       }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
-      k.raw(g, new THREE.Color().setHSL(0.2 + rnd() * 0.05, 0.36, 0.2 + rnd() * 0.12));
     }
   },
   rubble(k, c, w, d) {   // tumbled chunks, thickest in the middle
@@ -710,8 +712,11 @@ const BUILD = {
   monitor(k, c, w) { k.box(DARK, 0, 0.78, 0, w, 0.38, 0.05); k.box(new THREE.Color(0x4d6f8f), 0, 0.81, 0.03, w - 0.05, 0.31, 0.01); k.box(DARK, 0, 0.74, 0, 0.12, 0.06, 0.12); },
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
   bush(k, c, w, d) {
-    const n = Math.min(160, Math.max(10, Math.round(w * d * 22)));
-    for (let i = 0; i < n; i++) { const a = rnd() * 6.283, q = Math.sqrt(rnd()) * 0.5; leaf(k, Math.cos(a) * q * w, 0.15 + rnd() * 0.55, Math.sin(a) * q * d, 0.14 + rnd() * 0.16, foliage(k, c, 0.24, 0.32)); }
+    const n = Math.min(70, Math.max(7, Math.round(w * d * 9))), m = Math.min(w, d);
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.4 + rnd() * 0.8, q = Math.sqrt((i + 0.5) / n), r = Math.min(m * 0.28, 0.2 + rnd() * 0.16);
+      clump(k, tuft(r, Math.cos(a) * q * (w / 2 - r * 0.8), (0.12 + (1 - q * q) * 0.42 + rnd() * 0.2) * Math.min(1, m / 0.7), Math.sin(a) * q * (d / 2 - r * 0.8), -0.3), c, 0.9);
+    }
   },
   bike(k, c, w, l) {   // motorbike, front at the top
     for (const s of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 18).rotateZ(Math.PI / 2).translate(0, 0.31, s * (l / 2 - 0.31)), TYRE);
@@ -768,7 +773,7 @@ function pergola(k, { pts, w }) {
     for (const [px, py] of [[ax, ay], [bx, by]]) k.box(wood, px, 0, -py, 0.1, H, 0.1);
   }
   const x1 = Math.max(...xs);   // climbing plants over the outer half
-  for (let i = 0; i < 90; i++) { const x = x1 - Math.pow(rnd(), 0.8) * 2.5, y = top - rnd() * (top - edge(x)); leaf(k, x, H + 0.14, -y, 0.12 + rnd() * 0.14, new THREE.Color().setHSL(0.16 + rnd() * 0.05, 0.42, 0.22 + rnd() * 0.15)); }
+  for (let i = 0; i < 90; i++) { const x = x1 - Math.pow(rnd(), 0.8) * 2.5, y = top - rnd() * (top - edge(x)); k.raw(tuft(0.14 + rnd() * 0.16, x, H + 0.14 + rnd() * 0.08, -y, H - 0.6), new THREE.Color().setHSL(0.15 + rnd() * 0.05, 0.4, 0.13 + rnd() * 0.11), k.soft); }
 }
 const ROPE = new THREE.Color(0x8f7a5c);
 // an awning: its outline runs from the north-west corner clockwise with a point half way along each side
