@@ -68,6 +68,9 @@ Per floor, all optional:
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `no_drone` | `[x,y]` of a drone tunnel mouth to leave out: where a duct climbs to another floor instead of coming out |
 | `skip` | `true` leaves a level out |
+| `raise` | `[height m, outline]`: part of a roof that lies higher. Items on it need the same lift (Bank) |
+| `cloths` | hanging awnings: `pts`, the outline from the north-west corner clockwise with a point half way along each side; `h`, the heights of the four corners; `sag`; `ropes` `[corner 0-3, x, y, height]`; `store` `[x, y, scale]`, an empty part of the picture where the cloth's own picture is kept; `fill`, a box of whole floor tiles to lay under it. `from` instead of `store` and `fill`: the outline the picture is taken from, for a roof drawn beside its place (Fortress, Nighthaven Labs) |
+| `paint` | `{"pts" or "circles": [[x,y,r]], "fill": box, "grow": px}` covers something in the picture with ground: the top of a tall tank, drawn beside its foot (Clubhouse) |
 
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
 (vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative. What is taller than about 2.6 m, other than
@@ -83,7 +86,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car van truck bike(motorbike).
+monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
@@ -113,6 +116,8 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 - White, flat, sharp-edged shapes are walls or pillars. Soft-edged white is light: not a wall.
 - A ladder symbol stands beside the ladder, not on it, on every floor that sees it: the ladder runs from the
   lowest floor with an up arrow to the lowest with a down arrow. Look for its rails at the roof edge near by.
+- Tall things lean away from the middle of the map: a tank's top is drawn beside its foot, and a wall's face beside the wall.
+  Place an object by its foot, and don't build what hangs on such a wall face as furniture.
 - Paper litter, rugs, floor stains and light patches are not furniture.
 
 ## Ground that is not flat

@@ -382,7 +382,7 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.under = []; this.soft = []; this.crown = []; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.under = []; this.soft = []; this.crown = []; this.glass = []; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; return this; }
   place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
@@ -487,6 +487,29 @@ const BUILD = {
     const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
     k.slopes(c, [[[-a, e, b], [a, e, b], [a, h, -b], [-a, h, -b]]]);
     const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[a, e, -b], [-a, e, -b], [-a, h, -b], [a, h, -b]], [[-a, e, -b], [-a, e, b], [-a, h, -b]], [[a, e, b], [a, e, -b], [a, h, -b]]]); k.plain = p;
+  },
+  // roof lantern: a closed box at the back, glass sloping down from it to a kerb (higher on the small ones)
+  lantern(k, c, w, d, h = 2) {
+    const half = d * 0.46, run = d - half, low = h > 2 ? 0.45 : 0.85, steel = new THREE.Color(0x5b7085), n = Math.max(1, Math.round(w / 1.8));
+    k.box(c, 0, 0, -run / 2, w, h, half, true);
+    for (const s of [-1, 1]) k.box(steel, s * (w / 2 - 0.04), 0, half / 2, 0.08, low, run);
+    k.box(steel, 0, 0, d / 2 - 0.04, w, low, 0.08);
+    const len = Math.hypot(run, h - low), tilt = Math.atan2(h - low, run), slope = g => g.rotateX(tilt).translate(0, (h + low) / 2, half / 2);
+    for (let i = 0; i <= n; i++) k.raw(slope(new THREE.BoxGeometry(0.08, 0.08, len)).translate((i / n - 0.5) * (w - 0.08), 0, 0), steel);
+    k.glass.push(k.place(slope(new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2)).toNonIndexed()));
+  },
+  // steel lattice mast on four spread feet
+  mast(k, c, w, d, h = 6) {
+    const s = 0.24, n = Math.round((h - 0.6) / 0.55), e = (h - 0.6) / n, bar = (ax, ay, az, bx, by, bz, t) => {
+      const a = new THREE.Vector3(ax, ay, az), v = new THREE.Vector3(bx, by, bz).sub(a), g = new THREE.BoxGeometry(t, v.length(), t);
+      k.raw(g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize())).translate(ax + v.x / 2, ay + v.y / 2, az + v.z / 2), c); };
+    const C = [[-s, -s], [s, -s], [s, s], [-s, s]];
+    C.forEach(([x, y], i) => {
+      const [x2, y2] = C[(i + 1) % 4], fx = Math.sign(x) * w / 2, fy = Math.sign(y) * d / 2;
+      bar(x, 0, y, x, h, y, 0.06); bar(fx, 0, fy, x, 1.3, y, 0.05); k.box(c, fx, 0, fy, 0.24, 0.08, 0.24);
+      bar(fx, 0.1, fy, Math.sign(x2) * w / 2, 0.1, Math.sign(y2) * d / 2, 0.05);
+      for (let j = 0; j < n; j++) { const q = j % 2, y0 = 0.6 + j * e; bar(q ? x : x2, y0, q ? y : y2, q ? x2 : x, y0 + e, q ? y2 : y, 0.03); bar(x, y0 + e, y, x2, y0 + e, y2, 0.03); }
+    });
   },
   // wall side at the back
   ladder(k, c, w, d, h = 3) {
@@ -684,6 +707,7 @@ function finishKit(k, photoMat) {
   if (photoMat) add(k.crown, photoMat, true);
   if (photoMat) add(k.photo, photoMat, false);
   add(k.under, UNDER, false);
+  add(k.glass, GLASS_TOP, false);
   return g;
 }
 // a strip of constant width along a smoothed line (teller counter, low walls)
@@ -713,11 +737,33 @@ function pergola(k, { pts, w }) {
   const x1 = Math.max(...xs);   // climbing plants over the outer half
   for (let i = 0; i < 90; i++) { const x = x1 - Math.pow(rnd(), 0.8) * 2.5, y = top - rnd() * (top - edge(x)); leaf(k, x, H + 0.14, -y, 0.12 + rnd() * 0.14, new THREE.Color().setHSL(0.16 + rnd() * 0.05, 0.42, 0.22 + rnd() * 0.15)); }
 }
+const ROPE = new THREE.Color(0x8f7a5c);
+// an awning: its outline runs from the north-west corner clockwise with a point half way along each side
+function awning(k, { pts, uv, h, sag, ropes }) {
+  const at = (P, u, v) => [0, 1].map(i => {   // a patch between four curved sides
+    const side = (a, m, b, t) => (1 - t) * (1 - 2 * t) * P[a][i] + 4 * t * (1 - t) * P[m][i] + t * (2 * t - 1) * P[b][i];
+    return (1 - v) * side(0, 1, 2, u) + v * side(6, 5, 4, u) + (1 - u) * side(0, 7, 6, v) + u * side(2, 3, 4, v)
+      - (1 - u) * (1 - v) * P[0][i] - u * (1 - v) * P[2][i] - u * v * P[4][i] - (1 - u) * v * P[6][i];
+  });
+  const N = 14, V = [], T = [], I = [], U = [];
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+    const u = i / N, v = j / N, [x, y] = at(pts, u, v), t = at(uv, u, v);
+    V.push(x, k.z + (1 - v) * ((1 - u) * h[0] + u * h[1]) + v * ((1 - u) * h[3] + u * h[2]) - sag * Math.sin(Math.PI * u) * Math.sin(Math.PI * v), -y); T.push(...t);
+    if (i < N && j < N) { const a = j * (N + 1) + i, c = a + N + 1; I.push(a, c, a + 1, a + 1, c, c + 1); U.push(a, a + 1, c, a + 1, c + 1, c); }
+  }
+  const mesh = (index, uvs) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(index); g.computeVertexNormals(); return g.toNonIndexed(); };
+  k.crown.push(mesh(I, T), mesh(U, T));   // both faces show the picture
+  for (const [i, x, y, z] of ropes || []) {   // from a corner to where it is tied
+    const a = new THREE.Vector3(pts[i * 2][0], k.z + h[i], -pts[i * 2][1]), v = new THREE.Vector3(x, k.z + z, -y).sub(a);
+    k.raw(new THREE.CylinderGeometry(0.018, 0.018, v.length(), 5).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize())).translate(a.x + v.x / 2, a.y + v.y / 2, a.z + v.z / 2), ROPE);
+  }
+}
 function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where trees grow from the ground
   const k = new Kit(z, wild);
   if (!photoMat) k.crown = k.soft;
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
+  for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat);
   for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola')) {
     const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), side = mat(sRGB(p.color, p.type === 'counter' ? 0.75 : 1)), y = z + (p.z || 0), m = prism([strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
@@ -770,7 +816,7 @@ function buildStairs(f, z) {
 function buildFixtures(f, z) {
   const k = new Kit(z), at = ([x, y, b]) => k.at(['', x, y, 0, 0, b + 180]);
   const red = new THREE.Color(0xb3261e), brass = new THREE.Color(0xc8922a), lens = new THREE.Color(0x2f6fb5), top = Math.min(WALL - 0.35, 2.9);
-  for (const c of f.marks?.cameras || []) { at(c); k.box(PALE, 0, top - 0.05, 0.05, 0.16, 0.22, 0.1); k.box(DARK, 0, top, 0.2, 0.13, 0.13, 0.26); k.cyl(lens, 0, top + 0.03, 0.34, 0.045, 0.045, 0.07, 10); }
+  for (const c of f.marks?.cameras || []) { if (c[3]) continue; at(c); k.box(PALE, 0, top - 0.05, 0.05, 0.16, 0.22, 0.1); k.box(DARK, 0, top, 0.2, 0.13, 0.13, 0.26); k.cyl(lens, 0, top + 0.03, 0.34, 0.045, 0.045, 0.07, 10); }
   for (const c of f.marks?.extinguishers || []) { at(c); k.cyl(red, 0, 0.75, 0.11, 0.08, 0.08, 0.44, 12); k.cyl(red, 0, 1.19, 0.11, 0.03, 0.08, 0.06, 12); k.box(DARK, 0, 1.25, 0.12, 0.05, 0.07, 0.14); k.box(PALE, 0, 0.92, 0.19, 0.1, 0.12, 0.01); }
   for (const c of f.marks?.pipes || []) { at(c); k.cyl(brass, 0, 0, 0.1, 0.045, 0.045, WALL - 0.1, 10); k.box(brass, 0, 1.15, 0.1, 0.16, 0.16, 0.14); k.cyl(red, 0, 1.2, 0.24, 0.1, 0.1, 0.05, 12); }
   // drone tunnels: a dark mouth in a steel frame at the foot of the wall
@@ -850,11 +896,14 @@ for (const f of M.floors) {
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
   } else {
-    add(prism(f.parapet || [], z, z + 1.0, [FACADE_TOP, FACADE_SIDE], true));
-    const rim = prism(f.skylight_rim || [], z, z + 0.35, [METAL, METAL]);
-    if (rim) group.add(rim);
-    const glass = prism(f.skylight || [], z + 0.25, z + 0.3, GLASS_TOP);
-    if (glass) { glass.castShadow = false; group.add(glass); }
+    if (f.raise) add(prism(f.raised, z, z + f.raise, [topMat, FACADE_SIDE], true));   // a higher part of the roof
+    for (const [up, y] of [['', z], ['_up', z + (f.raise || 0)]]) {
+      add(prism(f['parapet' + up] || [], y, y + 1.0, [FACADE_TOP, FACADE_SIDE], true));
+      const rim = prism(f['skylight_rim' + up] || [], y, y + 0.35, [METAL, METAL]);
+      if (rim) group.add(rim);
+      const glass = prism(f['skylight' + up] || [], y + 0.25, y + 0.3, GLASS_TOP);
+      if (glass) { glass.castShadow = false; group.add(glass); }
+    }
   }
   const caps = walls.children.filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
   group.add(walls);
@@ -868,7 +917,7 @@ for (const f of M.floors) {
   const marks = [];
   const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + h, -y); group.add(o); marks.push(o); };
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
-  for (const [x, y] of f.marks?.cameras || []) sign('cam', 'CAM', x, y, 3);
+  for (const [x, y, , below] of f.marks?.cameras || []) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
   scene.add(group);
   floors.push({ marks, caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }

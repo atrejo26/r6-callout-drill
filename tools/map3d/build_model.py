@@ -462,6 +462,12 @@ def finish(d, n, mk, void, upper, roof, extra):
             mk['parapet'][y0:y1, x0:x1] = 0
         mk['slab'] = s & (1 - sky)
         mk['walls'] = z
+        if 'raise' in extra:           # "raise": [height, polygon]: part of the roof lies higher
+            up = z.copy()
+            cv2.fillPoly(up, [np.array(extra['raise'][1], np.int32)], 1)
+            mk['raised'] = mk['slab'] & up
+            for key in ('parapet', 'skylight', 'skylight_rim'):
+                mk[key + '_up'], mk[key] = mk[key] & up, mk[key] & (1 - up)
     else:
         hatch = boxes('fh', 1.45) if n >= 1 else z.copy()
         if 'hatches' in extra:         # centres by hand, where a wall hides part of the symbol
@@ -609,7 +615,38 @@ def sharpen(rgb, size, amount):
     return np.clip(out, cv2.erode(f, k) - 5, cv2.dilate(f, k) + 5).clip(0, 255).astype(np.uint8)
 
 
-def texture(d, n, out, mk=None, mirror=False, hd=False):
+def lift_cloths(a, cloths, K, paint=()):
+    """Awnings are painted over the floor they hang above: keep each one's picture in an empty part of the
+    image, for the cloth itself, and lay the ground pattern ("fill", a box holding whole tiles) underneath.
+    paint: other shapes to cover with ground, such as the top of a tall tank drawn beside its foot."""
+    art = a.copy()
+    for c in cloths:
+        if 'from' in c:
+            c['uv'] = c['from']
+            continue
+        pts = np.array(c['pts'], np.float32)
+        (x0, y0), (x1, y1) = (pts.min(0) - 6).astype(int), (pts.max(0) + 6).astype(int)
+        sx, sy, s = c['store']       # top left corner there, and how much smaller it is kept
+        w, h = int((x1 - x0) * s), int((y1 - y0) * s)
+        spot = a[sy * K:(sy + h) * K, sx * K:(sx + w) * K]
+        assert spot[..., 3].max() < 8, f'cloth kept at {sx},{sy} would cover something'
+        spot[:] = cv2.resize(art[y0 * K:y1 * K, x0 * K:x1 * K], (w * K, h * K), interpolation=cv2.INTER_AREA)
+        c['uv'] = [(sx + (x - int(x0)) * w / (x1 - x0), sy + (y - int(y0)) * h / (y1 - y0)) for x, y in c['pts']]
+    for c in [*cloths, *paint]:
+        if 'fill' in c:
+            m = np.zeros(a.shape[:2], np.uint8)
+            if 'pts' in c:
+                cv2.fillPoly(m, [np.int32(np.array(c['pts']) * K)], 1)
+            for x, y, r in c.get('circles', []):
+                cv2.circle(m, (int(x * K), int(y * K)), int(r * K), 1, -1)
+            grow = c.get('grow', 12)
+            y, x = np.nonzero(cv2.dilate(m, np.ones((2 * grow * K + 1,) * 2, np.uint8)))
+            fx0, fy0, fx1, fy1 = (v * K for v in c['fill'])
+            a[y, x] = art[fy0 + (y - fy0) % (fy1 - fy0), fx0 + (x - fx0) % (fx1 - fx0)]
+    return a
+
+
+def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=()):
     """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size."""
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
     K = HD if hd else 1
@@ -618,6 +655,8 @@ def texture(d, n, out, mk=None, mirror=False, hd=False):
         x0, y0, x1, y1 = base.getchannel('A').getbbox()
         a[y0:y1, x0:x1, :3] = sharpen(a[y0:y1, x0:x1, :3], 1.5 * K, 1.1)
         base = Image.fromarray(a, 'RGBA')
+    if cloths or paint:
+        base = Image.fromarray(lift_cloths(np.array(base), cloths, K, paint), 'RGBA')
     if mirror:           # floor drawn by hand past the edge of the art: mirror the art outwards
         a = np.array(base)
         solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((4 * K + 1,) * 2, np.uint8))
@@ -639,7 +678,7 @@ def texture(d, n, out, mk=None, mirror=False, hd=False):
             a[y, x] = a[q[:, 0], q[:, 1]]
             base = Image.fromarray(a, 'RGBA')
     if mk is not None:   # soft contact shadow where walls meet the floor
-        solid = (mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['parapet']).astype(np.float32)
+        solid = (mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['parapet'] | mk.get('parapet_up', 0)).astype(np.float32)
         ao = cv2.GaussianBlur(solid, (0, 0), 0.22 / M) * 0.55 + cv2.GaussianBlur(solid, (0, 0), 0.8 / M) * 0.3
         f = np.clip(1 - ao, 0.45, 1)
         f = (cv2.resize(f, base.size) if hd else f)[..., None]
@@ -726,14 +765,20 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras):
     def m(n, x, y):
         k, fx, fy = fits.get(n, [1, 0, 0])
         return [round((x * k + fx) * M, 2), round((H - y * k - fy) * M, 2)]
+    built = []           # a camera seen from two floors is drawn on both: build it once, on the lowest
     for f in model['floors']:
         got, mk = marks.get(str(f['n']), {}), masks.get(f['n'])
-        solid = mk['walls'] | mk['soft'] | mk.get('facade', 0) | mk['windows'] | mk['doors'] | mk['parapet']
+        solid = mk['walls'] | mk['soft'] | mk.get('facade', 0) | mk['windows'] | mk['doors'] | mk['parapet'] | mk.get('parapet_up', 0)
         out = {}
         for kind, name in (('cam', 'cameras'), ('fe', 'extinguishers'), ('gp', 'pipes')):
             for e in got.get(kind, []):
                 x, y, d = wall(e, solid)
                 out.setdefault(name, []).append([*m(f['n'], x, y), round(float(d) % 360, 1)])
+        for c in out.pop('cameras', []):
+            again = any(np.hypot(c[0] - x, c[1] - y) < 1.2 for x, y in built)
+            built.append(c[:2])
+            if not (again and f['name'] == 'Roof'):
+                out.setdefault('cameras', []).append(c + [1] if again else c)      # 1: label only
         rings = [np.array(r) for key in ('walls', 'soft') for p in f[key] for r in p]
         A = np.concatenate(rings or [np.zeros((1, 2))])
         B = np.concatenate([np.roll(r, -1, 0) for r in rings] or [np.zeros((1, 2))])
@@ -792,8 +837,8 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
     paths = []
     for t, w, pts, *h in extra.get('paths', []):       # colour from its first point, or its own
         p = dict(type=t, w=round(w * px, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,
-                 color=hexed(h[1]) if len(h) > 1 else tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
-        if len(h) > 1:
+                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
+        if len(h) > 1 and h[1]:
             p['plain'] = 1
         if len(h) > 2:       # lift off the floor
             p['z'] = h[2]
@@ -952,12 +997,17 @@ def main(work, mid, svg=None, hd=False):
         def to_m(ring):
             return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
         tex = f'floor{n}.webp'
-        bb = texture(pic_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra, hd)
+        cloths = [dict(c) for c in extra.get('cloths', [])]
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra, hd, cloths, extra.get('paint', []))
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
+        if cloths:           # outline, the same outline in the picture, heights of the four corners
+            fl['cloths'] = [dict(pts=to_m(c['pts']), uv=to_m(c['uv']), h=c['h'], sag=c.get('sag', 0.3), **({'ropes': [[i, *to_m([(x, y)])[0], z] for i, x, y, z in c['ropes']]} if 'ropes' in c else {})) for c in cloths]
         if 'fit' in extra:
             fl['fit'] = extra['fit']
+        if is_roof and 'raise' in extra:
+            fl['raise'] = extra['raise'][0]
         outside = FACES and not is_roof and (n >= 1 or 'hills' in extras.get('street', {}))    # a Basement on a slope shows
         air = open_air(mk, covered(n)) if outside else None
         for key, mask in mk.items():
