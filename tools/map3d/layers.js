@@ -23,7 +23,7 @@ const fs = require('fs'), path = require('path');
       for (const c of f.children) {
         const id = c.id || '';
         const show = layer === 'all' ? !/-(txt|losw|losf|sec|hst)$/.test(id)
-          : layer === 'pic' ? c.tagName === 'image' : id === `${floor}-${layer}`;
+          : layer === 'pic' ? c.tagName === 'image' : new RegExp(`^${floor}-${layer}(-\\d+)?$`).test(id);
         c.style.display = show ? 'inline' : 'none';
       }
     }, [floor, layer]);

@@ -34,6 +34,10 @@ import r6calls  # noqa: E402
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
 M = M_PER_UNIT / PX  # metres per pixel
+ALPHA = 150          # floor art fainter than this is shadow, not floor
+FACADE = 27          # outer layer of an outer wall (kernel size: about half that in px)
+LINTEL = 36          # thickest wall a door or window can sit in, px
+TRIM = True          # no slivers of plain wall behind the outer layer
 OVERLAYS = ['ld', 'dt']  # drawn onto the floor texture
 LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt', 'ld']
 
@@ -243,12 +247,15 @@ def floor_masks(d, n):
     num, lab, st, _ = cv2.connectedComponentsWithStats(gap, 4)
     hit = np.bincount(lab.ravel(), weights=sym.ravel().astype(float), minlength=num)
     # a lintel is a wall-thick band; wider fills are gaps between two parallel walls
-    thin_band = np.minimum(st[:, 2], st[:, 3]) <= 0.6 / M
+    thin_band = np.minimum(st[:, 2], st[:, 3]) <= LINTEL
     keep = (hit / np.maximum(st[:, 4], 1) > 0.25) & (st[:, 4] > 40) & thin_band
     keep[0] = False
     doors = keep[lab].astype(np.uint8)
+    if n >= 1 and cv2.connectedComponents(windows)[0] < 4:     # most maps have no real window layer
+        windows = windows | split_windows(walls, doors, mn, a)
+        doors = doors & (1 - windows)
     walls = walls & (1 - soft) & (1 - windows)
-    slab = (a > 40).astype(np.uint8)
+    slab = (a > ALPHA).astype(np.uint8)
     slab = cv2.morphologyEx(slab, cv2.MORPH_CLOSE, k(9))
     sf = lay('losf').astype(np.uint8)  # breakable floor (red stripes on R6Calls)
     softfloor = cv2.morphologyEx(cv2.dilate(sf, k(9)), cv2.MORPH_CLOSE, k(15)) & slab
@@ -266,10 +273,25 @@ def finish(d, n, mk, void, upper, roof, extra):
         for i in near[near > 0]:
             if (lab == i).sum() < 4000:
                 mk['walls'][lab == i] = 0
+    for x0, y0, x1, y1 in extra.get('erase', []):   # white trim that isn't wall height
+        for key in ('walls', 'doors', 'soft', 'windows'):
+            mk[key][y0:y1, x0:x1] = 0
     for x, y, r in extra.get('pillars', []):   # round pillars the photo hides
         cv2.circle(mk['walls'], (x, y), r, 1, -1)
-    for x0, y0, x1, y1 in extra.get('erase', []):   # white trim that isn't wall height
-        mk['walls'][y0:y1, x0:x1] = mk['doors'][y0:y1, x0:x1] = 0
+    # hand-added straight pieces: {"walls"|"soft"|"windows"|"doors": [[x0, y0, x1, y1, thickness], ...]}
+    for key in ('walls', 'soft', 'windows', 'doors'):
+        for x0, y0, x1, y1, t in extra.get('add', {}).get(key, []):
+            a, b = np.array([x0, y0], float), np.array([x1, y1], float)
+            nv = np.array([a[1] - b[1], b[0] - a[0]]) / max(np.hypot(*(b - a)), 1e-6) * t / 2
+            piece = np.zeros_like(mk['walls'])
+            cv2.fillPoly(piece, [np.round([a + nv, b + nv, b - nv, a - nv]).astype(np.int32)], 1)
+            for other in ('walls', 'soft', 'windows', 'doors'):
+                mk[other] = mk[other] | piece if other == key else mk[other] & (1 - piece)
+    if 'slab_polys' in extra:      # floor outline traced by hand (roofs, mostly)
+        hand = np.zeros_like(mk['slab'])
+        for poly in extra['slab_polys']:
+            cv2.fillPoly(hand, [np.array(poly, np.int32)], 1)
+        mk['slab'] = hand
     s = mk['slab']
     # outside = everything not enclosed by this floor's slab
     filled = s.copy()
@@ -307,7 +329,11 @@ def finish(d, n, mk, void, upper, roof, extra):
         mk['hatch'], mk['hatch_rim'] = hatch, ring(hatch, 7) & s & (1 - hatch)
         mk['slab'] = s & (1 - hatch)
         if n >= 1:   # outer walls get the facade material
-            band = cv2.dilate(outside, k(int(0.9 / M)))
+            band = cv2.dilate(outside, k(FACADE))
+            inner = mk['walls'] & (1 - band)      # what is left must be a wall, not a sliver
+            if TRIM:
+                inner = inner & cv2.dilate(cv2.morphologyEx(inner, cv2.MORPH_OPEN, k(5)), k(9))
+                band = cv2.dilate(band, k(9)) & (1 - inner)
             mk['facade'] = mk['walls'] & band
             mk['walls'] = mk['walls'] & (1 - mk['facade'])
     if void is not None:
@@ -365,13 +391,12 @@ def furniture(d, n, extra, H):
     pt = lambda x, y: [round(x * M, 3), round((H - y) * M, 3)]
     items = []
     for t, x, y, w, l, *r in extra.get('items', []):
-        r = r[0] if r else 0
+        r, h = r[0] if r else 0, r[1:]   # optional: degrees, height in metres
         core = cv2.boxPoints(((float(x), float(y)), (w * .8, l * .8), float(r)))
-        items.append([t, *pt(x, y), round(w * M, 3), round(l * M, 3), r, tint(core)])
-    paths = [dict(type=t, w=round(w * M, 3), pts=[pt(*q) for q in pts],  # colour from its first point
-                 
+        items.append([t, *pt(x, y), round(w * M, 3), round(l * M, 3), r, tint(core), *h])
+    paths = [dict(type=t, w=round(w * M, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,  # colour from its first point
                   color=tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
-             for t, w, pts in extra.get('paths', [])]
+             for t, w, pts, *h in extra.get('paths', [])]
     stairs = []
     for q in extra.get('stairs', []):
         q = dict(q)
@@ -383,43 +408,78 @@ def furniture(d, n, extra, H):
     return dict(items=items, paths=paths, stairs=stairs)
 
 
-def label_points(data_map, root, box_svg, floor_name_to_n):
-    """Room names at their callout spots, in this model's pixel grid."""
-    vb = [float(v) for v in root.get('viewBox').split()]
-    pics = r6calls.floor_pics(root)
-    ns = list(floor_name_to_n.values())
-    ppu = max(r6calls.png(pics[n][0], True)[0] / float(pics[n][0].get('width')) for n in ns)
-    k = round(vb[2] * ppu) / vb[2]
-    boxes = []
-    for n in ns:  # same crop box as tools/r6calls.py
-        el, (tx, ty) = pics[n]
-        im = r6calls.png(el)
-        bb = im.getchannel('A').getbbox()
-        x, y, w, h = (float(el.get(a) or 0) for a in ('x', 'y', 'width', 'height'))
-        sx, sy = w / im.size[0], h / im.size[1]
-        boxes.append([(tx + x + bb[0] * sx - vb[0]) * k, (ty + y + bb[1] * sy - vb[1]) * k,
-                      (tx + x + bb[2] * sx - vb[0]) * k, (ty + y + bb[3] * sy - vb[1]) * k])
-    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-    mg = 0.08 * max(x1 - x0, y1 - y0)
-    bx, by = max(0, int(x0 - mg)), max(0, int(y0 - mg))
-    out = {}
-    for f in data_map['floors']:
-        n = floor_name_to_n.get(f['name'])
-        if n is None or 'game' not in f:
-            continue
+def white_walls(img, alpha=None):
+    mn, mx = img.min(-1).astype(int), img.max(-1).astype(int)
+    w = ((mn > 215) & (mx - mn < 30))
+    return (w if alpha is None else w & (alpha > 200)).astype(np.float32)
+
+
+def label_points(data_map, layer_dir, floor_name_to_n, src):
+    """Callout spots of the app's floor images, in this model's pixel grid. The
+    app's image is found on the floor art by its white walls (R6Calls redraws
+    maps now and then, so the two can differ in crop, scale and photo)."""
+    f0 = [f for f in data_map['floors'] if f['name'] in floor_name_to_n and 'game' in f]
+    Q, pad, fits = 4, 130, []
+    for f in f0:
         g = f['game']
-        cx, cy = g['crop'][0], g['crop'][1]
-        pts = []
-        for c in f['callouts']:
-            if 'gx' not in c:
-                continue
-            sxu = vb[0] + (bx + cx + c['gx'] * g['w']) / k
-            syu = vb[1] + (by + cy + c['gy'] * g['h']) / k
-            pts.append(dict(name=c['name'], room=bool(c.get('room')),
-                            x=(sxu - box_svg[0]) * PX, y=(syu - box_svg[1]) * PX))
-        out[n] = pts
+        im = cv2.imread(os.path.join(src, g['image']))
+        pic = rgba(os.path.join(layer_dir, f"f{floor_name_to_n[f['name']]}-pic.png"))
+        A = cv2.resize(white_walls(pic[..., :3], pic[..., 3]), None, fx=1 / Q, fy=1 / Q, interpolation=cv2.INTER_AREA)
+        A = cv2.GaussianBlur(cv2.copyMakeBorder(A, pad, pad, pad, pad, cv2.BORDER_CONSTANT), (0, 0), 1.2)
+        W = white_walls(im)
+        base = PX / 2.8346 * (g['crop'][2] - g['crop'][0]) / g['w'] / Q    # layer px per app-image px
+        best = (-1,)
+        def look(zs):
+            nonlocal best
+            for z in zs:
+                t = cv2.resize(W, None, fx=base * z, fy=base * z, interpolation=cv2.INTER_AREA)
+                h, w = t.shape
+                y0, x0 = h // 8, w // 8
+                t = cv2.GaussianBlur(t[y0:h - y0, x0:w - x0], (0, 0), 1.2)
+                if t.shape[0] > A.shape[0] or t.shape[1] > A.shape[1]:
+                    continue
+                r = cv2.matchTemplate(A, t, cv2.TM_CCOEFF_NORMED)
+                # blank background scores as a perfect match; ask for about as much wall as the image has
+                mass = cv2.boxFilter(A, -1, t.shape[::-1], anchor=(0, 0), borderType=cv2.BORDER_CONSTANT)[:r.shape[0], :r.shape[1]]
+                r[mass < 0.5 * t.mean()] = -1
+                _, v, _, (x, y) = cv2.minMaxLoc(np.nan_to_num(r, nan=-1, posinf=-1))
+                if v > best[0]:
+                    best = (v, z, x - x0 - pad, y - y0 - pad)
+        look([1.0])
+        if best[0] < 0.6:
+            look(np.arange(0.7, 1.4, 0.02))
+            look(best[1] + np.arange(-0.015, 0.016, 0.005))
+        fits.append((best, base))
+    (v, z, x, y), base = max(fits, key=lambda q: q[0][0])    # floors share one frame
+    print(f"{data_map['id']} labels: wall match {v:.2f} at scale {z:.3f}; all " + ' '.join(f'{q[0][0]:.2f}@{q[0][1]:.2f}' for q in fits))
+    out = {}
+    for f in f0:
+        g = f['game']
+        out[floor_name_to_n[f['name']]] = [
+            dict(name=c['name'], room=bool(c.get('room')), x=(x + c['gx'] * g['w'] * base * z) * Q, y=(y + c['gy'] * g['h'] * base * z) * Q)
+            for c in f['callouts'] if 'gx' in c]
     return out
+
+
+# a door symbol has two small ticks across its middle; a window's plain lines have none
+def split_windows(walls, gaps, mn, a):
+    """Lintel bands without door ticks are windows."""
+    num, lab, st, _ = cv2.connectedComponentsWithStats(gaps, 8)
+    win = np.zeros(num, bool)
+    white = (a > 200) & (mn > 190)
+    for i in range(1, num):
+        x, y, w, h, area = st[i]
+        if max(w, h) < 1.3 * min(w, h):
+            continue
+        # white pixels across the wall at each point along the gap: flat for a
+        # window's lines, two narrow peaks where a door has its ticks
+        box = white[max(y - 7, 0):y + h + 7, x:x + w] if w >= h else white[y:y + h, max(x - 7, 0):x + w + 7].T
+        n = box.shape[1]
+        prof = box[:, n // 8:n - n // 8].sum(0).astype(int)
+        runs = np.diff(np.flatnonzero(np.diff(np.r_[0, (prof >= np.median(prof) + 3).astype(int), 0])))[::2]
+        tick = int(((runs >= 3) & (runs <= 16)).sum())
+        win[i] = tick == 0
+    return win[lab].astype(np.uint8)
 
 
 def main(work, mid, svg=None):
@@ -433,6 +493,13 @@ def main(work, mid, svg=None):
     ns = sorted(n for n in pics if pics[n][0] is not None)  # includes the roof
     box = frame(root, ns)
     bg_box = [box[0] - box[2] * 0.35, box[1] - box[3] * 0.35, box[2] * 1.7, box[3] * 1.7]
+    pf = os.path.join(HERE, 'props', mid + '.json')
+    props = json.load(open(pf)) if os.path.exists(pf) else {}
+    extras = props.get('floors', {})
+    global M, ALPHA, FACADE, LINTEL, TRIM
+    M = props.get('metres_per_px', M)      # the floor art's zoom differs between maps
+    ALPHA, FACADE = props.get('alpha', ALPHA), props.get('facade', FACADE)
+    LINTEL, TRIM = props.get('lintel', LINTEL), props.get('facade_trim', TRIM)
     layer_dir = os.path.join(work, 'layers', mid)
     out_dir = os.path.join(work, 'model', folder)
     os.makedirs(out_dir, exist_ok=True)
@@ -442,17 +509,15 @@ def main(work, mid, svg=None):
     to_m = lambda ring: [[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring]  # y up = north
     names = {name: r6calls.FLOOR_NUMBER[name] for name in floors}
     data = json.load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src', 'callouts.json')))
-    dmap = next((m for m in data['maps'] if m['id'] == folder), None)
-    labels = label_points(dmap, root, box, names) if dmap else {}
-    pf = os.path.join(HERE, 'props', mid + '.json')
-    extras = json.load(open(pf))['floors'] if os.path.exists(pf) else {}
+    dmap = next((m for m in data['maps'] if folder.startswith(m['id'])), None)
+    labels = label_points(dmap, layer_dir, names, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src')) if dmap else {}
     model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M,
                  size=[round(box[2] * PX * M, 3), round(H * M, 3)], floors=[])
     def build_floor(n):
         mk = floor_masks(layer_dir, n)
         is_roof = n not in names.values()
         extra = extras.get(str(n), {})
-        auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra
+        auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra and 'slab_polys' not in extra
         void = void_mask(layer_dir, n, n - 1) if auto else None
         mk = finish(layer_dir, n, mk, void, n >= 2, is_roof, extra)
         tex = f'floor{n}.webp'
@@ -469,7 +534,7 @@ def main(work, mid, svg=None):
         return fl
 
     with ThreadPoolExecutor() as ex:   # OpenCV and numpy release the GIL
-        model['floors'] = list(ex.map(build_floor, ns))
+        model['floors'] = list(ex.map(build_floor, [n for n in ns if not extras.get(str(n), {}).get('skip')]))
     bg = Image.open(os.path.join(layer_dir, 'bg.png')).convert('RGB')
     bg.save(os.path.join(out_dir, 'ground.webp'), 'WEBP', quality=78, method=6)
     model['ground'] = dict(texture='ground.webp',

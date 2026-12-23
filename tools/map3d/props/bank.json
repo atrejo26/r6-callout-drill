@@ -1,5 +1,6 @@
 {
  "_about": "Hand-placed furniture for Bank, read off the floor photos. Units: pixels of the layer renders made by build_model.py. Item: [type, centre x, centre y, width, depth, degrees clockwise]. At 0 degrees the back of a seat, the front of a vehicle and the top of a stair point up the image.",
+ "alpha": 40, "facade": 33, "lintel": 22, "facade_trim": false,
  "floors": {
   "0": {
    "not_wall": [[1298,1935],[1470,1266]],

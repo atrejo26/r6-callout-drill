@@ -1,0 +1,73 @@
+# 3D map models
+
+Work in progress, not used by the app. `build_model.py` turns R6Calls' floor art into a 3D model,
+`viewer.html` shows it, and `props/<map id>.json` holds everything placed or corrected by hand.
+`props/bank.json` is the finished reference: read it before starting another map.
+
+    python3 tools/map3d/build_model.py <work> <map id>              # model.json + textures
+    python3 -I tools/map3d/make_demo.py <work>/model/<map> out.html # one self-contained page
+    python3 tools/map3d/tiles.py <work> <map id> <floor> out.png [x y w h] [--plain]   # photo + overlay
+    node tools/map3d/views.js page.html prefix "name:Floor:px,py,h:tx,ty,h" ...        # screenshots
+
+Map ids: bank border chalet club villa labs fortress kafe lair. Floor numbers: 0 Basement, 1, 2, 3; the
+level above the last playable floor is the roof.
+
+## Coordinates
+
+Layer pixels: x right, y down, the numbers on `tiles.py`'s grid. The same frame is used for every
+floor of a map, so a pillar or stairwell has the same x, y on each floor.
+
+## props/<map id>.json
+
+    { "metres_per_px": 0.0200,
+      "floors": { "1": { ... }, "2": { ... } } }
+
+`metres_per_px` (default 0.02667, Bank's): the art's zoom differs per map. Work it out from things of
+known size, and take the median of several: pool table 2.6 x 1.45 m, double bed 2.0 m long, car
+4.3-4.6 m, van 5 m, toilet 0.7 m, office chair 0.55 m, dining chair 0.45 m, sofa seat depth 0.9 m,
+door 0.9-1.1 m wide. Set it FIRST: heights are fixed in metres (floor to floor 4.2, door 2.4, table 0.75),
+so a wrong scale makes everything look squashed or stretched.
+
+Per floor, all optional:
+
+| key | value |
+|---|---|
+| `items` | `[type, cx, cy, width, depth, degrees clockwise, height m]`; degrees and height optional |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]` |
+| `stairs` | see below |
+| `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
+| `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
+| `slab_polys` | the whole floor outline by hand, for ragged roofs. Also turns off the automatic search |
+| `norail` | `[x0,y0,x1,y1]` where the railing round an opening must have a gap (stairs arriving or leaving) |
+| `not_wall` | `[x,y]` on a white object wrongly read as wall |
+| `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
+| `pillars` | `[x,y,r]` round pillar the build missed |
+| `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse |
+| `skip` | `true` leaves a level out |
+
+At 0 degrees the back of a seat, headboard, cistern or cabinet, the FRONT of a vehicle, and the TOP of a
+stair point up the image. 90 turns that to the right, 180 down, 270 left.
+
+Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
+cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
+from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
+monitor(on a desk) screen(on a wall) plant(box planter) bush tree parasol car van truck bike(motorbike).
+For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
+exactly over its picture looks right by itself.
+
+Stairs, one entry per straight flight or landing. `from`/`to` are fractions of a storey, on the floor
+where the stair STARTS:
+
+    {"kind":"flight","x":..,"y":..,"w":width,"l":run length,"rot":0,"from":0,"to":0.5}
+    {"kind":"landing","x":..,"y":..,"w":..,"l":..,"at":0.5}
+    {"kind":"arc","x":centre,"y":centre,"r0":..,"r1":..,"a0":start deg,"a1":end deg,"from":0,"to":1,"color":[r,g,b]}
+
+Arc angles are clockwise from the right (90 = down). The floor above needs a `voids` box over the
+stairwell and a `norail` box where the stair comes out. Outdoor stairs work the same way.
+
+## Reading the art
+
+- Doors are thin white lines across the wall with two small ticks in the middle; windows are the same
+  lines without ticks. A plain gap in a wall is an open archway: leave it.
+- White, flat, sharp-edged shapes are walls or pillars. Soft-edged white is light: not a wall.
+- Paper litter, rugs, floor stains and light patches are not furniture.
