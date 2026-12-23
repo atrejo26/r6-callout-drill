@@ -15,8 +15,11 @@ level above the last playable floor is the roof.
 
 ## Coordinates
 
-Layer pixels: x right, y down, the numbers on `tiles.py`'s grid. The same frame is used for every
-floor of a map, so a pillar or stairwell has the same x, y on each floor.
+Layer pixels: x right, y down, the numbers on `tiles.py`'s grid. Everything placed on a floor uses that
+floor's own picture. On Bank, Villa, Border and Fortress all pictures share one frame, so a stairwell has
+the same x, y on each floor. Kafe, Clubhouse, Chalet, Nighthaven Labs and Lair are drawn as seen from one
+camera, so higher floors are larger; `fit` brings each floor into 1F's frame. To carry a point from one
+floor's picture to another's: `x1F = x * scale + dx`, then undo the other floor's fit.
 
 ## props/<map id>.json
 
@@ -44,6 +47,7 @@ Per floor, all optional:
 | `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
 | `pillars` | `[x,y,r]` round pillar the build missed |
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse |
+| `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `skip` | `true` leaves a level out |
 
 At 0 degrees the back of a seat, headboard, cistern or cabinet, the FRONT of a vehicle, and the TOP of a

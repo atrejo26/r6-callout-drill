@@ -18,16 +18,17 @@ Each mask is traced to polygons (outer ring + holes) in metres. Writes
 <work-dir>/model/<map>/model.json and one texture per floor (the floor art with
 hatches and ladders drawn on), plus the street around the building.
 """
-import json, os, re, subprocess, sys, urllib.request
-import cv2
+import hashlib, json, os, re, subprocess, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+import cv2
 import numpy as np
 from shapely.geometry import Polygon
 from lxml import etree
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+cv2.setNumThreads(1)     # floors are built side by side already
 sys.path.insert(0, os.path.dirname(HERE))
 import r6calls  # noqa: E402
 
@@ -360,8 +361,33 @@ def finish(d, n, mk, void, upper, roof, extra):
     return mk
 
 
-def texture(d, n, out, mk=None):
+def save_webp(img, out, **kw):
+    """Save only if the pixels changed: encoding is most of a build's time."""
+    key = hashlib.blake2b(img.tobytes() + repr((img.size, img.mode, sorted(kw.items()))).encode()).hexdigest()
+    if os.path.exists(out) and os.path.exists(out + '.key') and open(out + '.key').read() == key:
+        return
+    img.save(out, 'WEBP', **kw)
+    open(out + '.key', 'w').write(key)
+
+
+def texture(d, n, out, mk=None, mirror=False):
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
+    if mirror:           # floor drawn by hand past the edge of the art: mirror the art outwards
+        a = np.array(base)
+        solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((5, 5), np.uint8))
+        need = cv2.dilate(mk['slab'], np.ones((5, 5), np.uint8)) & (1 - solid)
+        if need.any():
+            _, near = cv2.distanceTransformWithLabels(1 - solid, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+            sy, sx = np.nonzero(solid)
+            at = np.zeros((near.max() + 1, 2), np.int32)
+            at[near[sy, sx]] = np.c_[sy, sx]
+            y, x = np.nonzero(need)
+            q = at[near[y, x]]
+            m = np.clip(2 * q - np.c_[y, x], 0, [a.shape[0] - 1, a.shape[1] - 1])
+            ok = solid[m[:, 0], m[:, 1]] > 0
+            q[ok] = m[ok]
+            a[y, x] = a[q[:, 0], q[:, 1]]
+            base = Image.fromarray(a, 'RGBA')
     for l in OVERLAYS:
         base.alpha_composite(Image.open(os.path.join(d, f'f{n}-{l}.png')).convert('RGBA'))
     if mk is not None:   # soft contact shadow where walls meet the floor
@@ -372,11 +398,11 @@ def texture(d, n, out, mk=None):
         a[..., :3] *= f
         base = Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
     bb = base.getchannel('A').getbbox()
-    base.crop(bb).save(out, 'WEBP', quality=84, method=6)
+    save_webp(base.crop(bb), out, quality=84, method=6)
     return bb
 
 
-def furniture(d, n, extra, H):
+def furniture(d, n, extra, H, fit=lambda x, y: (x, y), k=1.0):
     """Items from props/<map>.json -> metres, each tinted with the colour the
     floor photo shows inside its footprint (lifted, as the photos are dark)."""
     pic = rgba(os.path.join(d, f'f{n}-pic.png'))[..., :3]
@@ -388,13 +414,16 @@ def furniture(d, n, extra, H):
         c = c.mean() + (c - c.mean()) * 1.1
         top = max(c.max(), 1)
         return [int(v) for v in np.clip(c * min(max(top, 95), 215) / top, 0, 255)]
-    pt = lambda x, y: [round(x * M, 3), round((H - y) * M, 3)]
+    px = M * k     # metres per pixel on this floor
+    def pt(x, y):
+        x, y = fit(x, y)
+        return [round(x * M, 3), round((H - y) * M, 3)]
     items = []
     for t, x, y, w, l, *r in extra.get('items', []):
         r, h = r[0] if r else 0, r[1:]   # optional: degrees, height in metres
         core = cv2.boxPoints(((float(x), float(y)), (w * .8, l * .8), float(r)))
-        items.append([t, *pt(x, y), round(w * M, 3), round(l * M, 3), r, tint(core), *h])
-    paths = [dict(type=t, w=round(w * M, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,  # colour from its first point
+        items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, tint(core), *h])
+    paths = [dict(type=t, w=round(w * px, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,  # colour from its first point
                   color=tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
              for t, w, pts, *h in extra.get('paths', [])]
     stairs = []
@@ -403,7 +432,7 @@ def furniture(d, n, extra, H):
         q['x'], q['y'] = pt(q['x'], q['y'])
         for key in ('w', 'l', 'r0', 'r1'):
             if key in q:
-                q[key] = round(q[key] * M, 3)
+                q[key] = round(q[key] * px, 3)
         stairs.append(q)
     return dict(items=items, paths=paths, stairs=stairs)
 
@@ -506,7 +535,6 @@ def main(work, mid, svg=None):
     render(svg, layer_dir, box, ns, bg_box)
 
     H = round(box[3] * PX)
-    to_m = lambda ring: [[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring]  # y up = north
     names = {name: r6calls.FLOOR_NUMBER[name] for name in floors}
     data = json.load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src', 'callouts.json')))
     dmap = next((m for m in data['maps'] if folder.startswith(m['id'])), None)
@@ -517,26 +545,35 @@ def main(work, mid, svg=None):
         mk = floor_masks(layer_dir, n)
         is_roof = n not in names.values()
         extra = extras.get(str(n), {})
+        # "fit": [scale, dx, dy]: on some maps higher floors are painted larger, as seen from one camera
+        # above; this brings the floor into 1F's frame: x * scale + dx, y * scale + dy
+        k, fx, fy = extra.get('fit', [1.0, 0, 0])
+        fit = lambda x, y: (x * k + fx, y * k + fy)
+        def to_m(ring):
+            return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
         auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra and 'slab_polys' not in extra
         void = void_mask(layer_dir, n, n - 1) if auto else None
         mk = finish(layer_dir, n, mk, void, n >= 2, is_roof, extra)
         tex = f'floor{n}.webp'
-        bb = texture(layer_dir, n, os.path.join(out_dir, tex), mk)
+        bb = texture(layer_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra)
+        bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
+        if 'fit' in extra:
+            fl['fit'] = extra['fit']
         for key, mask in mk.items():
             fl[key] = [[to_m(r) for r in p] for p in polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30,
                                                        clean=key not in ('softfloor',))]
-        fl['props'] = furniture(layer_dir, n, extra, H)
-        fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(p['x'] * M, 2), y=round((H - p['y']) * M, 2))
-                        for p in labels.get(n, [])]
+        fl['props'] = furniture(layer_dir, n, extra, H, fit, k)
+        fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
+                        for p in labels.get(n, []) for x, y in [fit(p['x'], p['y'])]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
         return fl
 
     with ThreadPoolExecutor() as ex:   # OpenCV and numpy release the GIL
         model['floors'] = list(ex.map(build_floor, [n for n in ns if not extras.get(str(n), {}).get('skip')]))
     bg = Image.open(os.path.join(layer_dir, 'bg.png')).convert('RGB')
-    bg.save(os.path.join(out_dir, 'ground.webp'), 'WEBP', quality=78, method=6)
+    save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=78, method=6)
     model['ground'] = dict(texture='ground.webp',
                            rect=[(bg_box[0] - box[0]) * PX * M, (box[1] + box[3] - bg_box[1] - bg_box[3]) * PX * M,
                                  bg_box[2] * PX * M, bg_box[3] * PX * M])

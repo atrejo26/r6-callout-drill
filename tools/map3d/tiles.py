@@ -51,10 +51,11 @@ def main():
         if os.path.exists(mf):
             m = json.load(open(mf)); k, H = m['metres_per_px'], m['size'][1]
             f = next(f for f in m['floors'] if f['n'] == a.floor)
+            fk, fx, fy = f.get('fit', [1.0, 0, 0])
             for key, c in COL.items():
                 for poly in f.get(key) or []:
                     for ring in poly:
-                        cv2.polylines(im, [P([[x / k, (H - y) / k] for x, y in ring])], True, c, 1)
+                        cv2.polylines(im, [P([[(x / k - fx) / fk, ((H - y) / k - fy) / fk] for x, y in ring])], True, c, 1)
         pf = os.path.join(HERE, 'props', a.mid + '.json')
         ex = json.load(open(pf))['floors'].get(str(a.floor), {}) if os.path.exists(pf) else {}
         for t, cx, cy, iw, ih, *r in ex.get('items', []):

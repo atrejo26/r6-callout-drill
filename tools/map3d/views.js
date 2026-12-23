@@ -22,7 +22,8 @@ const { chromium } = require('playwright'); const fs = require('fs'), path = req
       if (!btn) throw new Error('no floor button ' + floor);
       btn.click();
       const f = w.M.floors.find(x => x.name === floor), el = f ? (f.n - 1) * w.FH : 0, m = w.M.metres_per_px;
-      const at = q => { const [x, y, h] = q.split(',').map(Number); return [x * m, h + el, y * m - w.M.size[1]]; };
+      const [k, dx, dy] = f?.fit || [1, 0, 0];     // coordinates are the floor's own picture's
+      const at = q => { let [x, y, h] = q.split(',').map(Number); x = x * k + dx; y = y * k + dy; return [x * m, h + el, y * m - w.M.size[1]]; };
       w.controls.enableDamping = false; w.controls.maxPolarAngle = 3; w.controls.minDistance = 0.1;
       document.querySelectorAll('.panel').forEach(e => { e.style.display = 'none'; });
       if (pos) { w.camera.position.set(...at(pos)); w.controls.target.set(...at(tgt)); w.controls.update(); }
