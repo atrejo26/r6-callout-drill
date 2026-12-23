@@ -160,7 +160,7 @@ def arrive(s, solid, reach=45):
     return t
 
 
-def settle_box(box, tops, lean, drawn, now, own_size=False, hang=False, snap=5):
+def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, snap=5):
     """A box [x, y, w, d, deg] as drawn -> where it stands. tops: height of the picture at its sides (left, right, back,
     front). A side drawn against a wall stays against it, none ends up inside a wall."""
     x, y, w, d, deg = box
@@ -175,7 +175,7 @@ def settle_box(box, tops, lean, drawn, now, own_size=False, hang=False, snap=5):
         side = c0 + u * e
         g = ahead(drawn, side, u, v, f, -min(14, 1.6 * e), 7)
         if g is not None:                                   # drawn against a wall
-            at, fix = (WALLS.foot(side + u * g) - mid) @ u, 2
+            at, fix = (walls.foot(side + u * g) - mid) @ u, 2
         else:
             at, fix = (foot(side, h) - mid) @ u, 0
             g = ahead(now, mid, u, v, f, 0, at + snap)
@@ -202,14 +202,10 @@ def settle_box(box, tops, lean, drawn, now, own_size=False, hang=False, snap=5):
     return [float(c[0]), float(c[1]), float(b - a), float(q - p), deg], max(fixed)
 
 
-WALLS = None      # the Lean of the walls being stood against
-
-
 def stand(extra, lean, mk, storey, ground=False):
     """Items, paths and stairs of a floor as drawn -> where they stand, and for each item the pair of boxes (drawn, standing,
     height, round) that flatten() needs. ground: the street's, seen straight from above, but against walls that moved."""
-    global WALLS
-    WALLS, own = lean, None if ground else lean
+    own = None if ground else lean
     drawn, now = mk['drawn'], np.maximum.reduce([mk[k] for k in SOLID])
     out, pairs = dict(extra), []
     items = []
@@ -217,10 +213,10 @@ def stand(extra, lean, mk, storey, ground=False):
         t, x, y, w, d, deg, h, col, lift = (list(it) + [None] * 9)[:9]
         top = 0 if ground else top_of(t, h, lift)
         if ground and (lift or 0) > 1.8:                    # hangs on the house: goes with its wall
-            new, hit = settle_box([x, y, w, d, deg or 0], [0] * 4, None, drawn, now, True, True)
+            new, hit = settle_box([x, y, w, d, deg or 0], [0] * 4, None, lean, drawn, now, True, True)
             new = [*lean.foot([x, y]), w, d, deg or 0] if hit == 2 else [x, y, w, d, deg or 0]
         else:
-            new, hit = settle_box([x, y, w, d, deg or 0], [top] * 4, own, drawn, now, t in OWN_SIZE, t in HANGS)
+            new, hit = settle_box([x, y, w, d, deg or 0], [top] * 4, own, lean, drawn, now, t in OWN_SIZE, t in HANGS)
         if t in ROUND:
             new[2] = new[3] = min(new[2:4])
         items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
@@ -256,7 +252,7 @@ def stand(extra, lean, mk, storey, ground=False):
             z0, z1 = (s['at'], s['at']) if s['kind'] == 'landing' else (s['from'], s['to'])
             m = (z0 + z1) / 2
             tops = [0] * 4 if ground else [m * storey, m * storey, z1 * storey, z0 * storey]       # climbs towards its back
-            new, _ = settle_box([s['x'], s['y'], s['w'], s['l'], s.get('rot', 0)], tops, own, drawn, now)
+            new, _ = settle_box([s['x'], s['y'], s['w'], s['l'], s.get('rot', 0)], tops, own, lean, drawn, now)
             s.update(zip(('x', 'y', 'w', 'l'), (round(v, 2) for v in new[:4])))
         stairs.append(s)
     if stairs:
