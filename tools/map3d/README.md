@@ -149,5 +149,7 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 - A room half below the street (under Nighthaven Labs' helipad): `street.open` for its outline, thin boxes on 1F for its
   floor, `lowwall`s with a lift (`[type, width, points, height, colour, lift]`). What stands over the opening shows only in
   the whole map.
+- Street trees and palms (`tree`, `palm`, without a colour of their own): their painted crowns are taken off the ground, so fit
+  x, y, w, d to the crown as painted. A tree's crown is kept in `crowns.webp` and worn by the model; palms have fronds of their own.
 - `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` paints out things that 1F's
   picture shows but that don't belong on the ground.

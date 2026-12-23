@@ -146,7 +146,7 @@ def settle(street, hills):
     for n, i in enumerate(items):
         i += [None, 0, 0][len(i) - 7:]
         i[9] = round((0 if i[0] == 'tree' else i[9]) + lows[root(n)], 3)
-        i.append(round(lows[root(n)], 3))                    # the ground it stands on
+        i[10:11] = [round(lows[root(n)], 3)]                 # the ground it stands on
     paths = []
     for p in street['paths']:
         P = [np.array(q, float) for q in p['pts']]

@@ -400,6 +400,7 @@ const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, ve
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+let leafy = null;                     // tree crowns, with the sheet of their pictures
 // the walls' own pictures
 function skinMat(skin) {
   const t = tex(skin.texture, [0, 0, 1, 1]);
@@ -431,9 +432,10 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.under = []; this.soft = []; this.crown = []; this.glass = []; }
-  // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor]
-  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; return this; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.under = []; this.soft = []; this.crown = []; this.leafy = []; this.glass = []; }
+  // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
+  //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
+  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.pic = it[11]; this.size = [it[3], it[4]]; return this; }
   place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
   raw(g, col, list = this.solid) {
     if (g.index) g = g.toNonIndexed();
@@ -459,6 +461,11 @@ class Kit {
   skin(g, list = this.photo, near = 1) {     // near < 1: takes the picture from closer to the item's middle
     g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
+    if (list === this.crown && this.pic) {
+      const [l, b, w, h] = this.pic, on = v => 0.5 + THREE.MathUtils.clamp(v * near, -0.49, 0.49);
+      for (let i = 0; i < p.count; i++) uv.setXY(i, l + w * on((p.getX(i) - this.x) / this.size[0]), b + h * on((-p.getZ(i) - this.y) / this.size[1]));
+      this.leafy.push(g); return;
+    }
     for (let i = 0; i < p.count; i++) uv.setXY(i, this.x + (p.getX(i) - this.x) * near, this.y + (-p.getZ(i) - this.y) * near);
     list.push(g);
   }
@@ -772,6 +779,7 @@ function finishKit(k, photoMat) {
   if (s) g.add(outline(s));
   add(k.soft, PROP, true);
   if (photoMat) add(k.crown, photoMat, true);
+  add(k.leafy, leafy, true);
   if (photoMat) add(k.photo, photoMat, false);
   add(k.under, UNDER, false);
   add(k.glass, GLASS_TOP, false);
@@ -1011,6 +1019,7 @@ if (M.ground) {
     far.rotation.x = -Math.PI / 2; far.position.y = (hl?.rest || 0) - 0.09; far.receiveShadow = true;
     scene.add(far);
   }
+  if (M.street?.crowns) leafy = mat(0xffffff, { map: tex(M.street.crowns, [0, 0, 1, 1]), roughness: 1 });
   // around the building; what is taller than a van would stand in the way of a single floor
   const all = M.street?.items || [], soft = ['tree', 'pine', 'palm', 'bush', 'car', 'van', 'truck', 'bike', 'rubble'];
   const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) - Math.max(i[10] || 0, 0) > 2.6);

@@ -25,6 +25,8 @@ def load(model_dir):
         for g in (model['ground'], model['ground'].get('far')):
             if g:
                 g['texture'] = uri(g['texture'])
+    if model.get('street', {}).get('crowns'):
+        model['street']['crowns'] = uri(model['street']['crowns'])
     return model
 
 

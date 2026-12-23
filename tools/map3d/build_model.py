@@ -135,12 +135,14 @@ def blackout(img, house, core, m):
     return cv2.resize(hole.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
 
-def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
+def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=()):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
     the ground around it. Returns the picture and its box in drawing units, and the whole art,
     smaller, for the distance. Boxes on 1F's picture: keep = the street's art shows, not 1F's (a roof
-    over a 1F room); blank = painted things to fill in with the ground around them."""
+    over a 1F room); blank = painted things to fill in with the ground around them. trees: items whose
+    painted crowns are taken off the ground; the fourth result is one sheet of those crowns and, for
+    each tree, its part of it."""
     img = np.asarray(Image.open(art)).astype(np.float32)
     s = img.shape[1] / rect[2]                                       # picture pixels per drawing unit
     # the art darkens towards its edges, as seen through a lens: lift that, gently
@@ -180,6 +182,12 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
             m[max(v0, 0):max(v1, 0), max(u0, 0):max(u1, 0)] = 1
         return m
     keep, blank = boxes(keep), boxes(blank)
+    crowns = []
+    for t, x, y, tw, td, *_ in trees:
+        c, r = np.array([x * km + B[0, 2], y * km + B[1, 2]]), np.array([tw, td]) * km / 2
+        crowns.append(cv2.warpAffine(img, np.float32([[1, 0, r[0] - c[0]], [0, 1, r[1] - c[1]]]), tuple(np.ceil(2 * r).astype(int)), borderMode=cv2.BORDER_REPLICATE)
+                      if t == 'tree' else None)
+        cv2.ellipse(blank, (tuple(map(float, c)), tuple(map(float, r * 2.2)), 0), 1, -1)
     house = on(mk['slab'] | mk['walls']) & (1 - keep)
     # stairwells and shafts inside the building are not ground to copy from; a real courtyard is
     num, lab, st, _ = cv2.connectedComponentsWithStats(1 - house)
@@ -213,7 +221,29 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
     img = img * (1 - 0.42 * np.exp(-gap / 0.7))[..., None]
     img = Image.fromarray(img.clip(0, 255).astype(np.uint8))
     side = 3072 if hd else 2048
-    return (img if max(img.size) <= side else limit(img, side)), crop, far
+    return (img if max(img.size) <= side else limit(img, side)), crop, far, crown_sheet(crowns)
+
+
+def crown_sheet(crowns, side=1024):
+    """The pictures side by side in one, at most 200 pixels each, and where each is: [left, bottom, width, height] of 1."""
+    at, x, y, row, small = [], 0, 0, 0, []
+    for c in crowns:
+        if c is not None:
+            f = min(1, 200 / max(c.shape[:2]))
+            c = cv2.resize(c, None, fx=f, fy=f, interpolation=cv2.INTER_AREA) if f < 1 else c
+            h, w = c.shape[:2]
+            if x + w > side:
+                x, y, row = 0, y + row, 0
+            small.append((c, x, y)); at.append((x, y, w, h)); x, row = x + w, max(row, h)
+        else:
+            at.append(None)
+    if not small:
+        return None, at
+    W, H_ = max(x + c.shape[1] for c, x, y in small), y + row
+    sheet = np.zeros((H_, W, 3), np.float32)
+    for c, x, y in small:
+        sheet[y:y + c.shape[0], x:x + c.shape[1]] = c
+    return Image.fromarray(sheet.clip(0, 255).astype(np.uint8)), [a and [round(v, 4) for v in (a[0] / W, 1 - (a[1] + a[3]) / H_, a[2] / W, a[3] / H_)] for a in at]
 
 
 def rgba(path):
@@ -1089,7 +1119,9 @@ def main(work, mid, svg=None, hd=False):
         model['floors'] = list(ex.map(build_floor, used))
     art, marks = drawing(svg, layer_dir)
     whole = marks['bg']['pic']
-    bg, bg_box, far = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')))
+    around = extras.get('street', {}).get('items', [])
+    trees = [i for i, t in enumerate(around) if t[0] in ('tree', 'palm') and not (len(t) > 7 and t[7])]
+    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), [around[i] for i in trees])
     save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
@@ -1101,6 +1133,13 @@ def main(work, mid, svg=None, hd=False):
         around = tilt.stand(extras['street'], leans[1], masks[1], model['storey'], ground=True)[0] if 1 in leans else extras['street']
         model['street'] = furniture(np.asarray(bg), around, H, on_pic=to_bg)
         ring = lambda q: q if len(q) != 3 or isinstance(q[0], list) else [[q[0] + q[2] * np.cos(a), q[1] + q[2] * np.sin(a)] for a in np.arange(20) * np.pi / 10]
+        if sheet:                          # a tree's own picture, last in its item
+            save_webp(sheet, os.path.join(out_dir, 'crowns.webp'), quality=80, method=6)
+            model['street']['crowns'] = 'crowns.webp'
+            for i, at in zip(trees, crowns):
+                if at:
+                    it = model['street']['items'][i]
+                    it += [None] * (11 - len(it)) + [at]
         if extras['street'].get('open'):       # holes in the street: outlines, or circles [x, y, radius]
             model['ground']['open'] = [[[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring(q)] for q in extras['street']['open']]
     if 'hills' in extras.get('street', {}):
