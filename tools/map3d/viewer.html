@@ -102,9 +102,9 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 
 const read = id => { const t = document.getElementById(id).textContent; return t.startsWith('/*') || !t.trim() ? null : JSON.parse(t); };
 let M = null;            // the model being shown
-const FH = 4.2;          // floor to floor, metres
+let FH = 4.2;            // floor to floor, metres; set per map
 const SLAB = 0.35;       // floor thickness
-const WALL = FH - SLAB;  // wall height
+let WALL = FH - SLAB;    // wall height
 const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5;
 const elev = n => (n - 1) * FH;   // 1F at ground level
 
@@ -142,8 +142,11 @@ scene.add(sun, sun.target);
 
 // ---------- geometry helpers ----------
 const loader = new THREE.TextureLoader();
+let dirty = 2;                              // frames left to draw; nothing is drawn while the view is still
+const redraw = () => { dirty = 2; };
+const seen = new THREE.Matrix4();           // camera of the last drawn frame
 function tex(src, rect) {
-  const t = loader.load(src);
+  const t = loader.load(src, redraw);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   // ExtrudeGeometry caps get UVs = shape x/y in metres; map them onto rect
@@ -215,9 +218,38 @@ const PANE = canvasTex(128, 128, (x, w, h) => {
   x.fillStyle = 'rgba(40,44,50,.95)';
   x.fillRect(0, 0, 6, h); x.fillRect(0, 0, w, 7); x.fillRect(0, h - 7, w, 7);
 }, 1.2, 1.5);
+// interior walls, one storey high: v = 0 at the floor. Skirting board, plaster grain, and boards on breakable walls
+function wallTex(boards) {
+  const H = 4.2, W = 2.4, px = 512;
+  const t = canvasTex(Math.round(px * W / H), px, (x, w, h) => {
+    const m = h / H; let q = 11; const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
+    x.fillStyle = '#fafafa'; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 5000; i++) { x.fillStyle = r() < 0.5 ? 'rgba(0,0,0,.035)' : 'rgba(255,255,255,.12)'; x.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 2); }
+    if (boards) for (let i = 0; i < 4; i++) { x.fillStyle = `rgba(60,30,0,${0.03 + 0.05 * r()})`; x.fillRect(i * w / 4, 0, w / 4, h); x.fillStyle = 'rgba(50,28,0,.45)'; x.fillRect(i * w / 4, 0, 1.5, h); }
+    x.fillStyle = 'rgba(70,62,54,.85)'; x.fillRect(0, h - 0.13 * m, w, 0.13 * m);
+    x.fillStyle = 'rgba(255,255,255,.35)'; x.fillRect(0, h - 0.13 * m, w, 1.5);
+  }, W, H);
+  t.repeat.y = -1 / H; t.offset.y = 1 / H;     // extrude sides run v = 1 - height
+  return t;
+}
+// fine grain multiplied over the floor photos, which are too coarse close up; averages out with distance
+const GRAIN = canvasTex(256, 256, (x, w, h) => {
+  const d = x.createImageData(w, h); let q = 5; const r = () => (q = (q * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < w * h; i++) { const v = 128 + (r() - 0.5) * 80 + (r() - 0.5) * 40; d.data.set([v, v, v, 255], i * 4); }
+  x.putImageData(d, 0, 0);
+}, 1, 1);
+GRAIN.colorSpace = THREE.NoColorSpace;
+function grain(m, w, h) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.grainMap = { value: GRAIN }; sh.uniforms.grainSize = { value: new THREE.Vector2(w, h) };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D grainMap; uniform vec2 grainSize;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\nvec2 gUv = vMapUv * grainSize;\ndiffuseColor.rgb *= mix(1., (texture2D(grainMap, gUv * .9).g + texture2D(grainMap, gUv * .23).g), .45);');
+  };
+  return m;
+}
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, metalness: 0, ...o });
-const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true }), PLUG = mat(0xc4bfb6);
-const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true });
+const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
+const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
 const LINTEL_SIDE = mat(0xb8b2a8);
 const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
@@ -304,6 +336,14 @@ function vehicle(k, c, w, l, van) {
 }
 const leaf = (k, x, y, z, r, c) => k.raw(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.8, 1).rotateZ(rnd() * 3).rotateY(rnd() * 6).translate(x, y, z), c);
 const BUILD = {
+  // overhead and rounded shapes. Height is the underside for beam and canopy, the total for dome and drum
+  beam(k, c, w, d, h = 2.6) { k.box(c, 0, h, 0, w, 0.3, d, true); },
+  canopy(k, c, w, d, h = 2.6) {
+    k.box(c, 0, h, 0, w, 0.12, d, true);
+    for (const a of [-1, 1]) for (const b of [-1, 1]) k.box(DARK, a * (w / 2 - 0.08), 0, b * (d / 2 - 0.08), 0.1, h, 0.1);
+  },
+  dome(k, c, w, d, h = Math.min(w, d) / 2) { k.raw(new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w, h * 2, d), c); },
+  drum(k, c, w, d, h = 1) { k.raw(new THREE.CylinderGeometry(0.5, 0.5, 1, 28).scale(w, h, d).translate(0, h / 2, 0), c); },
   desk(k, c, w, d) {
     const d2 = c.clone().multiplyScalar(0.62), x = w >= d;
     k.shade(w + 0.1, d + 0.1);
@@ -419,7 +459,7 @@ const BUILD = {
 const PROP = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
@@ -509,6 +549,30 @@ function buildStairs(f, z) {
   return finishKit(k, null);
 }
 
+// ---------- door and window frames ----------
+// each opening is a rectangle across its wall: returns centre, unit direction along the wall, length, thickness
+function opening(ring) {
+  let best = 0, d = [1, 0];
+  ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > best) { best = l; d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; } });
+  const u = ring.map(p => p[0] * d[0] + p[1] * d[1]), v = ring.map(p => p[1] * d[0] - p[0] * d[1]);
+  const u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
+  return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0 };
+}
+function frames(polys, z, parts, m) {
+  const list = [];
+  for (const p of polys) {
+    const o = opening(p[0]); if (o.l < 0.5 || o.t > 1.2 || o.l < o.t) continue;
+    for (const [along, y, len, high, extra] of parts(o)) {
+      const g = new THREE.BoxGeometry(len, high, o.t + extra); g.translate(along, 0, 0);
+      g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + y + high / 2, -o.y); list.push(g);
+    }
+  }
+  if (!list.length) return null;
+  const mesh = new THREE.Mesh(mergeGeometries(list), m); mesh.castShadow = mesh.receiveShadow = true; return mesh;
+}
+const doorParts = o => [[-o.l / 2 + 0.035, 0, 0.07, DOOR_TOP, 0.06], [o.l / 2 - 0.035, 0, 0.07, DOOR_TOP, 0.06], [0, DOOR_TOP - 0.07, o.l, 0.07, 0.06]];
+const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP - 0.03, o.l, 0.06, 0.05], [-o.l / 2 + 0.03, SILL, 0.06, WIN_TOP - SILL, 0.05], [o.l / 2 - 0.03, SILL, 0.06, WIN_TOP - SILL, 0.05]];
+
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
 let ground = null, choices = [];
@@ -516,7 +580,7 @@ function buildFloors() {
 for (const f of M.floors) {
   const z = elev(f.n), isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
-  const topMat = new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 });
+  const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
   const slab = prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]);
   if (slab) { slab.castShadow = !isRoof; group.add(slab); }
   const walls = new THREE.Group();
@@ -538,9 +602,10 @@ for (const f of M.floors) {
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
     add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
-    add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, WALL_SIDE]));
+    add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     const glass = prism(f.windows, z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS]);
     if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
+    for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
@@ -589,6 +654,7 @@ function floorButtons() {
   }));
 }
 function setFloor(id) {
+  redraw();
   state.floor = id;
   for (const b of fbox.children) b.classList.toggle('on', String(b.dataset.id) === String(id));
   const top = id === 'all' ? Infinity : id;
@@ -615,7 +681,7 @@ const toggle = (btn, key, fn) => {
 };
 toggle('bLabels', 'labels'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
 state.shadows = true;
-toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; renderer.shadowMap.needsUpdate = true; });
+toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; renderer.shadowMap.needsUpdate = true; redraw(); });
 
 // ---------- overhead (orbit) camera ----------
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -745,13 +811,15 @@ function tick() {
   }
   for (const f of floors) for (const [list, on] of [[f.labels, state.labels], [f.spots, state.spots]])
     if (f.n === state.floor && on) for (const o of list) o.visible = !free.on || o.position.distanceTo(camera.position) < 11;
-  renderer.render(scene, camera);
-  labelR.render(scene, camera);
+  camera.updateMatrixWorld();
+  if (!seen.equals(camera.matrixWorld)) { seen.copy(camera.matrixWorld); redraw(); }
+  if (dirty > 0) { dirty--; renderer.render(scene, camera); labelR.render(scene, camera); }
   requestAnimationFrame(tick);
 }
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight); labelR.setSize(innerWidth, innerHeight);
+  redraw();
 });
 
 // ---------- loading a map ----------
@@ -768,6 +836,7 @@ function clearMap() {
 function show(model) {
   clearMap();
   M = model;
+  FH = M.storey || 4.2; WALL = FH - SLAB;
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;
   fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);
@@ -781,7 +850,7 @@ function show(model) {
   controls.target.set(cx, 0, cz);
   setFloor('all'); overhead();
   document.getElementById('loading').hidden = true;
-  window.__view = { camera, controls, setFree, free, renderer, M, FH };
+  window.__view = { camera, controls, setFree, free, renderer, redraw, M, FH };
   window.__ready = true;
 }
 const maps = read('maps'), pick = document.getElementById('pick'), loading = document.getElementById('loading');

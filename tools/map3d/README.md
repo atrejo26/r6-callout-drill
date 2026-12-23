@@ -29,8 +29,13 @@ floor's picture to another's: `x1F = x * scale + dx`, then undo the other floor'
 `metres_per_px` (default 0.02667, Bank's): the art's zoom differs per map. Work it out from things of
 known size, and take the median of several: pool table 2.6 x 1.45 m, double bed 2.0 m long, car
 4.3-4.6 m, van 5 m, toilet 0.7 m, office chair 0.55 m, dining chair 0.45 m, sofa seat depth 0.9 m,
-door 0.9-1.1 m wide. Set it FIRST: heights are fixed in metres (floor to floor 4.2, door 2.4, table 0.75),
+door 0.9-1.1 m wide. Set it FIRST: heights are fixed in metres (door 2.4, table 0.75),
 so a wrong scale makes everything look squashed or stretched.
+
+`storey` (default 3.4): floor to floor in metres, at the same furniture-sized scale. Bank, Clubhouse, Kafe,
+Labs and Villa come from player heights in real replays (r6-stats-app's `viewer/maps/calibration.json`:
+its metres are about 1.35 times ours, so its storeys of 3.9-4.8 are 2.9-3.6 here). `thin_walls: false`
+drops partition walls thinner than 7 px.
 
 Per floor, all optional:
 
@@ -56,7 +61,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-monitor(on a desk) screen(on a wall) plant(box planter) bush tree parasol car van truck bike(motorbike).
+monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) plant(box planter) bush tree parasol car van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 

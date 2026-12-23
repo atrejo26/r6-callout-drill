@@ -38,6 +38,7 @@ M = M_PER_UNIT / PX  # metres per pixel
 ALPHA = 150          # floor art fainter than this is shadow, not floor
 FACADE = 27          # outer layer of an outer wall (kernel size: about half that in px)
 LINTEL = 36          # thickest wall a door or window can sit in, px
+THIN = True          # keep partition walls thinner than 7 px
 TRIM = True          # no slivers of plain wall behind the outer layer
 OVERLAYS = ['ld', 'dt']  # drawn onto the floor texture
 LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt', 'ld']
@@ -212,6 +213,9 @@ def floor_masks(d, n):
     white = ((a > 200) & (mn > 215) & (mx - mn < 30)).astype(np.uint8)
     k = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r))
     walls = cv2.morphologyEx(white, cv2.MORPH_OPEN, k(7))
+    if THIN:      # long straight strips 5 px wide or more are thin partition walls
+        for r in ((5, 31), (31, 5)):
+            walls |= cv2.morphologyEx(white, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, r))
     # Walls are flat pure white with a clearly darker floor around them. Lamps,
     # papers and light glare on the photo are off-white or fade into the floor.
     num, lab, st, _ = cv2.connectedComponentsWithStats(walls, 8)
@@ -525,10 +529,11 @@ def main(work, mid, svg=None):
     pf = os.path.join(HERE, 'props', mid + '.json')
     props = json.load(open(pf)) if os.path.exists(pf) else {}
     extras = props.get('floors', {})
-    global M, ALPHA, FACADE, LINTEL, TRIM
+    global M, ALPHA, FACADE, LINTEL, TRIM, THIN
     M = props.get('metres_per_px', M)      # the floor art's zoom differs between maps
     ALPHA, FACADE = props.get('alpha', ALPHA), props.get('facade', FACADE)
     LINTEL, TRIM = props.get('lintel', LINTEL), props.get('facade_trim', TRIM)
+    THIN = props.get('thin_walls', THIN)
     layer_dir = os.path.join(work, 'layers', mid)
     out_dir = os.path.join(work, 'model', folder)
     os.makedirs(out_dir, exist_ok=True)
@@ -539,7 +544,7 @@ def main(work, mid, svg=None):
     data = json.load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src', 'callouts.json')))
     dmap = next((m for m in data['maps'] if folder.startswith(m['id'])), None)
     labels = label_points(dmap, layer_dir, names, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src')) if dmap else {}
-    model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M,
+    model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M, storey=props.get('storey', 3.4),
                  size=[round(box[2] * PX * M, 3), round(H * M, 3)], floors=[])
     def build_floor(n):
         mk = floor_masks(layer_dir, n)

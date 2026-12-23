@@ -1,6 +1,7 @@
 {
  "_about": "Clubhouse. Coordinates are each floor's own picture. The art is a perspective view: 'fit' carries a floor onto the 1F picture.",
  "metres_per_px": 0.0262,
+ "storey": 3.3,
  "floors": {
   "0": {
    "fit": [1,32,-4],

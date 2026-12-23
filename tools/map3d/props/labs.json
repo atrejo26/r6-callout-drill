@@ -1,6 +1,7 @@
 {
  "_about": "Hand-placed data for Nighthaven Labs, read off the floor photos (format: ../README.md). On the roof the one-step 'flight' entries are the white canopy's beams: w is the beam's length and l its width.",
  "metres_per_px": 0.0218, "lintel": 0,
+ "storey": 3.6,
  "floors": {
   "0": {
    "fit": [1.065,-41,-103],

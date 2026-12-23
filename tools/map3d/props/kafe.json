@@ -1,6 +1,7 @@
 {
  "_about": "Kafe Dostoyevsky, hand-placed from the floor photos. Every wall is listed (erase + add): its inner walls are only 6-7 px of pure white, too thin for the automatic pass.",
  "metres_per_px": 0.0215,
+ "storey": 3.5,
  "floors": {
   "1": {
    "slab_polys": [[[193,715],[535,715],[535,536],[1766,536],[1766,1732],[1395,1732],[1395,1607],[193,1607]],[[1022,497],[1222,497],[1222,533],[1022,533]]],
