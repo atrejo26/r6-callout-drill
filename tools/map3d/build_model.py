@@ -35,6 +35,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 cv2.setNumThreads(1)     # floors are built side by side already
 sys.path.insert(0, os.path.dirname(HERE))
 import r6calls  # noqa: E402
+sys.path.insert(0, HERE)
+import hills  # noqa: E402
 
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
@@ -947,10 +949,11 @@ def main(work, mid, svg=None, hd=False):
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
         if 'fit' in extra:
             fl['fit'] = extra['fit']
-        air = open_air(mk, covered(n)) if FACES and n >= 1 and not is_roof else None
+        outside = FACES and not is_roof and (n >= 1 or 'hills' in extras.get('street', {}))    # a Basement on a slope shows
+        air = open_air(mk, covered(n)) if outside else None
         for key, mask in mk.items():
             shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',))
-            if FACES and n >= 1 and not is_roof and key in ('walls', 'windows', 'doors') and shapes:
+            if outside and key in ('walls', 'windows', 'doors') and shapes:
                 sides = [[face_sides(r, i > 0, *air) for i, r in enumerate(p)] for p in shapes]
                 shapes = [[pts for pts, _ in p] for p in sides]
                 fl.setdefault('out', {})[key] = [[s for _, s in p] for p in sides]
@@ -977,6 +980,11 @@ def main(work, mid, svg=None, hd=False):
         s = bg.size[0] / bg_box[2]
         to_bg = lambda p: ((p / PX + np.array(box[:2])) - np.array(bg_box[:2])) * s
         model['street'] = furniture(np.asarray(bg), extras['street'], H, on_pic=to_bg)
+        ring = lambda q: q if len(q) != 3 or isinstance(q[0], list) else [[q[0] + q[2] * np.cos(a), q[1] + q[2] * np.sin(a)] for a in np.arange(20) * np.pi / 10]
+        if extras['street'].get('open'):       # holes in the street: outlines, or circles [x, y, radius]
+            model['ground']['open'] = [[[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring(q)] for q in extras['street']['open']]
+    if 'hills' in extras.get('street', {}):
+        hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 

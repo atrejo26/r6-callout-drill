@@ -108,7 +108,17 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 - The same picture in several rooms, turned but otherwise identical and with furniture over its edges, is a
   rug, however solid it looks (Chalet's framed dark squares).
 - A strip that crosses over a counter, or joins another at a post, hangs overhead: a `beam`, not a `lowwall`.
+- Ground heights: count the treads of outdoor steps (0.19 m each); a Basement door or garage that opens outdoors, or
+  a ladder that starts on the Basement's drawing, puts the ground there a storey down; ground a floor's picture lights is level with it.
 - White, flat, sharp-edged shapes are walls or pillars. Soft-edged white is light: not a wall.
 - A ladder symbol stands beside the ladder, not on it, on every floor that sees it: the ladder runs from the
   lowest floor with an up arrow to the lowest with a down arrow. Look for its rails at the roof edge near by.
 - Paper litter, rugs, floor stains and light patches are not furniture.
+
+## Ground that is not flat
+
+- `street.hills` (hills.py): `points` [x, y, height above 1F in metres] wherever the art tells the height, `rest` for the
+  far ground, `open` for outlines of stairwells outside 1F's floor. The house gets outer walls down to the ground, left open
+  at the Basement's doors and breakable walls, and what stands in the street moves with it. Chalet uses this.
+- `street.open`: holes in flat ground, outlines or circles [x, y, radius]. With a `ramp` item (climbs the way it is turned,
+  height = its rise, lift = its low end) that makes a drive down to a garage. Bank uses both.

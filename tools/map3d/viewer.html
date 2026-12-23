@@ -353,7 +353,7 @@ const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness:
 const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
-const LINTEL_SIDE = mat(0xb8b2a8);
+const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true });
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -629,6 +629,7 @@ const BUILD = {
   parasol(k, c, w) { k.cyl(PALE, 0, 0, 0, 0.03, 0.03, 2.35, 8); k.cyl(DARK, 0, 0, 0, 0.26, 0.24, 0.08); k.cyl(c, 0, 2.05, 0, w / 2, 0.05, 0.4, 8); },
   car(k, c, w, l) { vehicle(k, c, w, l, false); }, van(k, c, w, l) { vehicle(k, c, w, l, true); },
   // plain block of a given height (default 0.9 m) with the photo on top: machines, stages, fireplaces, plinths
+  ramp(k, c, w, d, h = 1) { k.slopes(c, [[[-w / 2, 0, d / 2], [w / 2, 0, d / 2], [w / 2, h, -d / 2], [-w / 2, h, -d / 2]]]); },   // climbs the way it is turned, like a flight of stairs
   box(k, c, w, d, h = 0.9) { k.box(c.clone().multiplyScalar(0.85), 0, 0, 0, w, h, d, true); },
   tall(k, c, w, d, h = 1.9) {   // fridge, wardrobe, vending machine: door line and handle on the front (+d side)
     const dk = c.clone().multiplyScalar(0.45);
@@ -672,7 +673,7 @@ const BUILD = {
 const PROP = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
@@ -719,7 +720,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   const g = finishKit(k, photoMat);
   for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola')) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), side = mat(sRGB(p.color, p.type === 'counter' ? 0.75 : 1)), m = prism([strip(p)], z, z + h, [p.plain ? side : photoMat, side]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), side = mat(sRGB(p.color, p.type === 'counter' ? 0.75 : 1)), y = z + (p.z || 0), m = prism([strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
     g.add(m, outline(m));
   }
   return g;
@@ -876,19 +877,21 @@ if (M.ground) {
   const r = M.ground.rect;
   // leave the building's footprint open, so stairwells and hatches see the basement
   const holes = (M.floors.find(f => f.n === 1)?.slab || []).map(p => p[0]);
-  const g = new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes]]));
+  const hl = M.ground.hills;
+  const g = hl ? hillside(hl, r) : new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes, ...M.ground.open || []]]));
   ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex(M.ground.texture, r), roughness: 1 }));
   if (M.ground.far) melt(ground.material, r, M.ground.far.rect);
-  ground.rotation.x = -Math.PI / 2;
+  if (!hl) ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
+  for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
   if (M.ground.far) {                       // the rest of the world, coarser, melting into the haze
     const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
     const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q), roughness: 1 });
     melt(m, q, q);
     far = new THREE.Mesh(new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
-    far.rotation.x = -Math.PI / 2; far.position.y = -0.09; far.receiveShadow = true;
+    far.rotation.x = -Math.PI / 2; far.position.y = (hl?.rest || 0) - 0.09; far.receiveShadow = true;
     scene.add(far);
   }
   // around the building; what is taller than a van would stand in the way of a single floor
@@ -901,11 +904,48 @@ if (M.ground) {
   });
   const tall = i => high.includes(i) || under(i);
   const paths = M.street?.paths || [], up = p => (p.h || 0) > 2.6;
-  const level = i => i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
+  const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   street = buildProps({ props: { items: all.filter(i => !tall(i)).map(level), paths: paths.filter(p => !up(p)) } }, -0.04, ground.material, true);
   skyline = buildProps({ props: { items: all.filter(tall), paths: paths.filter(up) } }, -0.04, ground.material, true);
   scene.add(street, skyline);
 }
+}
+
+// ground with heights (hills.py): a grid of them in centimetres, less the cells the building stands on
+function hillside({ nx, ny, z, full, cut }, r) {
+  const dx = r[2] / nx, dy = r[3] / ny, pos = [], nor = [], uv = [], idx = [];
+  const h = (i, j) => z[Math.min(Math.max(j, 0), ny) * (nx + 1) + Math.min(Math.max(i, 0), nx)] / 100;
+  const vert = (x, y, y3, sx, sy) => { const l = Math.hypot(sx, sy, 1); pos.push(x, y3, -y); nor.push(-sx / l, 1 / l, sy / l); uv.push(x, y); return pos.length / 3 - 1; };
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) vert(r[0] + i * dx, r[1] + j * dy, h(i, j), (h(i + 1, j) - h(i - 1, j)) / 2 / dx, (h(i, j + 1) - h(i, j - 1)) / 2 / dy);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (full[j * nx + i] === '1') { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, a + 1, b + 1, a, b + 1, b); }
+  for (const p of cut) {
+    const [s] = shapes([p]), { shape, holes } = s.extractPoints(1), mid = shape.reduce((a, q) => [a[0] + q.x / shape.length, a[1] + q.y / shape.length], [0, 0]);
+    const i = Math.min(Math.floor((mid[0] - r[0]) / dx), nx - 1), j = Math.min(Math.floor((mid[1] - r[1]) / dy), ny - 1);
+    const sx = (h(i + 1, j) + h(i + 1, j + 1) - h(i, j) - h(i, j + 1)) / 2 / dx, sy = (h(i, j + 1) + h(i + 1, j + 1) - h(i, j) - h(i + 1, j)) / 2 / dy;
+    const at = [...shape, ...holes.flat()].map(q => {
+      const u = (q.x - r[0]) / dx - i, v = (q.y - r[1]) / dy - j;
+      return vert(q.x, q.y, (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v, sx, sy);
+    });
+    for (const t of THREE.ShapeUtils.triangulateShape(shape, holes)) idx.push(...t.map(k => at[k]));
+  }
+  const g = new THREE.BufferGeometry();
+  for (const [k, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
+  g.setIndex(idx);
+  return g;
+}
+// the building's foot where the ground falls away: one-sided, so a Basement behind it stays in view
+function baseWalls(list, side) {
+  const pos = [], nor = [], uv = [], col = [];
+  for (const [x1, y1, x2, y2, b1, b2] of list) {
+    const dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy), s = dx > 1e-6 || (Math.abs(dx) <= 1e-6 && dy > 0) ? 1 : -1, u = (x, y) => s * (x * dx + y * dy) / l;
+    for (const [x, y, z] of [[x1, y1, b1], [x2, y2, b2], [x2, y2, -SLAB], [x1, y1, b1], [x2, y2, -SLAB], [x1, y1, -SLAB]]) {
+      pos.push(x, z + 0.04, -y); nor.push(dy / l, 0, dx / l); uv.push(u(x, y), 1 - z); const c = 0.62 + 0.38 * Math.min(1, (z - Math.min(b1, b2)) / 2.6); col.push(c, c, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  for (const [k, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['color', col, 3]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
+  const m = new THREE.Mesh(g, side); m.castShadow = m.receiveShadow = true;
+  return m;
 }
 
 // ground picture on rect r: fades into the haze over the last metres before the edge of the world, q
@@ -920,9 +960,9 @@ function melt(m, r, q) {
   m.customProgramCacheKey = () => [...r, ...q].join();
 }
 function buildSpawns() {
-  for (const [name, letter, x, y] of M.spawns || []) {
+  for (const [name, letter, x, y, z = 0] of M.spawns || []) {
     const d = document.createElement('div'); d.className = 'lbl spawn'; d.textContent = `${letter} · ${name}`;
-    const o = new CSS2DObject(d); o.position.set(x, 2.5, -y); scene.add(o); spawns.push(o);
+    const o = new CSS2DObject(d); o.position.set(x, z + 2.5, -y); scene.add(o); spawns.push(o);
   }
 }
 
