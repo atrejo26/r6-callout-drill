@@ -12,10 +12,11 @@ def main(work, mid, out, *view):
     root = etree.parse(os.path.join(work, 'svg', mid + '.svg'), etree.XMLParser(huge_tree=True)).getroot()
     pics = B.r6calls.floor_pics(root)
     b = B.frame(root, sorted(n for n in pics if pics[n][0] is not None))
-    hd = os.path.join(work, 'layers-hd', mid, 'bg.png')
-    img = cv2.imread(hd if os.path.exists(hd) else os.path.join(work, 'layers', mid, 'bg.png'))
-    s = img.shape[1] / (b[2] * 1.7) / B.PX                         # picture pixels per layer pixel
-    ox, oy = b[2] * 0.35 * B.PX, b[3] * 0.35 * B.PX               # layer pixel (0,0) in the picture, in layer pixels
+    lay = os.path.join(work, 'layers', mid)                       # as build_model.py left it
+    img = cv2.imread(os.path.join(lay, 'street.png'))
+    rx, ry, rw, rh = json.load(open(os.path.join(lay, 'marks.json')))['bg']['pic']
+    s = img.shape[1] / rw / B.PX                                  # picture pixels per layer pixel
+    ox, oy = (b[0] - rx) * B.PX, (b[1] - ry) * B.PX               # layer pixel (0,0) in the picture, in layer pixels
     x0, y0, x1, y1 = map(float, view) if view else (-ox, -oy, img.shape[1] / s - ox, img.shape[0] / s - oy)
     z = min(1600 / (x1 - x0), 1600 / (y1 - y0))
     at = lambda x, y: ((x - x0) * z, (y - y0) * z)
