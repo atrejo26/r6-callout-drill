@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import r6calls  # noqa: E402
 sys.path.insert(0, HERE)
 import hills  # noqa: E402
+import lean as tilt  # noqa: E402
 
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
@@ -157,6 +158,8 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
     house |= (st[:, 4] < 25 * m_px ** 2)[lab].astype(np.uint8)
     paint = cv2.dilate(((pic[..., :3].min(-1) > 205) & (pic[..., 3] > 60)).astype(np.uint8), ring(0.12))
     a = pic[..., 3] / 255 * (1 - cv2.dilate(house & on(mk['walls']), ring(0.1))) * (1 - paint) * (1 - keep)
+    if 'swept' in mk:
+        a = a * (1 - cv2.dilate(on(mk['swept']), ring(0.12)))
     # the blacked-out part: as dark as under the building, and joined to it
     lum = cv2.GaussianBlur(img.max(-1), (0, 0), 0.12 * m_px)
     core = cv2.erode(house, ring(1.5))
@@ -397,7 +400,7 @@ def floor_masks(d, n):
     return dict(walls=walls, soft=soft, windows=windows, doors=doors & (1 - soft), slab=slab, softfloor=softfloor)
 
 
-def finish(d, n, mk, void, upper, roof, extra):
+def finish(d, n, mk, void, upper, roof, extra, lean=None):
     """Cut voids and hatches out of the slab, split off the outer (facade) walls,
     put railings on open upper edges, a parapet and skylights on the roof."""
     k = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r))
@@ -408,7 +411,9 @@ def finish(d, n, mk, void, upper, roof, extra):
         for i in near[near > 0]:
             if (lab == i).sum() < 4000:
                 mk['walls'][lab == i] = 0
+    mk['trim'] = np.zeros_like(mk['walls'])
     for x0, y0, x1, y1 in extra.get('erase', []):   # white trim that isn't wall height
+        mk['trim'][y0:y1, x0:x1] = mk['walls'][y0:y1, x0:x1] | mk['doors'][y0:y1, x0:x1]
         for key in ('walls', 'doors', 'soft', 'windows'):
             mk[key][y0:y1, x0:x1] = 0
     for x, y, r in extra.get('pillars', []):   # round pillars the photo hides
@@ -427,6 +432,8 @@ def finish(d, n, mk, void, upper, roof, extra):
         for poly in extra['slab_polys']:
             cv2.fillPoly(hand, [np.array(poly, np.int32)], 1)
         mk['slab'] = hand
+    mk['ticks'] = mk['doors'].copy()                # door symbols, painted on the floor
+    along = tilt.stand_walls(mk, lean, 11) if lean else lambda m: m
     s = mk['slab']
     # outside = everything not enclosed by this floor's slab
     filled = s.copy()
@@ -452,6 +459,7 @@ def finish(d, n, mk, void, upper, roof, extra):
         cut[y0:y1, x0:x1] = 1
     for poly in extra.get('void_polys', []):   # large openings, traced by hand
         cv2.fillPoly(cut, [np.array(poly, np.int32)], 1)
+    cut = along(cut)
     mk['cover'] = s & (1 - cut) if void is None else s & (1 - cut) & (1 - void)    # roof over the floor below
     if roof:
         s = s & (1 - cut) if void is None else s & (1 - cut) & (1 - void)
@@ -646,8 +654,9 @@ def lift_cloths(a, cloths, K, paint=()):
     return a
 
 
-def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=()):
-    """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size."""
+def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pairs=()):
+    """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size.
+    pairs: items as drawn and as they stand (lean.py)."""
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
     K = HD if hd else 1
     if hd:
@@ -657,6 +666,8 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=()):
         base = Image.fromarray(a, 'RGBA')
     if cloths or paint:
         base = Image.fromarray(lift_cloths(np.array(base), cloths, K, paint), 'RGBA')
+    if 'ticks' in mk:    # what the painting hides behind walls and furniture, and the door symbols on the floor
+        base = Image.fromarray(tilt.flatten(np.array(base), mk, pairs, K), 'RGBA')
     if mirror:           # floor drawn by hand past the edge of the art: mirror the art outwards
         a = np.array(base)
         solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((4 * K + 1,) * 2, np.uint8))
@@ -725,14 +736,14 @@ def drone_holes(mark, solid):
     return out
 
 
-def symbols(model, marks, box, H, fits, masks, layer_dir, extras):
+def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
     """Cameras, extinguishers, gas pipes, bomb sites and spawns where the drawing marks them.
     Things that hang on a wall come with the way they face, in degrees clockwise from north."""
     def px(e):
         return (e['x'] - box[0]) * PX, (e['y'] - box[1]) * PX
-    def wall(e, solid):
+    def wall(e, solid, lean):
         """Foot of the nearest wall face, seen from the open side of the symbol, and its direction."""
-        x, y = px(e)
+        x, y = lean.foot(px(e)) if lean else px(e)      # drawn beside the wall's line
         h, w = solid.shape
         best = None
         for d in np.arange(0, 360, 7.5):
@@ -772,7 +783,7 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras):
         out = {}
         for kind, name in (('cam', 'cameras'), ('fe', 'extinguishers'), ('gp', 'pipes')):
             for e in got.get(kind, []):
-                x, y, d = wall(e, solid)
+                x, y, d = wall(e, solid, leans.get(f['n']))
                 out.setdefault(name, []).append([*m(f['n'], x, y), round(float(d) % 360, 1)])
         for c in out.pop('cameras', []):
             again = any(np.hypot(c[0] - x, c[1] - y) < 1.2 for x, y in built)
@@ -787,6 +798,8 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras):
         if os.path.exists(art):                                   # purple only: arrows on it are another symbol
             a = rgba(art).astype(int)
             tunnel = ((a[..., 3] > 100) & (a[..., 0] > 70) & (a[..., 2] > 70) & (a[..., 1] < 60)).astype(np.uint8)
+            if f['n'] in leans:
+                tunnel = leans[f['n']].warp(tunnel)
         for x, y, d, w in drone_holes(tunnel, mk['walls'] | mk['soft'] | mk.get('facade', 0)):
             if any(np.hypot(x - u, y - v) < 15 for u, v in extras.get(str(f['n']), {}).get('no_drone', [])):
                 continue
@@ -811,10 +824,11 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras):
     model['cameras'] = [m(1, *px(e)) for e in marks['bg'].get('cam', [])]
 
 
-def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box):
+def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None):
     """Items from props/<map>.json -> metres, each tinted with the colour the
     floor photo shows inside its footprint (lifted, as the photos are dark), or with
-    a colour of its own. on_pic takes layer pixels to the photo's."""
+    a colour of its own. on_pic takes layer pixels to the photo's; drawn: the boxes the
+    items are drawn in, where that is not where they stand."""
     def tint(box):
         m = np.zeros(pic.shape[:2], np.uint8)
         cv2.fillPoly(m, [np.round(on_pic(np.asarray(box))).astype(np.int32)], 1)
@@ -829,9 +843,10 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         x, y = fit(x, y)
         return [round(x * M, 3), round((H - y) * M, 3)]
     items = []
-    for t, x, y, w, l, *r in extra.get('items', []):
-        r, h = r[0] if r else 0, r[1:]   # optional: degrees, height in metres, colour
-        core = cv2.boxPoints(((float(x), float(y)), (w * .8, l * .8), float(r)))
+    for i, (t, x, y, w, l, *r) in enumerate(extra.get('items', [])):
+        r, h = (r[0] or 0) if r else 0, r[1:]   # optional: degrees, height in metres, colour
+        X, Y, W, L = drawn[i][:4] if drawn else (x, y, w, l)
+        core = cv2.boxPoints(((float(X), float(Y)), (W * .8, L * .8), float(r)))
         own = len(h) > 1 and h[1]      # height, colour, lift off the floor
         items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
     paths = []
@@ -969,13 +984,15 @@ def main(work, mid, svg=None, hd=False):
     for key in ('style', 'light'):
         if key in props:
             model[key] = props[key]
-    masks, fits = {}, {n: extras.get(str(n), {}).get('fit', [1.0, 0, 0]) for n in ns}
+    top = model['storey'] - 0.35                                      # wall height in viewer.html
+    leans = {n: tilt.Lean(*extras[str(n)]['lean'], top, extras[str(n)].get('upright', ())) for n in ns if 'lean' in extras.get(str(n), {})}
+    masks, fits = {}, {n: tilt.settle(extras.get(str(n), {}).get('fit', [1.0, 0, 0]), leans.get(n), leans.get(1)) for n in ns}
     def cut_floor(n):
         mk = floor_masks(layer_dir, n)
         extra = extras.get(str(n), {})
         auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra and 'slab_polys' not in extra
         void = void_mask(layer_dir, n, n - 1) if auto else None
-        masks[n] = finish(layer_dir, n, mk, void, n >= 2, n not in names.values(), extra)
+        masks[n] = finish(layer_dir, n, mk, void, n >= 2, n not in names.values(), extra, leans.get(n))
     def covered(n):
         """What is built above floor n, in floor n's own picture."""
         k, fx, fy = fits[n]
@@ -987,9 +1004,20 @@ def main(work, mid, svg=None, hd=False):
                 c |= cv2.warpAffine(masks[m]['cover'], A, c.shape[::-1], flags=cv2.INTER_NEAREST)
         return c
     def build_floor(n):
-        mk = {key: m for key, m in masks[n].items() if key != 'cover'}
+        mk = {key: m for key, m in masks[n].items() if key not in ('cover', 'drawn', 'swept', 'ticks', 'trim')}
         is_roof = n not in names.values()
-        extra = extras.get(str(n), {})
+        extra, pairs = extras.get(str(n), {}), None
+        if n in leans:
+            extra, pairs = tilt.stand(extra, leans[n], masks[n], model['storey'])
+            if n + 1 in masks:
+                (k1, x1, y1), (k2, x2, y2), up = fits[n], fits[n + 1], masks[n + 1]['slab']
+                def above(p):
+                    q = np.round((p * k1 + [x1 - x2, y1 - y2]) / k2).astype(int)
+                    return up[np.clip(q[:, 1], 0, up.shape[0] - 1), np.clip(q[:, 0], 0, up.shape[1] - 1)] > 0
+                for s in extra.get('stairs', []):
+                    if s['kind'] == 'flight' and s['to'] == 1:
+                        t = tilt.arrive(s, above)
+                        print(f"{folder} floor {n}: stairs at {s['x']:.0f},{s['y']:.0f} " + ('end nowhere near the edge above' if t is None else f'moved {t:.0f} px to the edge above'))
         # "fit": [scale, dx, dy]: on some maps higher floors are painted larger, as seen from one camera
         # above; this brings the floor into 1F's frame: x * scale + dx, y * scale + dy
         k, fx, fy = fits[n]
@@ -998,14 +1026,16 @@ def main(work, mid, svg=None, hd=False):
             return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
         tex = f'floor{n}.webp'
         cloths = [dict(c) for c in extra.get('cloths', [])]
-        bb = texture(pic_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra, hd, cloths, extra.get('paint', []))
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, i[0] in tilt.ROUND) for i in extra.get('items', [])])
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
         if cloths:           # outline, the same outline in the picture, heights of the four corners
             fl['cloths'] = [dict(pts=to_m(c['pts']), uv=to_m(c['uv']), h=c['h'], sag=c.get('sag', 0.3), **({'ropes': [[i, *to_m([(x, y)])[0], z] for i, x, y, z in c['ropes']]} if 'ropes' in c else {})) for c in cloths]
-        if 'fit' in extra:
-            fl['fit'] = extra['fit']
+        if fits[n] != [1, 0, 0]:
+            fl['fit'] = [round(v, 5) for v in fits[n]]
+        if n in leans:
+            fl.update({q: extra[q] for q in ('lean', 'upright') if q in extra})      # for the tools that compare it with the art
         if is_roof and 'raise' in extra:
             fl['raise'] = extra['raise'][0]
         outside = FACES and not is_roof and (n >= 1 or 'hills' in extras.get('street', {}))    # a Basement on a slope shows
@@ -1017,7 +1047,7 @@ def main(work, mid, svg=None, hd=False):
                 shapes = [[pts for pts, _ in p] for p in sides]
                 fl.setdefault('out', {})[key] = [[s for _, s in p] for p in sides]
             fl[key] = [[to_m(r) for r in p] for p in shapes]
-        fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{n}-pic.png'))[..., :3], extra, H, fit, k)
+        fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{n}-pic.png'))[..., :3], extra, H, fit, k, drawn=[p[0] for p in pairs] if pairs else None)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(n, []) for x, y in [fit(p['x'], p['y'])]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
@@ -1034,11 +1064,12 @@ def main(work, mid, svg=None, hd=False):
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
     model['ground'] = dict(texture='ground.webp', rect=metres(bg_box), far=dict(texture='far.webp', rect=metres(whole)))
-    symbols(model, marks, box, H, fits, masks, layer_dir, extras)
+    symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans)
     if 'street' in extras:             # vehicles, trees and walls around the building, on 1F's pixels
         s = bg.size[0] / bg_box[2]
         to_bg = lambda p: ((p / PX + np.array(box[:2])) - np.array(bg_box[:2])) * s
-        model['street'] = furniture(np.asarray(bg), extras['street'], H, on_pic=to_bg)
+        around = tilt.stand(extras['street'], leans[1], masks[1], model['storey'], ground=True)[0] if 1 in leans else extras['street']
+        model['street'] = furniture(np.asarray(bg), around, H, on_pic=to_bg)
         ring = lambda q: q if len(q) != 3 or isinstance(q[0], list) else [[q[0] + q[2] * np.cos(a), q[1] + q[2] * np.sin(a)] for a in np.arange(20) * np.pi / 10]
         if extras['street'].get('open'):       # holes in the street: outlines, or circles [x, y, radius]
             model['ground']['open'] = [[[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring(q)] for q in extras['street']['open']]

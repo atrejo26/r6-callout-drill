@@ -68,6 +68,8 @@ Per floor, all optional:
 | `pillars` | `[x,y,r]` round pillar the build missed |
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
+| `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
+| `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are (Labs' Basement tunnel) |
 | `no_drone` | `[x,y]` of a drone tunnel mouth to leave out: where a duct climbs to another floor instead of coming out |
 | `skip` | `true` leaves a level out |
 | `raise` | `[height m, outline]`: part of a roof that lies higher. Items on it need the same lift (Bank) |
@@ -106,6 +108,8 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 
 - The models must match the game: nothing added, nothing left out, windows as windows and doors as doors.
   Check every floor with `openings.py` and `tiles.py` against the art before calling it done.
+- On a floor with `lean`, the coloured strip beside a wall is the wall's face, with its posters, lamps and
+  panels. It is not a cabinet, shelf or locker.
 - A door is a dark line in the white wall with short white ticks across it: one for a single door, two for
   a double. A window is the same line without ticks. A plain gap in a wall is an open archway: leave it.
   Kafe's two street doors (Reception and Bakery) have no ticks; twice a window's width, with paving or a

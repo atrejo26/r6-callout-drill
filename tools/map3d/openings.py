@@ -9,7 +9,8 @@ import cv2
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import lean as tilt  # noqa: E402
 import r6calls  # noqa: E402
 
 
@@ -17,9 +18,8 @@ def openings(model, n):
     """(kind, number, centre, direction along the wall, length, 'in'/'out'/'drop' per side), in floor-picture pixels."""
     M = model['metres_per_px']
     f = next(f for f in model['floors'] if f['n'] == n)
-    H = model['size'][1]
-    k, dx, dy = f.get('fit', [1, 0, 0])
-    px = lambda ring: np.array([[(x / M - dx) / k, ((H - y) / M - dy) / k] for x, y in ring], np.float32)
+    k, at = f.get('fit', [1])[0], tilt.on_art(model, f)
+    px = lambda ring: at(ring).astype(np.float32)
     w, h = (int(v / M / k) + 400 for v in model['size'])
     slab = np.zeros((h, w), np.uint8)
     for p in f['slab']:

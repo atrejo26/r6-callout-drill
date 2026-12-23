@@ -6,6 +6,8 @@ own picture pixels, as in props/<map>.json. A list to look through, not a verdic
 cabinet touches its wall, and some rooms are bare in the game too.
 """
 import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lean as tilt  # noqa: E402
 from shapely import affinity
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
@@ -19,10 +21,10 @@ def area(polys):
 
 def main(folder):
     m = json.load(open(os.path.join(folder, 'model.json')))
-    M, H, storey = m['metres_per_px'], m['size'][1], m.get('storey', 3.4)
+    storey = m.get('storey', 3.4)
     for f in m['floors']:
-        k, fx, fy = f.get('fit', [1, 0, 0])
-        px = lambda x, y: f"({(x / M - fx) / k:.0f},{((H - y) / M - fy) / k:.0f})"
+        at = tilt.on_art(m, f)
+        px = lambda x, y, h=0: '({:.0f},{:.0f})'.format(*at([x, y], h))
         roof = f['name'] == 'Roof'
         walls, slab = area(f['walls'] + f.get('facade', []) + f['soft']), area(f['slab'])
         shapes, out = [], []
@@ -35,11 +37,11 @@ def main(folder):
             if roof:
                 continue
             if t not in FLAT and g.area and g.intersection(walls).area / g.area > 0.35:
-                out.append(f'in a wall: {t} {px(x, y)}')
+                out.append(f'in a wall: {t} {px(x, y, tilt.top_of(t, h or None, lift))}')
             if lift + h > storey - 0.35 and t not in FLAT:
-                out.append(f'taller than the room ({lift + h:.1f} m): {t} {px(x, y)}')
+                out.append(f'taller than the room ({lift + h:.1f} m): {t} {px(x, y, lift + h)}')
             if not slab.buffer(0.3).contains(Point(x, y)):
-                out.append(f'off the floor: {t} {px(x, y)}')
+                out.append(f'off the floor: {t} {px(x, y, tilt.top_of(t, h or None, lift))}')
         if not roof:
             low = [s for s in shapes if s[5] < 2 and s[0] not in FLAT]
             for p in f['doors']:
@@ -47,7 +49,7 @@ def main(folder):
                 x, y = g.centroid.coords[0]
                 rect = g.minimum_rotated_rectangle
                 hit = [s for s in low if s[3].intersection(rect.buffer(0.35, cap_style=2, join_style=2)).area > 0.12]
-                out += [f'doorway {px(x, y)} blocked by {t} {px(a, b)}' for t, a, b, *_ in hit]
+                out += [f'doorway {px(x, y)} blocked by {s[0]} {px(s[1], s[2], tilt.top_of(s[0], s[4] or None, s[5]))}' for s in hit]
                 if f['n'] > 1 and rect.buffer(0.5).intersection(slab).area < rect.buffer(0.5).area * 0.55:
                     out.append(f'door onto nothing {px(x, y)}')
             solid = walls.union(area(f['doors'] + f['windows']))

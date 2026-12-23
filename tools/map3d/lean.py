@@ -1,0 +1,361 @@
+"""Floors painted in perspective: put what the picture shows where it stands.
+
+On some maps the floors are painted as seen by a camera high above one point, F. What is tall then leans away from F:
+the white wall lines lie where the tops of the walls are seen, each wall's face is a strip beside its line, and furniture
+is drawn where its top is seen. "lean": [c, Fx, Fy] of a floor in props/<map>.json gives F on that floor's picture and
+c = height of the wall tops / height of the camera. Seen at p, a thing of height h stands at
+
+    F + (p - F) * (1 - c * h / top)
+
+"upright": [[x0, y0, x1, y1], ...] are parts of such a picture that are seen straight from above: nothing moves there.
+
+Everything else in build_model.py works on pictures seen straight from above, and this module makes one of the other:
+walls, doors and windows go to their feet (Lean.warp), items, stairs and paths too (stand), the picture of an item's top
+goes under the item and the floor that the painting hides behind walls and furniture is filled in from the floor beside
+it (flatten).
+"""
+import cv2
+import numpy as np
+
+SOLID = ('walls', 'soft', 'windows', 'doors')
+# height of what is seen of each kind of item from above, as viewer.html builds it (metres)
+TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, stool=.44, bed=.54,
+            pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, barrel=.9,
+            partition=1.38, box=.9, toilet=.5, sink=.86, bath=.55, monitor=1.1, screen=1.7, plant=.8, bush=.5, tree=3, pine=2.5,
+            palm=4, car=1.1, van=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
+OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
+ROUND = {'round', 'barrel', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
+OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush'}
+HANGS = {'screen', 'ladder'}                         # on a wall, or up it
+
+
+def top_of(kind, h=None, lift=None):
+    return (h if h is not None and kind != 'ladder' else TOPS.get(kind, .9) if kind not in OVER else 2.6) + OVER.get(kind, 0) + (lift or 0)
+
+
+class Lean:
+    def __init__(self, c, x, y, top, upright=()):
+        self.c, self.F, self.top, self.upright = c, np.array([x, y], float), top, upright
+
+    def k(self, h=None):
+        return 1 - self.c * (1 if h is None else min(max(h, 0) / self.top, 1.3))
+
+    def still(self, p):
+        p = np.asarray(p, float)
+        out = np.zeros(p.shape[:-1], bool)
+        for x0, y0, x1, y1 in self.upright:
+            out |= (p[..., 0] >= x0) & (p[..., 0] <= x1) & (p[..., 1] >= y0) & (p[..., 1] <= y1)
+        return out
+
+    def foot(self, p, h=None, k=None):
+        p = np.asarray(p, float)
+        return np.where(self.still(p)[..., None], p, self.F + (p - self.F) * (k or self.k(h)))
+
+    def warp(self, m, k=None):
+        k, rest, keep = self.k() if k is None else k, m, 0
+        if self.upright:
+            rest = m.copy()
+            for x0, y0, x1, y1 in self.upright:
+                rest[max(y0, 0):y1, max(x0, 0):x1] = 0
+            keep = m - rest
+        return cv2.warpAffine(rest, np.float32([[k, 0, self.F[0] * (1 - k)], [0, k, self.F[1] * (1 - k)]]), m.shape[::-1], flags=cv2.INTER_NEAREST) | keep
+
+    def sweep(self, m):
+        """Everything from where a mask is drawn to its foot: what the painting hides behind the walls."""
+        h, w = m.shape
+        far = max(np.hypot(*(np.array(q) - self.F)) for q in ((0, 0), (w, 0), (0, h), (w, h))) * self.c
+        n, out = max(1, int(np.ceil(far / 2.5))), m.copy()
+        for i in range(1, n + 1):
+            out |= self.warp(m, 1 - self.c * i / n)
+        return out
+
+
+def on_art(model, floor):
+    """For the tools that compare a built floor with the art: px(points, h) takes points in metres on that floor to pixels
+    of its picture, to where something h metres tall there is painted (without h: a wall, by its top)."""
+    M, H, top = model['metres_per_px'], model['size'][1], model.get('storey', 3.4) - 0.35
+    k, dx, dy = floor.get('fit', [1, 0, 0])
+    lean = Lean(*floor['lean'], top, floor.get('upright', ())) if 'lean' in floor else None
+
+    def px(points, h=None):
+        p = np.asarray(points, float)
+        p = (np.stack([p[..., 0] / M, (H - p[..., 1]) / M], -1) - [dx, dy]) / k
+        return lean.foot(p, k=1 / lean.k(h)) if lean else p
+    return px
+
+
+def settle(fit, lean, first):
+    """"fit" lines up the drawn walls of a floor with 1F's. The same between their feet."""
+    k, *d = fit
+    d = np.array(d, float)
+    if lean:
+        k, d = k / (1 - lean.c), d - k * lean.c * lean.F / (1 - lean.c)
+    if first:
+        k, d = k * (1 - first.c), d * (1 - first.c) + first.c * first.F
+    return [k, *d]
+
+
+def stand_walls(mk, lean, clean):
+    """Move the walls, doors and windows of a floor's masks to their feet. The edge of the floor goes along where the
+    walls hid it. Adds 'drawn' (walls as drawn), 'swept' (hidden by them, with the walls) and returns a function that
+    moves the edges of any other mask along."""
+    mk['drawn'] = np.maximum.reduce([mk[k] for k in SOLID])
+    swept = lean.sweep(np.maximum.reduce([mk[k] for k in SOLID[:3]]))
+    for k in SOLID:
+        mk[k] = lean.warp(mk[k])
+    zone = (swept | lean.sweep(mk['ticks'])) > 0
+    mk['swept'] = swept
+    edges = lambda m: np.where(zone, lean.warp(m), m).astype(np.uint8)
+    s = edges(mk['slab'])
+    # what is left of the drawn outline outside the walls
+    thin = s & (1 - cv2.morphologyEx(s, cv2.MORPH_OPEN, np.ones((clean, clean), np.uint8)))
+    num, lab = cv2.connectedComponents(thin, connectivity=8)
+    near = cv2.dilate(zone.astype(np.uint8), np.ones((9, 9), np.uint8))
+    hit = np.unique(lab[near > 0])
+    mk['slab'] = s & (1 - (np.isin(lab, hit[hit > 0])).astype(np.uint8))
+    mk['softfloor'] = edges(mk['softfloor'])
+    return edges
+
+
+# ---------- items ----------
+def axes(deg):
+    a = np.radians(deg)
+    return np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])    # across, and towards the front
+
+
+def ahead(solid, o, u, v, half, lo, hi):
+    """Where a side meets a wall: rays along u from points of the side through o (v along the side). The distance to the
+    first wall face after lo, the median of the rays, or None when less than half of them meet one before hi."""
+    ts, got = np.arange(lo, hi, 1.0), []
+    h, w = solid.shape
+    for s in np.linspace(-.8, .8, 9) * half:
+        q = np.round(o + v * s + u * ts[:, None]).astype(int)
+        ok = (q >= 0).all(1) & (q[:, 0] < w) & (q[:, 1] < h)
+        b = np.zeros(len(ts), bool)
+        b[ok] = solid[q[ok, 1], q[ok, 0]] > 0
+        i = np.flatnonzero(b[1:] & ~b[:-1])
+        if len(i):
+            got.append(ts[i[0] + 1])
+        elif b.all():
+            got.append(lo)
+    return float(np.median(got)) if len(got) > 4 else None
+
+
+def arrive(s, solid, reach=45):
+    """A flight that ends on the floor above: carry its top end to the edge of that floor. solid(points): where the floor
+    above is there, on this floor's pixels."""
+    U, V = axes(s.get('rot', 0))
+    end = np.array([s['x'], s['y']]) - V * s['l'] / 2
+    ts, got = np.arange(-reach, reach + 1.0), []
+    for a in np.linspace(-.7, .7, 7) * s['w'] / 2:
+        b = solid(end + U * a - V * ts[:, None])
+        i = np.flatnonzero(b[1:] & ~b[:-1])
+        if len(i):
+            got.append(ts[i[np.argmin(np.abs(ts[i]))]] + .5)
+    if len(got) < 4:
+        return None
+    t = float(np.median(got))
+    s['l'] = round(s['l'] + t, 2)
+    s['x'], s['y'] = (round(float(v), 2) for v in np.array([s['x'], s['y']]) - V * t / 2)
+    return t
+
+
+def settle_box(box, tops, lean, drawn, now, own_size=False, hang=False, snap=5):
+    """A box [x, y, w, d, deg] as drawn -> where it stands. tops: height of the picture at its sides (left, right, back,
+    front). A side drawn against a wall stays against it, none ends up inside a wall."""
+    x, y, w, d, deg = box
+    c0 = np.array([x, y], float)
+    if lean and lean.still(c0):
+        lean = None
+    U, V = axes(deg)
+    foot = lambda p, h: lean.foot(p, h) if lean else np.asarray(p, float)
+    mid = foot(c0, sum(tops) / 4)
+    new, fixed = [], []
+    for u, v, e, f, h in ((-U, V, w / 2, d / 2, tops[0]), (U, V, w / 2, d / 2, tops[1]), (-V, U, d / 2, w / 2, tops[2]), (V, U, d / 2, w / 2, tops[3])):
+        side = c0 + u * e
+        g = ahead(drawn, side, u, v, f, -min(14, 1.6 * e), 7)
+        if g is not None:                                   # drawn against a wall
+            at, fix = (WALLS.foot(side + u * g) - mid) @ u, 2
+        else:
+            at, fix = (foot(side, h) - mid) @ u, 0
+            g = ahead(now, mid, u, v, f, 0, at + snap)
+            if g is not None:
+                at, fix = g, 1
+        new.append(at); fixed.append(fix)
+    out = []
+    for (a, b), (fa, fb), size in (((new[0], new[1]), (fixed[0], fixed[1]), w), ((new[2], new[3]), (fixed[2], fixed[3]), d)):
+        size = size * (lean.k(sum(tops) / 4) if lean else 1)
+        a = -a                                              # a..b along the axis, from mid
+        if own_size or hang or b - a < .6 * size:
+            if fa and not fb:
+                b = a + size
+            elif fb and not fa:
+                a = b - size
+            elif not (fa and fb) or own_size:
+                m = (a + b) / 2
+                a, b = m - size / 2, m + size / 2
+            elif b - a < .6 * size:                         # no room left between two walls: the item reaches into one of them
+                a, b = -size / 2, size / 2
+        out.append((a, b))
+    (a, b), (p, q) = out
+    c = mid + U * (a + b) / 2 + V * (p + q) / 2
+    return [float(c[0]), float(c[1]), float(b - a), float(q - p), deg], max(fixed)
+
+
+WALLS = None      # the Lean of the walls being stood against
+
+
+def stand(extra, lean, mk, storey, ground=False):
+    """Items, paths and stairs of a floor as drawn -> where they stand, and for each item the pair of boxes (drawn, standing,
+    height, round) that flatten() needs. ground: the street's, seen straight from above, but against walls that moved."""
+    global WALLS
+    WALLS, own = lean, None if ground else lean
+    drawn, now = mk['drawn'], np.maximum.reduce([mk[k] for k in SOLID])
+    out, pairs = dict(extra), []
+    items = []
+    for it in extra.get('items', []):
+        t, x, y, w, d, deg, h, col, lift = (list(it) + [None] * 9)[:9]
+        top = 0 if ground else top_of(t, h, lift)
+        if ground and (lift or 0) > 1.8:                    # hangs on the house: goes with its wall
+            new, hit = settle_box([x, y, w, d, deg or 0], [0] * 4, None, drawn, now, True, True)
+            new = [*lean.foot([x, y]), w, d, deg or 0] if hit == 2 else [x, y, w, d, deg or 0]
+        else:
+            new, hit = settle_box([x, y, w, d, deg or 0], [top] * 4, own, drawn, now, t in OWN_SIZE, t in HANGS)
+        if t in ROUND:
+            new[2] = new[3] = min(new[2:4])
+        items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
+        pairs.append(([x, y, w, d, deg or 0], new, top, t in ROUND))
+    out['items'] = items
+    paths = []
+    for t, w, pts, *r in extra.get('paths', []):
+        h = 0 if ground else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
+        P = [own.foot(p, h) if own else np.array(p, float) for p in pts]
+        if t != 'pergola':
+            for i, j in ((0, 1), (-1, -2)):                 # ends drawn against a wall reach it
+                p, q = np.array(pts[i], float), np.array(pts[j], float)
+                u = (p - q) / max(np.hypot(*(p - q)), 1e-6)
+                v = np.array([-u[1], u[0]])
+                g = ahead(drawn, p, u, v, w / 2, -min(14, np.hypot(*(p - q)) * .6), 7)
+                if g is not None:
+                    P[i] = P[i] + u * ((lean.foot(p + u * g) - P[i]) @ u)
+        paths.append([t, w, [[round(float(a), 2) for a in p] for p in P], *r])
+        if t != 'pergola' and not ground:                   # each stretch is a box of its own
+            for (p, q), (p1, q1) in zip(zip(pts, pts[1:]), zip(P, P[1:])):
+                box = lambda a, b: [*(np.add(a, b) / 2), w, float(np.hypot(*np.subtract(b, a))) + w * .6, float(np.degrees(np.arctan2(b[1] - a[1], b[0] - a[0]))) - 90]
+                pairs.append((box(p, q), box(p1, q1), h, False))
+        out['paths'] = paths
+    stairs = []
+    for s in extra.get('stairs', []):
+        s = dict(s)
+        if s['kind'] == 'arc':
+            z = (s['from'] + s['to']) / 2 * storey
+            if own and not own.still([s['x'], s['y']]):
+                s['x'], s['y'] = (round(float(v), 2) for v in own.foot([s['x'], s['y']], z))
+                s['r0'], s['r1'] = (round(s[k] * own.k(z), 2) for k in ('r0', 'r1'))
+        else:
+            z0, z1 = (s['at'], s['at']) if s['kind'] == 'landing' else (s['from'], s['to'])
+            m = (z0 + z1) / 2
+            tops = [0] * 4 if ground else [m * storey, m * storey, z1 * storey, z0 * storey]       # climbs towards its back
+            new, _ = settle_box([s['x'], s['y'], s['w'], s['l'], s.get('rot', 0)], tops, own, drawn, now)
+            s.update(zip(('x', 'y', 'w', 'l'), (round(v, 2) for v in new[:4])))
+        stairs.append(s)
+    if stairs:
+        out['stairs'] = stairs
+    return out, pairs
+
+
+# ---------- pictures ----------
+def refill(a, need, known, block, K=1, reach=110):
+    """Paint the floor where need is set like the floor beside it: mirrored at the nearest known place that can be seen from
+    there, never through a wall (block). The masks have the layer's size, the picture K times that."""
+    y, x = np.nonzero(need)
+    if not len(x):
+        return a
+    h, w = need.shape
+    best, off = np.full(len(x), 1e9), np.zeros((len(x), 2))
+    inside = block[y, x] > 0                                # under a wall anything may be looked through
+    for ang in np.arange(16) * np.pi / 8:
+        dx, dy = np.cos(ang), np.sin(ang)
+        live = np.arange(len(x))
+        for t in range(1, reach):
+            live = live[best[live] > t]
+            if not len(live):
+                break
+            X, Y = np.round(x[live] + dx * t).astype(int), np.round(y[live] + dy * t).astype(int)
+            ok = (X >= 0) & (Y >= 0) & (X < w) & (Y < h)
+            live, X, Y = live[ok], X[ok], Y[ok]
+            hit = known[Y, X] > 0
+            best[live[hit]] = t
+            off[live[hit]] = np.c_[X[hit] - x[live[hit]], Y[hit] - y[live[hit]]]
+            live = live[~hit & ((block[Y, X] == 0) | inside[live])]
+    lost = best > 1e8
+    if lost.any() and known.any():
+        near = cv2.distanceTransformWithLabels(1 - known, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)[1]
+        sy, sx = np.nonzero(known)
+        at = np.zeros((near.max() + 1, 2), np.int64)
+        at[near[sy, sx]] = np.c_[sx, sy]
+        off[lost] = at[near[y[lost], x[lost]]] - np.c_[x[lost], y[lost]]
+    off = off.astype(int)
+    twice = np.c_[x, y] + 2 * off
+    ok = (twice >= 0).all(1) & (twice[:, 0] < w) & (twice[:, 1] < h)
+    ok[ok] = known[twice[ok, 1], twice[ok, 0]] > 0
+    off[ok] *= 2
+    src = a.copy()
+    for i in range(K):
+        for j in range(K):
+            a[y * K + j, x * K + i] = src[(y + off[:, 1]) * K + j, (x + off[:, 0]) * K + i]
+    return a
+
+
+def corners(box):
+    x, y, w, d, deg = box
+    U, V = axes(deg)
+    return np.array([np.array([x, y]) + U * a * w / 2 + V * b * d / 2 for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+
+def shape(size, box, round_, K=1):
+    m = np.zeros(size, np.uint8)
+    if round_:
+        cv2.ellipse(m, (tuple(float(v) * K for v in box[:2]), (box[2] * K, box[3] * K), box[4]), 1, -1)
+    else:
+        cv2.fillPoly(m, [np.round(corners(box) * K).astype(np.int32)], 1)
+    return m
+
+
+def flatten(a, mk, pairs, K=1):
+    """The floor's picture as seen straight from above: see the top of this file."""
+    art, size = a.copy(), mk['slab'].shape
+    now = np.maximum.reduce([mk[k] for k in SOLID])
+    grow = lambda m, r: cv2.dilate(m, np.ones((r, r), np.uint8))
+    small = a[K // 2::K, K // 2::K]
+    ticks = mk['ticks']
+    if 'swept' not in mk:                                    # an archway has no symbol: its floor stays as painted
+        num, lab = cv2.connectedComponents(ticks, connectivity=8)
+        n = np.bincount(lab.ravel(), minlength=num)
+        white = np.bincount(lab.ravel(), (small[..., :3].min(-1) > 235).ravel(), num)
+        ticks = (ticks & (white > .15 * n)[lab]).astype(np.uint8)
+    need = grow(ticks, 11) | grow(mk['trim'], 7)
+    if 'swept' in mk:
+        need |= grow(mk['swept'], 17)                       # with the shadow along the wall
+    over = lambda box: (need[shape(size, box, False) > 0]).mean() > .02
+    moved = [p for p in pairs if np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or over(p[1])]
+    things = np.zeros(size, np.uint8)
+    for box, new, top, round_ in pairs:
+        if top > .3:
+            things |= shape(size, box, round_)
+    for box, new, top, round_ in moved:
+        cv2.fillConvexPoly(need, cv2.convexHull(np.round(np.r_[corners(box), corners(new)]).astype(np.int32)), 1)
+    paint = ((small[..., :3].min(-1) > 215)).astype(np.uint8)
+    known = ((small[..., 3] > 230) & (mk['slab'] > 0) & (need == 0) & (now == 0) & (grow(things, 5) == 0) & (grow(paint, 5) == 0)).astype(np.uint8)
+    a = refill(a, need & grow(mk['slab'] | now, 5), known, now, K)
+    for box, new, top, round_ in sorted(moved, key=lambda p: p[2]):
+        A, B = corners(box)[:3] * K, corners(new)[:3] * K
+        x0, y0 = np.maximum(np.floor(corners(new).min(0) * K).astype(int) - 2, 0)
+        x1, y1 = np.minimum(np.ceil(corners(new).max(0) * K).astype(int) + 3, a.shape[1::-1])
+        if x1 <= x0 or y1 <= y0:
+            continue
+        T = cv2.getAffineTransform(np.float32(A), np.float32(B - [x0, y0]))
+        patch = cv2.warpAffine(art, T, (int(x1 - x0), int(y1 - y0)), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        m = shape((y1 - y0, x1 - x0), [new[0] - x0 / K, new[1] - y0 / K, *(max(v - 1.4 / K, 1 / K) for v in new[2:4]), new[4]], round_, K) > 0
+        a[y0:y1, x0:x1][m] = patch[m]
+    return a

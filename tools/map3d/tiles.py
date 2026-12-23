@@ -12,7 +12,8 @@ import cv2
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import lean as tilt  # noqa: E402
 import r6calls  # noqa: E402
 
 COL = dict(walls=(255, 255, 0), facade=(255, 255, 255), soft=(0, 220, 255), windows=(255, 90, 0), doors=(255, 0, 255),
@@ -49,13 +50,13 @@ def main():
         folder = r6calls.MAPS[a.mid][0]
         mf = os.path.join(a.work, 'model', folder, 'model.json')
         if os.path.exists(mf):
-            m = json.load(open(mf)); k, H = m['metres_per_px'], m['size'][1]
+            m = json.load(open(mf))
             f = next(f for f in m['floors'] if f['n'] == a.floor)
-            fk, fx, fy = f.get('fit', [1.0, 0, 0])
+            px = tilt.on_art(m, f)
             for key, c in COL.items():
                 for poly in f.get(key) or []:
                     for ring in poly:
-                        cv2.polylines(im, [P([[(x / k - fx) / fk, ((H - y) / k - fy) / fk] for x, y in ring])], True, c, 1)
+                        cv2.polylines(im, [P(px(ring, 0 if key in ('slab', 'hatch') else 1 if key == 'rail' else None))], True, c, 1)
         pf = os.path.join(HERE, 'props', a.mid + '.json')
         ex = json.load(open(pf))['floors'].get(str(a.floor), {}) if os.path.exists(pf) else {}
         for t, cx, cy, iw, ih, *r in ex.get('items', []):
