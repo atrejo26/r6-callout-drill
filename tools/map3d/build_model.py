@@ -27,7 +27,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
+from shapely.ops import unary_union
 from lxml import etree
 from PIL import Image
 
@@ -882,6 +883,23 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
     model['cameras'] = [m(1, *px(e)) for e in marks['bg'].get('cam', [])]
 
 
+def sink(fl, lv, ring):
+    """A part of a floor that lies lower or higher ("levels"): cut from the slab and kept apart, with its height."""
+    whole = unary_union([Polygon(p[0], p[1:]).buffer(0) for p in fl['slab']])
+    part = Polygon(ring).buffer(0)
+    rings = lambda g: [[[[round(x, 3), round(y, 3)] for x, y in list(q.coords)[:-1]] for q in (p.exterior, *p.interiors)]
+                       for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > 0.02]
+    fl.setdefault('outer', [p[0] for p in fl['slab']])         # where the ground outside ends
+    fl.setdefault('levels', []).append(dict(r=rings(whole & part), z=lv['z'], **({'c': lv['side']} if lv.get('side') else {})))
+    fl['slab'] = rings(whole - part)
+    if lv.get('items'):                                        # what stands there goes along
+        for it in fl['props']['items']:
+            if part.contains(Point(it[1], it[2])):
+                it += [None] * (10 - len(it))
+                it[8] = it[8] or 0
+                it[9] = round((it[9] or 0) + lv['z'], 3)
+
+
 def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None):
     """Items from props/<map>.json -> metres, each tinted with the colour the
     floor photo shows inside its footprint (lifted, as the photos are dark), or with
@@ -908,9 +926,9 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         own = len(h) > 1 and h[1]      # height, colour, lift off the floor
         items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
     paths = []
-    for t, w, pts, *h in extra.get('paths', []):       # colour from its first point, or its own
+    for t, w, pts, *h in extra.get('paths', []):       # colour from its first point (a platform: from all of it), or its own
         p = dict(type=t, w=round(w * px, 3), pts=[[*pt(*q[:2]), *q[2:]] for q in pts], h=h[0] if h else None,
-                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
+                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint([q[:2] for q in pts] if t == 'platform' else cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
         if len(h) > 1 and h[1]:
             p['plain'] = 1
         if len(h) > 2:       # lift off the floor
@@ -1096,6 +1114,11 @@ def main(work, mid, svg=None, hd=False):
             return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
         tex = f'floor{n}.webp'
         cloths = [dict(c) for c in extra.get('cloths', [])]
+        high = [p for p in extras.get(str(n), {}).get('paths', []) if p[0] == 'lowwall' and len(p) > 3 and (p[3] or 0) >= 2.5]
+        if high and 'ticks' in masks[n]:
+            tall = masks[n]['tall'] = np.zeros(masks[n]['slab'].shape, np.uint8)
+            for p in high:
+                cv2.polylines(tall, [np.int32(np.round(p[2]))], False, 1, int(p[1]) + 12)
         bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, None if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])])
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
@@ -1168,6 +1191,11 @@ def main(work, mid, svg=None, hd=False):
             model['ground']['open'] = [[[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring(q)] for q in extras['street']['open']]
     if 'hills' in extras.get('street', {}):
         hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
+    for fl in model['floors']:
+        n = fl['n']
+        k, fx, fy = fits[n]
+        for lv in extras.get(str(n), {}).get('levels', []):
+            sink(fl, lv, [((x * k + fx) * M, (H - y * k - fy) * M) for x, y in lv['pts']])
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 

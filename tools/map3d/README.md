@@ -58,7 +58,7 @@ drops partition walls thinner than 7 px. `faces: false` goes back to an outer st
 out which side of each wall is outdoors. `label_match` (0.7): how well a floor's
 own room names must line up before they are trusted over the best floor's. `style`: `{"facade": "stone|brick|plaster|wood|concrete|panel",
 "facade_color": "#rrggbb", "wall_color": "#rrggbb"}`, the outside walls and the usual inside wall colour, and if wanted
-`band_color` (the ledge at each storey) and `rail_color` (railings of wooden balusters in this colour, not glass and steel). `light`:
+`band_color` (the ledge at each storey) and `rail_color` (railings of wooden balusters in this colour, not glass and steel), `bank` (bare rock in this colour where walls hold back raised ground, Lair). `light`:
 `{"sky": "#rrggbb", "horizon": "#rrggbb", "ambient": [above, below, strength], "sun": [colour, strength, compass degrees,
 height degrees]}`, the time of day in the map's own art; without it, plain daylight.
 
@@ -67,7 +67,7 @@ Per floor, all optional:
 | key | value |
 |---|---|
 | `items` | `[type, cx, cy, width, depth, degrees clockwise, height m, "#rrggbb", lift m]`; all after depth optional (`null` skips one). A colour replaces the floor photo's; lift raises it off the floor |
-| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, pipes, poles, arches, a crane's arm; `["platform", 0, outline, height]` is a solid of any shape with the picture on top |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, pipes, poles, arches, a crane's arm; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. A sixth entry on any path lifts it off the floor |
 | `stairs` | see below |
 | `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
 | `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
@@ -75,6 +75,7 @@ Per floor, all optional:
 | `norail` | `[x0,y0,x1,y1]` where the railing round an opening, or the roof's parapet, must have a gap (stairs arriving or leaving) |
 | `hatches` | `[x,y]` hatch centres by hand, all of them, where a wall hides part of a symbol |
 | `not_wall` | `[x,y]` on a white object wrongly read as wall |
+| `levels` | `[{"pts": outline, "z": -0.7, "side": "#rrggbb", "items": true}, ...]`: parts of the floor that lie lower (or higher) than the rest: water basins, a pit, a sunken room. With `items` whatever stands there moves along; without, give things there their own lift (Lair's boats) |
 | `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
 | `pillars` | `[x,y,r]` round pillar the build missed |
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
@@ -101,7 +102,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-chandelier(height = its bulbs over the floor) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
+chandelier(height = its bulbs over the floor) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
@@ -149,6 +150,9 @@ false decides otherwise.
   Ground may also lie above 1F's floor (Lair's west side, level with 2F): it is held back by a wall along 1F's edge.
   `covers`: outlines of paving that runs on over rooms of 1F a storey up, seen from 2F's view on; give the same area to
   `street.art` so that it has the street's picture. What stands on raised ground is left out of 1F's view.
+  `caves`: `[{"pts": outline, "z": [[x, y, height], ...], "lip": m, "cliffs": [[x0,y0,x1,y1], ...]}]`, rock over yards and
+  passages that are open in 1F's picture but covered in the street's. Only Whole map shows it. Its edge hangs down by `lip`,
+  or to the ground inside the boxes `cliffs`. Needs the same area in `street.art` (Lair).
 - `street.open`: holes in flat ground, outlines or circles [x, y, radius]. With a `ramp` item (climbs the way it is turned,
   height = its rise, lift = its low end) that makes a drive down to a garage. Bank uses both.
 - A room half below the street (under Nighthaven Labs' helipad): `street.open` for its outline, thin boxes on 1F for its

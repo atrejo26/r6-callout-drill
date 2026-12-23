@@ -6,8 +6,8 @@ the art tells it (steps, doors, ladders), on 1F's pixels. Above 1F's floor it is
 at "rest" towards the picture's edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
 """
 import numpy as np
-from shapely import STRtree
-from shapely.geometry import Point, Polygon, box
+from shapely import STRtree, delaunay_triangles
+from shapely.geometry import MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
 
 SLAB, DOOR_TOP = 0.35, 2.4            # as in viewer.html
@@ -120,6 +120,38 @@ def rims(hills, rings):
     return out
 
 
+def shell(ring, points, lip, cliffs, step=1.3):
+    """Rock over a yard or passage, for the view of the whole map: a rough surface through the points [x, y, height], and
+    its edge, which hangs down by "lip", or to the ground inside the boxes "cliffs"."""
+    area, P = Polygon(ring).buffer(0), np.asarray(points, float)
+    spline = lambda r2: 0.5 * r2 * np.log(np.maximum(r2, 1e-9))
+    K = spline(((P[:, None, :2] - P[None, :, :2]) ** 2).sum(-1))
+    A = np.block([[K, np.ones((len(P), 1)), P[:, :2]], [np.ones((1, len(P))), np.zeros((1, 3))], [P[:, :2].T, np.zeros((2, 3))]])
+    w = np.linalg.solve(A, np.r_[P[:, 2], 0, 0, 0])
+    rough = lambda x, y: (np.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 - 0.5
+    def top(x, y):
+        z = sum(w[i] * spline((x - a) ** 2 + (y - b) ** 2) for i, (a, b, _) in enumerate(P)) + w[-3] + w[-2] * x + w[-1] * y
+        return float(np.clip(z, P[:, 2].min(), P[:, 2].max()) + 0.9 * rough(round(x, 2), round(y, 2)))
+    line = area.exterior
+    n = max(8, int(line.length / step))
+    edge = [line.interpolate(i / n, normalized=True) for i in range(n)]
+    edge = [(q.x, q.y) for q in edge]
+    x0, y0, x1, y1 = area.bounds
+    inner = area.buffer(-step * 0.55)
+    inside = [(x + 0.8 * step * rough(x, y), y + 0.8 * step * rough(y, x)) for x in np.arange(x0, x1, step) for y in np.arange(y0, y1, step)]
+    V = edge + [q for q in inside if inner.contains(Point(q))]
+    V = [(round(x, 2), round(y, 2)) for x, y in V]
+    at = {q: i for i, q in enumerate(V)}
+    shape, T = Polygon(edge).buffer(0.02), []
+    for t in delaunay_triangles(MultiPoint(V)).geoms:
+        if shape.contains(t.representative_point()):
+            c = [at[(round(x, 2), round(y, 2))] for x, y in list(t.exterior.coords)[:3]]
+            T += c if t.exterior.is_ccw else c[::-1]
+    Z = [round(top(x, y), 2) for x, y in V]
+    foot = [0 if any(a <= x <= c and b <= y <= d for a, b, c, d in cliffs) else round(z - lip * (1 + 0.5 * rough(y, x)), 2) for (x, y), z in zip(V[:n], Z)]
+    return dict(v=[v for (x, y), z in zip(V, Z) for v in (x, y, z)], t=T, foot=foot)
+
+
 def settle(street, hills):
     """Put what stands in the street on the ground: things that touch each other share one height."""
     items = street['items']
@@ -191,6 +223,9 @@ def apply(model, spec, to_m):
         roof = unary_union([Polygon([to_m(*q) for q in r]).buffer(0) for r in spec['covers']]).difference(up)
         ground['covers'] = [[[[round(x, 3), round(y, 3)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *p.interiors)]
                             for p in getattr(roof, 'geoms', [roof]) if p.geom_type == 'Polygon' and p.area > 0.05]
+    if 'caves' in spec:
+        ground['caves'] = [shell([to_m(*q) for q in c['pts']], [[*to_m(x, y), h] for x, y, h in c['z']], c.get('lip', 2.0),
+                                 [[*to_m(b[0], b[3]), *to_m(b[2], b[1])] for b in c.get('cliffs', [])]) for c in spec['caves']]
     if 'street' in model:
         settle(model['street'], hills)
     model['spawns'] = [[*s[:4], round(hills.at(s[2], s[3]), 2)] for s in model.get('spawns', [])]
