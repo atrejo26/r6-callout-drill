@@ -45,7 +45,7 @@ LINTEL = 36          # thickest wall a door or window can sit in, px
 THIN = True          # keep partition walls thinner than 7 px
 TRIM = True          # no slivers of plain wall behind the outer layer
 FACES = True         # tell indoor from outdoor wall by wall face, instead of by an outer layer
-OVERLAYS = ['ld', 'dt']  # drawn onto the floor texture
+OVERLAYS = ['ld']  # drawn onto the floor texture
 HD, HD_SIDE = 2, 2560   # --hd: render scale, and the finished picture's long side
 LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt', 'ld']
 
@@ -287,15 +287,19 @@ def polys(mask, eps=1.4, min_area=30, clean=True):
             r = np.sqrt(cv2.contourArea(c) / np.pi) + 0.5
             out.append([np.round(np.c_[x + r * np.cos(t), y + r * np.sin(t)], 2).tolist()])
             continue
-        raw = [cv2.approxPolyDP(r, eps, True).reshape(-1, 2).astype(float) for r in rings]
-        raw = [r for r in raw if len(r) >= 3]
+        for e in (eps, eps / 2, eps / 4, 0):   # a thin bent strip can cross itself when simplified: follow it closer
+            raw = [cv2.approxPolyDP(r, e, True).reshape(-1, 2).astype(float) for r in rings]
+            raw = [r for r in raw if len(r) >= 3]
+            if not raw or Polygon(raw[0], raw[1:]).is_valid:
+                break
         if not raw:
             continue
         fixed = [regularize(r) if clean else r for r in raw]
         if clean:
-            try:   # keep the cleaned shape only if it is valid and close to the trace
+            try:   # keep the cleaned shape only if it is valid, not pinched, and close to the trace
                 a, b = Polygon(raw[0], raw[1:]), Polygon(fixed[0], fixed[1:])
-                if not b.is_valid or abs(b.area - a.area) > 0.12 * a.area + 20:
+                parts = lambda q: len(getattr(q.buffer(-0.1), 'geoms', [0]))
+                if not b.is_valid or parts(b) > parts(a) or abs(b.area - a.area) > 0.12 * a.area + 20:
                     fixed = raw
             except Exception:
                 fixed = raw
@@ -645,7 +649,42 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, items=()):
     return [v / K for v in bb] if hd else bb
 
 
-def symbols(model, marks, box, H, fits, masks):
+def drone_holes(mark, solid):
+    """Mouths of the drone tunnels: (x, y, bearing it faces, width) in layer pixels. A mark is a strip
+    through one wall, or a longer duct drawn from mouth to mouth across whatever is above it: either
+    way a mouth is a short edge of the strip with wall behind it and open space in front."""
+    out = []
+    for c in cv2.findContours(mark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]:
+        area = cv2.contourArea(c)
+        if area < 60:
+            continue
+        P = cv2.approxPolyDP(c, 2.0, True).reshape(-1, 2).astype(float)
+        around = cv2.arcLength(c, True) / 2                       # length + width of the strip
+        wide = (around - np.sqrt(max(around ** 2 - 4 * area, 0))) / 2
+        long = area / wide > 2.2 * wide
+        x, y = P.T
+        turn = np.sign(x @ np.roll(y, -1) - y @ np.roll(x, -1))
+        def mouths(short):
+            for i in range(len(P)):
+                a, b = P[i], P[(i + 1) % len(P)]
+                l = np.hypot(*(b - a))
+                if l < 7 or l > 45 or short and not 0.7 * wide < l < 1.4 * wide:
+                    continue
+                u = (b - a) / l
+                n = np.array([u[1], -u[0]]) * turn                # outwards
+                back, front = a - P[i - 1], P[(i + 2) % len(P)] - b    # both sides run back from an end
+                if any(np.hypot(*v) < 5 or v @ w < 0.8 * np.hypot(*v) for v, w in ((back, n), (front, -n))):
+                    continue
+                q = lambda t, o: solid[tuple(np.clip(np.round((a + b) / 2 + n * t + u * o * l).astype(int), 0, np.array(solid.shape)[::-1] - 1)[::-1])] > 0
+                sees = lambda t: sum(q(t, o) for o in (-0.3, 0, 0.3))
+                if sees(5) + sees(7) <= 1 and max(sees(-t) for t in (3, 5, 7)) >= 2:
+                    yield (*((a + b) / 2), np.degrees(np.arctan2(n[0], -n[1])) % 360, l)
+        # through a thin wall the strip is wider than it is long, and its long edges are the mouths
+        out += (long and list(mouths(True))) or list(mouths(False))
+    return out
+
+
+def symbols(model, marks, box, H, fits, masks, layer_dir, extras):
     """Cameras, extinguishers, gas pipes, bomb sites and spawns where the drawing marks them.
     Things that hang on a wall come with the way they face, in degrees clockwise from north."""
     def px(e):
@@ -693,6 +732,26 @@ def symbols(model, marks, box, H, fits, masks):
             for e in got.get(kind, []):
                 x, y, d = wall(e, solid)
                 out.setdefault(name, []).append([*m(f['n'], x, y), round(float(d) % 360, 1)])
+        rings = [np.array(r) for key in ('walls', 'soft') for p in f[key] for r in p]
+        A = np.concatenate(rings or [np.zeros((1, 2))])
+        B = np.concatenate([np.roll(r, -1, 0) for r in rings] or [np.zeros((1, 2))])
+        art = os.path.join(layer_dir, f"f{f['n']}-dt.png")
+        tunnel = np.zeros_like(solid)
+        if os.path.exists(art):                                   # purple only: arrows on it are another symbol
+            a = rgba(art).astype(int)
+            tunnel = ((a[..., 3] > 100) & (a[..., 0] > 70) & (a[..., 2] > 70) & (a[..., 1] < 60)).astype(np.uint8)
+        for x, y, d, w in drone_holes(tunnel, mk['walls'] | mk['soft'] | mk.get('facade', 0)):
+            if any(np.hypot(x - u, y - v) < 15 for u, v in extras.get(str(f['n']), {}).get('no_drone', [])):
+                continue
+            o, n = np.array(m(f['n'], x, y)), np.array([np.sin(np.radians(d)), np.cos(np.radians(d))])
+            e, r = B - A, A - o                                   # onto the face of the wall as built
+            det = n[0] * e[:, 1] - n[1] * e[:, 0]
+            with np.errstate(divide='ignore', invalid='ignore'):
+                t, s = (r[:, 0] * e[:, 1] - r[:, 1] * e[:, 0]) / det, (r[:, 0] * n[1] - r[:, 1] * n[0]) / det
+            t = t[(np.abs(det) > 1e-6) & (s >= 0) & (s <= 1) & (np.abs(t) < 0.4)]
+            if len(t):
+                o = o + n * t[np.argmin(np.abs(t))]
+                out.setdefault('drones', []).append([*(round(float(v), 2) for v in o), round(float(d), 1), round(float(np.clip(w * M * fits.get(f['n'], [1])[0], 0.4, 0.7)), 2)])
         sites = {}
         for e in got.get('bmb', []):
             sites.setdefault(e['text'][:1], []).append([*m(f['n'], *px(e)), e['text'][1:]])
@@ -920,7 +979,7 @@ def main(work, mid, svg=None, hd=False):
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
     model['ground'] = dict(texture='ground.webp', rect=metres(bg_box), far=dict(texture='far.webp', rect=metres(whole)))
-    symbols(model, marks, box, H, fits, masks)
+    symbols(model, marks, box, H, fits, masks, layer_dir, extras)
     if 'street' in extras:             # vehicles, trees and walls around the building, on 1F's pixels
         s = bg.size[0] / bg_box[2]
         to_bg = lambda p: ((p / PX + np.array(box[:2])) - np.array(bg_box[:2])) * s

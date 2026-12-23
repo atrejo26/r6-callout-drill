@@ -424,6 +424,7 @@ class Kit {
   }
   shade(w, d) { this.under.push(this.place(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, 0.015, 0))); }
 }
+const HOLE = new THREE.Color(0x07080a), STEEL = new THREE.Color(0x6d7378);
 const DARK = new THREE.Color(0x24262a), TYRE = new THREE.Color(0x141517), PALE = new THREE.Color(0xcfd3d6);
 const legs = (k, c, w, d, h, t = 0.05) => { for (const a of [-1, 1]) for (const b of [-1, 1]) k.box(c, a * (w / 2 - t), 0, b * (d / 2 - t), t, h, t); };
 function seat(k, c, w, d) {
@@ -771,6 +772,9 @@ function buildFixtures(f, z) {
   for (const c of f.marks?.cameras || []) { at(c); k.box(PALE, 0, top - 0.05, 0.05, 0.16, 0.22, 0.1); k.box(DARK, 0, top, 0.2, 0.13, 0.13, 0.26); k.cyl(lens, 0, top + 0.03, 0.34, 0.045, 0.045, 0.07, 10); }
   for (const c of f.marks?.extinguishers || []) { at(c); k.cyl(red, 0, 0.75, 0.11, 0.08, 0.08, 0.44, 12); k.cyl(red, 0, 1.19, 0.11, 0.03, 0.08, 0.06, 12); k.box(DARK, 0, 1.25, 0.12, 0.05, 0.07, 0.14); k.box(PALE, 0, 0.92, 0.19, 0.1, 0.12, 0.01); }
   for (const c of f.marks?.pipes || []) { at(c); k.cyl(brass, 0, 0, 0.1, 0.045, 0.045, WALL - 0.1, 10); k.box(brass, 0, 1.15, 0.1, 0.16, 0.16, 0.14); k.cyl(red, 0, 1.2, 0.24, 0.1, 0.1, 0.05, 12); }
+  // drone tunnels: a dark mouth in a steel frame at the foot of the wall
+  for (const c of f.marks?.drones || []) { at(c); const w = c[3], h = 0.4, e = 0.05; k.box(HOLE, 0, 0, 0, w, h, 0.08);
+    for (const a of [-1, 1]) k.box(STEEL, a * (w + e) / 2, 0, 0, e, h + e, 0.13); k.box(STEEL, 0, h, 0, w, e, 0.13); }
   return finishKit(k, null);
 }
 

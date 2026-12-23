@@ -15,7 +15,7 @@ Work in progress. The web app can show it in a "3D maps (beta)" tab, off by defa
     node tools/map3d/walk.js page.html [open] [out.json]             # walks in from the spawns: rooms that cannot be reached
 
 `marks.js` reads the drawing's symbols (cameras, extinguishers, gas pipes, bomb sites, spawns, room names);
-`build_model.py` runs it by itself.
+`build_model.py` runs it by itself. Drone tunnels come from the drawing's purple strips (`drone_holes`).
 
 Map ids: bank border chalet club villa labs fortress kafe lair. Floor numbers: 0 Basement, 1, 2, 3; the
 level above the last playable floor is the roof.
@@ -66,6 +66,7 @@ Per floor, all optional:
 | `pillars` | `[x,y,r]` round pillar the build missed |
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
+| `no_drone` | `[x,y]` of a drone tunnel mouth to leave out: where a duct climbs to another floor instead of coming out |
 | `skip` | `true` leaves a level out |
 
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
