@@ -183,11 +183,13 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=())
         return m
     keep, blank = boxes(keep), boxes(blank)
     crowns = []
-    for t, x, y, tw, td, *_ in trees:
+    for t, x, y, tw, td, foot in trees:
         c, r = np.array([x * km + B[0, 2], y * km + B[1, 2]]), np.array([tw, td]) * km / 2
         crowns.append(cv2.warpAffine(img, np.float32([[1, 0, r[0] - c[0]], [0, 1, r[1] - c[1]]]), tuple(np.ceil(2 * r).astype(int)), borderMode=cv2.BORDER_REPLICATE)
                       if t == 'tree' else None)
         cv2.ellipse(blank, (tuple(map(float, c)), tuple(map(float, r * 2.2)), 0), 1, -1)
+        if foot:                                                     # and the trunk down to there
+            cv2.line(blank, tuple(np.int32(c)), tuple(int(round(v * km + b)) for v, b in zip(foot, B[:, 2])), 1, int(0.8 * m_px))
     house = on(mk['slab'] | mk['walls']) & (1 - keep)
     # stairwells and shafts inside the building are not ground to copy from; a real courtyard is
     num, lab, st, _ = cv2.connectedComponentsWithStats(1 - house)
@@ -1121,7 +1123,10 @@ def main(work, mid, svg=None, hd=False):
     whole = marks['bg']['pic']
     around = extras.get('street', {}).get('items', [])
     trees = [i for i, t in enumerate(around) if t[0] in ('tree', 'palm') and not (len(t) > 7 and t[7])]
-    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), [around[i] for i in trees])
+    crowned = [(t[0], *(t[9] if len(t) > 9 else t[1:3]), *t[3:5], t[1:3] if len(t) > 9 else None) for t in (around[i] for i in trees)]
+    for t in around:
+        del t[9:]
+    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned)
     save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
