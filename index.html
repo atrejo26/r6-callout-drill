@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-FlVo8Emo6VWQVXO70thviVue4WBzKYa8JUBntRc1kMI='; style-src 'sha256-WmUA5Cog+jJ6cWnT9vQxZQ0yn7Z0Izx1Nf/MRuJyKWY='; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2o1bqoli41NljLWEblsyXgJNzNiqqJ1j12I9mwnHZuU='; style-src 'sha256-x5gvclNyc1ci6rEBeCmVmG9n9jMAq5vdG/oxAq0CuxE='; img-src data:; font-src data:; frame-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>R6 Callout Drill</title>
 <link rel="icon" href="data:,">
@@ -100,7 +100,7 @@ button { cursor: pointer; }
   padding: 10px max(16px, env(safe-area-inset-right, 0px)) max(14px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
 }
 
-header.top { grid-area: top; display: flex; align-items: center; gap: 12px; min-width: 0; }
+header.top { grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
 .brand { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
 h1 { font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: uppercase; margin: 0; }
 .tagline { font: 500 11px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0; }
@@ -156,6 +156,11 @@ h1 { font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: upp
 .linkish:hover { color: var(--text); }
 .side-foot { display: grid; gap: 12px; }
 .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+/* Drill | 3D maps, while the beta is on */
+.app-tabs { flex: 1 1 100%; }
+.app-tabs[hidden], .switch[hidden], .space[hidden] { display: none; }
+.app-tabs small { font: 500 10px/1 var(--mono); letter-spacing: .08em; margin-left: 5px; opacity: .8; }
 
 /* Map plate */
 .board {
@@ -483,6 +488,17 @@ h1 { font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: upp
   .switch { min-height: 40px; }
   .linkish { padding: 8px 0; }
 }
+/* 3D maps (beta): its page takes the place of the map and the question */
+.space { grid-area: space; min-width: 0; min-height: 0; background: var(--panel); border: 1px solid var(--line); }
+.space iframe { display: block; width: 100%; height: 100%; border: 0; }
+.in3d .board, .in3d .panel, .in3d .side .group:not(.map-group), .in3d .side-foot > :not(#betaRow) { display: none; }
+.app.in3d { height: 100vh; height: 100dvh; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "top" "space"; }
+@media (min-width: 1181px) and (orientation: landscape) {
+  .app.in3d { grid-template-columns: clamp(232px, 14vw, 280px) minmax(0, 1fr); grid-template-areas: "top space" "side space"; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .space { margin-inline: -16px; border-inline: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .side, .menu-open .side { transition: none; } }
 </style>
 
@@ -495,6 +511,10 @@ h1 { font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: upp
       <p class="tagline">Pro League map pool / Paltry's call sheets</p>
     </div>
     <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="side"><span class="bars" aria-hidden="true"></span><span id="menuSum">Settings</span></button>
+    <div class="seg app-tabs" id="appTabs" role="group" aria-label="View" hidden>
+      <button data-tab="drill" aria-pressed="true">Drill</button>
+      <button data-tab="3d" aria-pressed="false">3D maps<small>beta</small></button>
+    </div>
   </header>
 
   <nav class="side" id="side" aria-label="Drill settings">
@@ -524,6 +544,7 @@ h1 { font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: upp
     </div>
     <div class="side-foot">
       <label class="switch"><input type="checkbox" id="optOthers"> Show the other callouts as landmarks</label>
+      <label class="switch" id="betaRow" hidden><input type="checkbox" id="optBeta"> 3D maps (beta)</label>
       <button class="linkish" id="resetBtn">Reset my progress</button>
     </div>
   </nav>
@@ -559,6 +580,7 @@ h1 { font: 700 26px/1 var(--display); letter-spacing: .03em; text-transform: upp
     </section>
     <footer>Callouts from Paltry's R6 Map Call Sheets (FireBirds). In-game maps by R6Calls (r6calls.com), built on Ubisoft's maps. A callout is learned after 4 right answers in a row and mastered after 8; progress stays in this browser.</footer>
   </aside>
+  <section class="space" id="space" aria-label="3D map" hidden></section>
   <div class="scrim" id="scrim" hidden></div>
 </div>
 
@@ -935,7 +957,7 @@ class Progress {
 // Saved settings count only when they are values the app knows; anything else (an older
 // version's, or edited by hand) falls back to the default.
 class Settings {
-  static DEFAULTS = { map: 'border', floor: null, mode: 'name', pool: 'rooms', view: 'game', others: false, answer: 'type' };
+  static DEFAULTS = { map: 'border', floor: null, mode: 'name', pool: 'rooms', view: 'game', others: false, answer: 'type', beta: false };
   static CHOICES = { mode: ['name', 'pick', 'find', 'study'], pool: ['rooms', 'all', 'spots', 'misses'], view: ['game', 'plan'], answer: ['type', 'pool'] };
   constructor(store) {
     this.store = store;
@@ -945,6 +967,7 @@ class Settings {
     if (this.map !== 'all' && !Object.hasOwn(mapById, this.map)) this.map = 'border';
     if (typeof this.floor !== 'string') this.floor = null;
     this.others = this.others === true;
+    this.beta = this.beta === true;
   }
   // the floor chosen on a map, or its first
   floorOf(map) { return Math.max(0, map.floors.findIndex(f => f.name === this.floor)); }
@@ -1580,7 +1603,8 @@ class Sidebar {
     }
   }
   // what the menu button says on phones and tablets: map / mode / pool
-  summary() {
+  summary(in3d) {
+    if (in3d) { $('menuSum').textContent = 'Maps / settings'; return; }
     const S = this.settings, name = (box, attr) => box.querySelector(`[data-${attr}="${S[attr]}"]`).textContent;
     $('menuSum').textContent = [S.map === 'all' ? 'All maps' : mapById[S.map].name, name($('modeTabs'), 'mode'), name($('poolChips'), 'pool')].join(' / ');
   }
@@ -1835,8 +1859,42 @@ class Menu {
     document.body.classList.toggle('menu-open', open);
     $('menuBtn').setAttribute('aria-expanded', String(open));
     $('scrim').hidden = !open;
-    $('board').inert = $('panel').inert = $('menuBtn').inert = open;
+    $('board').inert = $('panel').inert = $('space').inert = $('appTabs').inert = $('menuBtn').inert = open;
     if (open) $('closeMenu').focus();
+  }
+}
+
+// ---------- 3D maps (beta) ----------
+// A page of its own, in 3d/ next to this one on the website, shown in a frame. Off until
+// switched on in the settings, and nothing of it loads until its tab is opened. The desktop
+// apps carry this page alone, so there the switch stays hidden.
+class Maps3D {
+  static PAGE = '3d/index.html';
+  static HERE = /^https?:$/.test(location.protocol);
+  constructor(settings, onTab) {
+    this.settings = settings;
+    this.open = false;
+    this.frame = null;
+    $('betaRow').hidden = !Maps3D.HERE;
+    $('appTabs').onclick = e => { const b = e.target.closest('button'); if (b) { this.open = b.dataset.tab === '3d'; onTab(); } };
+  }
+  // the tabs and the 3D page as the settings are now
+  show() {
+    const beta = Maps3D.HERE && this.settings.beta;
+    if (!beta) { this.open = false; this.frame?.remove(); this.frame = null; }
+    $('optBeta').checked = beta;
+    $('appTabs').hidden = !beta;
+    $('space').hidden = !this.open;
+    $('main').classList.toggle('in3d', this.open);
+    pressed($('appTabs'), 'tab', this.open ? '3d' : 'drill');
+    if (this.open) this.go(this.settings.map === 'all' ? '' : this.settings.map);
+  }
+  // to a map, or with none named leave the one shown; the frame's own map list doesn't change the drill
+  go(id) {
+    const url = new URL(Maps3D.PAGE + (id && '#' + id), location.href).href;
+    if (!this.frame) $('space').append(this.frame = el('iframe', { name: 'r6-3d', title: '3D map', allow: 'fullscreen', src: url }));
+    else if (id && id !== this.id) this.frame.contentWindow.location.replace(url);
+    this.id = id || this.id;
   }
 }
 
@@ -1845,6 +1903,7 @@ class Menu {
 class Controls {
   constructor({ settings, drill, plate, sidebar, menu }) {
     Object.assign(this, { settings, drill, plate, sidebar, menu });
+    this.space = new Maps3D(settings, () => this.show());
     this.tabs = '';
     plate.onDraw = (map, fi) => this.floorTabs(map, fi);
     const on = (id, attr, fn) => { $(id).onclick = e => { const b = e.target.closest('button'); if (b) fn(b.dataset[attr]); }; };
@@ -1863,6 +1922,7 @@ class Controls {
       else drill.next();
     };
     $('optOthers').onchange = e => { this.set({ others: e.target.checked }); if (this.settings.mode !== 'study') drill.next(); };
+    $('optBeta').onchange = e => this.set({ beta: e.target.checked });
     $('zoomIn').onclick = () => this.zoom(1.5);
     $('zoomOut').onclick = () => this.zoom(1 / 1.5);
     let armed = false;
@@ -1874,6 +1934,7 @@ class Controls {
     document.addEventListener('keydown', e => {
       if (document.querySelector('dialog[open]')) return;   // keys there belong to the pop-up
       if (menu.open) { if (e.key === 'Escape') { menu.set(false); $('menuBtn').focus(); } return; }
+      if (this.space.open) return;                          // and to the 3D map while it is up
       const q = drill.q;
       if (!q || q.key(e)) return;
       if (q.done && e.key === 'Enter' && document.activeElement?.id !== 'guess' && document.activeElement?.id !== 'goBtn') { e.preventDefault(); drill.next(); }
@@ -1895,8 +1956,9 @@ class Controls {
     $('viewBtn').replaceChildren(...(S.view === 'game' ? ['In-game'] : label('Call sheet', 'Sheet')));
     $('viewBtn').setAttribute('aria-pressed', String(S.view === 'game'));
     $('optOthers').checked = S.others;
+    this.space.show();
     this.sidebar.maps();
-    this.sidebar.summary();
+    this.sidebar.summary(this.space.open);
   }
   map(id) { this.set({ map: id, floor: null }); this.drill.next(); }
   zoom(by) { const q = this.drill.q; this.plate.setZoom(this.plate.zoom * by, q && !q.done && !q.tappable ? q.c : null); }

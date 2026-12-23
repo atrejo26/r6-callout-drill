@@ -53,7 +53,20 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 .panel { z-index: 5; }
 @media (max-width: 1040px) { #mode { left: 12px; top: auto; bottom: 12px; transform: none; } }
 @media (hover: none) and (pointer: coarse) { #bFree { display: none; } }  /* freecam needs a keyboard */
+#bMore { display: none; }
+#touch { display: none; font-size: 12px; color: var(--muted); }
+@media (max-width: 640px) {           /* phones: the map first, the switches folded away */
+  #bMore { display: block; margin-left: auto; }
+  #top:not(.more) .opts { display: none; }
+  #top.more #touch { display: block; }
+  #top .sub { display: none; }
+}
+/* inside the drill app: its colours and square corners */
+:root[data-app] { --bg: #101214; --panel: rgba(20,22,25,.92); --text: #eceae4; --muted: #9b9a94; --line: #34373b; --accent: #f7a800; --accent-text: #161000; --hover: #22252a; }
+[data-app] .panel, [data-app] button, [data-app] #pick { border-radius: 0; }
+[data-app] #top .sub { display: none; }
 </style>
+<script>if (window.name === 'r6-3d') { document.documentElement.dataset.theme = 'dark'; document.documentElement.dataset.app = ''; }  /* inside the drill app */</script>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -69,7 +82,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   <select id="pick" aria-label="Map" hidden></select>
   <div class="sub">3D preview, work in progress</div>
   <div class="row" id="floors"></div>
-  <div class="row">
+  <div class="row opts">
     <button id="bLabels" class="on" title="Room names (L)">Names</button>
     <button id="bSpots" title="Every callout spot (K)">Spots</button>
     <button id="bProps" class="on" title="Furniture and vehicles (P)">Furniture</button>
@@ -82,7 +95,9 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     <button id="bTop" title="Straight down (T)">Overhead</button>
     <button id="bTilt" title="Angled view (Y)">Angled</button>
     <button id="bFree" title="Free camera (F)">Freecam</button>
+    <button id="bMore" aria-expanded="false" aria-controls="top">Options</button>
   </div>
+  <div id="touch">One finger moves the map, two fingers zoom and turn it.</div>
 </div>
 <div id="mode" class="panel">Overhead</div>
 <div id="help" class="panel">
@@ -181,6 +196,37 @@ function prism(polys, z0, z1, mats, shade = false) {
   m.castShadow = m.receiveShadow = true;
   return m;
 }
+// Walls whose faces know which side they are on: polys and, for each ring, '1' where the face
+// from a point to the next is outdoors. mats: cap, indoor face, outdoor face. Textures run on
+// from piece to piece: across by position, up from the floor (indoors) or the street (outdoors).
+function faces(polys, sides, z0, z1, floor, mats) {
+  if (!polys.length || z1 <= z0) return null;
+  const pos = [], nor = [], uv = [], col = [], groups = [[], [], []];
+  const quad = (a, b, out) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-6) return;
+    const s = dx > 1e-6 || (Math.abs(dx) <= 1e-6 && dy > 0) ? 1 : -1, u = p => s * (p[0] * dx + p[1] * dy) / l;
+    const base = out ? 0 : floor, lit = y => { const h = (y - floor) / Math.min(z1 - floor, 2.6); return 0.62 + 0.38 * Math.min(1, Math.pow(Math.max(h, 0), 0.7)); };
+    for (const [p, y] of [[a, z0], [b, z0], [b, z1], [a, z0], [b, z1], [a, z1]]) {
+      groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), lit(y)]);
+    }
+  };
+  polys.forEach((p, i) => p.forEach((ring, j) => {
+    const area = ring.reduce((t, a, n) => { const b = ring[(n + 1) % ring.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0);
+    const turn = (area > 0) === (j === 0);      // walk with the solid on the left
+    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; turn ? quad(a, b, sides[i][j][n] === '1') : quad(b, a, sides[i][j][n] === '1'); });
+  }));
+  for (const [y, up] of [[z1, 1], [z0, -1]]) {
+    if (up < 0 && z0 <= floor) continue;        // stands on the floor
+    const g = new THREE.ShapeGeometry(shapes(polys)).toNonIndexed(), q = g.attributes.position;
+    for (let i = 0; i < q.count; i += 3) for (const n of up > 0 ? [0, 1, 2] : [0, 2, 1]) groups[0].push([q.getX(i + n), y, -q.getY(i + n), 0, up, 0, q.getX(i + n), q.getY(i + n), 1]);
+  }
+  const g = new THREE.BufferGeometry(); let at = 0;
+  groups.forEach((list, m) => { g.addGroup(at, list.length, m); at += list.length; for (const v of list) { pos.push(v[0], v[1], v[2]); nor.push(v[3], v[4], v[5]); uv.push(v[6], v[7]); col.push(v[8], v[8], v[8]); } });
+  for (const [k, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['color', col, 3]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
+  const m = new THREE.Mesh(g, mats);
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
 // thin dark lines along the sharp edges of a mesh, for a crisp replay-map look
 const EDGE = new THREE.LineBasicMaterial({ color: 0x1b1d21, transparent: true, opacity: 0.45 });
 function outline(m) {
@@ -248,11 +294,58 @@ function grain(m, w, h) {
   };
   return m;
 }
+// other outside walls ("style" in a map's props): light grey drawings, tinted with the map's own colour
+const blots = (x, w, h, n, r, a) => { let q = 23; const f = () => (q = (q * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < n; i++) { x.fillStyle = f() < 0.6 ? `rgba(0,0,0,${a * f()})` : `rgba(255,255,255,${a * f()})`; x.beginPath(); x.ellipse(f() * w, f() * h, r * (0.3 + f()), r * (0.2 + f() * 0.6), f() * 3, 0, 7); x.fill(); } };
+const paper = (x, w, h, c = '#f1f1f1') => { x.fillStyle = c; x.fillRect(0, 0, w, h); };
+const FINISH = {
+  stone: () => canvasTex(256, 256, (x, w, h) => {
+    paper(x, w, h, '#a9a9a9');
+    for (let r = 0; r < 4; r++) for (let c = -1; c < 3; c++) { const v = 224 + ((r * 7 + c * 13 + 26) % 5) * 7; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(c * 128 + (r % 2) * 64 + 2, r * 64 + 2, 124, 60); }
+    blots(x, w, h, 260, 9, 0.06);
+  }, 2.4, 2.4),
+  brick: () => canvasTex(512, 512, (x, w, h) => {
+    paper(x, w, h, '#b9b9b9');
+    for (let r = 0; r < 16; r++) for (let c = -1; c < 8; c++) { const v = 205 + ((r * 11 + c * 17 + 34) % 9) * 6; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(c * 64 + (r % 2) * 32 + 1.5, r * 32 + 1.5, 61, 29); }
+    blots(x, w, h, 500, 6, 0.08);
+  }, 1.92, 1.28),
+  plaster: () => canvasTex(512, 512, (x, w, h) => { paper(x, w, h); blots(x, w, h, 90, 90, 0.05); blots(x, w, h, 2600, 4, 0.06); }, 4, 4),
+  concrete: () => canvasTex(512, 512, (x, w, h) => {
+    paper(x, w, h, '#e9e9e9'); blots(x, w, h, 120, 80, 0.07); blots(x, w, h, 1500, 3, 0.08);
+    x.fillStyle = 'rgba(0,0,0,.32)'; x.fillRect(0, 0, w, 3); x.fillRect(0, 0, 3, h);
+    for (const a of [0.2, 0.8]) for (const b of [0.2, 0.8]) { x.beginPath(); x.arc(a * w, b * h, 5, 0, 7); x.fill(); }
+  }, 2.4, 2.4),
+  panel: () => canvasTex(512, 256, (x, w, h) => {
+    paper(x, w, h); blots(x, w, h, 60, 70, 0.035);
+    for (const [a, b, c, d] of [[0, 0, w, 3], [0, 0, 3, h], [w / 2, 0, 3, h]]) { x.fillStyle = 'rgba(0,0,0,.4)'; x.fillRect(a, b, c, d); x.fillStyle = 'rgba(255,255,255,.7)'; x.fillRect(a + (c === 3 ? 3 : 0), b + (d === 3 ? 3 : 0), c === 3 ? 2 : c, d === 3 ? 2 : d); }
+  }, 2.4, 1.2),
+  wood: () => canvasTex(512, 512, (x, w, h) => {
+    let q = 31; const f = () => (q = (q * 16807) % 2147483647) / 2147483647;
+    for (let r = 0; r < 8; r++) {
+      const v = 212 + f() * 38; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(0, r * 64, w, 64);
+      for (let i = 0; i < 26; i++) { x.fillStyle = `rgba(0,0,0,${0.03 + 0.07 * f()})`; x.fillRect(f() * w, r * 64 + 3 + f() * 56, 60 + f() * 260, 1 + f() * 2); }
+      x.fillStyle = 'rgba(0,0,0,.5)'; x.fillRect(0, r * 64, w, 3); x.fillRect(f() * w, r * 64, 2, 64);
+    }
+  }, 2.4, 1.6),
+};
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, metalness: 0, ...o });
 const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
 const LINTEL_SIDE = mat(0xb8b2a8);
+const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
+// surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
+for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const drawn = { '': STONE };
+function finish({ facade = '', facade_color, wall_color } = {}) {
+  const kind = Object.hasOwn(FINISH, facade) ? facade : '';
+  FACADE_SIDE.map = drawn[kind] ||= FINISH[kind]();
+  FACADE_SIDE.color.set(facade_color || '#ffffff');
+  FACADE_TOP.color.set(facade_color || '#e6dccb'); if (facade_color) FACADE_TOP.color.lerp(new THREE.Color(1, 1, 1), 0.25);
+  WALL_SIDE.color.set(wall_color || '#d6d1c8');
+  WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
+  SLAB_SIDE.color.set(facade_color || '#55524c'); if (facade_color) SLAB_SIDE.color.multiplyScalar(0.6);     // floor edges, as a band round the building
+}
 const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 const GLASS_TOP = new THREE.MeshStandardMaterial({ color: 0x9cc8f0, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45, depthWrite: false });
 const METAL = mat(0x5d6168, { roughness: 0.45, metalness: 0.6 });
@@ -269,8 +362,9 @@ let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
   constructor(z) { this.z = z; this.solid = []; this.photo = []; this.under = []; }
-  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); return this; }
-  place(g) { return g.rotateY(this.rot).translate(this.x, this.z, -this.y); }
+  // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor]
+  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; return this; }
+  place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
   raw(g, col) {
     if (g.index) g = g.toNonIndexed();
     g.deleteAttribute('uv');
@@ -289,10 +383,23 @@ class Kit {
     if (photo) this.top(new THREE.CircleGeometry(r1, 24), lx, y0 + h, lz);
   }
   top(g, lx, y, lz) {
-    g = this.place(g.toNonIndexed().rotateX(-Math.PI / 2).translate(lx, y + 0.006, lz));
+    if (!this.plain) this.skin(g.toNonIndexed().rotateX(-Math.PI / 2).translate(lx, y + 0.006, lz));
+  }
+  // any surface seen from above, with the floor photo laid over it
+  skin(g) {
+    g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), -p.getZ(i));
     this.photo.push(g);
+  }
+  // roof slopes: polygons of [x, height, z] in the item's own frame, corners counter-clockwise from above
+  slopes(col, quads) {
+    const p = [];
+    for (const q of quads) for (let i = 1; i < q.length - 1; i++) p.push(...q[0], ...q[i], ...q[i + 1]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals();
+    this.raw(g.clone(), col);
+    if (!this.plain) this.skin(g.translate(0, 0.01, 0));
   }
   shade(w, d) { this.under.push(this.place(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, 0.015, 0))); }
 }
@@ -336,7 +443,35 @@ function vehicle(k, c, w, l, van) {
   }
 }
 const leaf = (k, x, y, z, r, c) => k.raw(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.8, 1).rotateZ(rnd() * 3).rotateY(rnd() * 6).translate(x, y, z), c);
+const EAVE = 0.18;      // roof thickness at the edges
+const roofBase = (k, c, w, d, h) => k.box(c.clone().multiplyScalar(0.8), 0, 0, 0, w, Math.min(EAVE, h), d);
 const BUILD = {
+  // roofs, h high at the ridge. gable: ridge along the depth, hip: along the longer side, shed: high at the back
+  gable(k, c, w, d, h = w * 0.3) {
+    const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
+    k.slopes(c, [[[-a, e, -b], [-a, e, b], [0, h, b], [0, h, -b]], [[a, e, b], [a, e, -b], [0, h, -b], [0, h, b]]]);
+    const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[-a, e, b], [a, e, b], [0, h, b]], [[a, e, -b], [-a, e, -b], [0, h, -b]]]); k.plain = p;
+  },
+  hip(k, c, w, d, h = Math.min(w, d) * 0.3) {
+    const a = w / 2, b = d / 2, e = Math.min(EAVE, h), x = Math.max(a - b, 0), z = Math.max(b - a, 0); roofBase(k, c, w, d, h);
+    k.slopes(c, [[[-a, e, b], [a, e, b], [x, h, z], [-x, h, z]], [[a, e, -b], [-a, e, -b], [-x, h, -z], [x, h, -z]], [[-a, e, -b], [-a, e, b], [-x, h, z], [-x, h, -z]], [[a, e, b], [a, e, -b], [x, h, -z], [x, h, z]]]);
+  },
+  pyramid(k, c, w, d, h = Math.min(w, d) * 0.4) { this.hip(k, c, w, d, h); },
+  shed(k, c, w, d, h = d * 0.25) {
+    const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
+    k.slopes(c, [[[-a, e, b], [a, e, b], [a, h, -b], [-a, h, -b]]]);
+    const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[a, e, -b], [-a, e, -b], [-a, h, -b], [a, h, -b]], [[-a, e, -b], [-a, e, b], [-a, h, -b]], [[a, e, b], [a, e, -b], [a, h, -b]]]); k.plain = p;
+  },
+  // wall side at the back
+  ladder(k, c, w, d, h = 3) {
+    for (const a of [-1, 1]) k.box(c, a * w / 2, 0, 0, 0.05, h, 0.06);
+    for (let y = 0.3; y < h; y += 0.3) k.box(c, 0, y, 0, w, 0.035, 0.035);
+  },
+  dish(k, c, w, d, h = w * 0.9) {
+    k.cyl(DARK, 0, 0, 0, 0.09, 0.06, h * 0.55);
+    k.raw(new THREE.SphereGeometry(w * 0.72, 24, 8, 0, Math.PI * 2, 0, 0.77).rotateX(Math.PI).translate(0, w * 0.72, 0).rotateX(-0.7).translate(0, h * 0.45, 0), c);
+    k.raw(new THREE.CylinderGeometry(0.02, 0.02, w * 0.5, 6).translate(0, w * 0.25, 0).rotateX(-0.7).translate(0, h * 0.45, 0), DARK);
+  },
   // overhead and rounded shapes. Height is the underside for beam and canopy, the total for dome and drum
   beam(k, c, w, d, h = 2.6) { k.box(c, 0, h, 0, w, 0.3, d, true); },
   canopy(k, c, w, d, h = 2.6) {
@@ -457,10 +592,10 @@ const BUILD = {
     for (const a of [-1, 1]) for (const b of [-0.37, 0.24, 0.38]) k.raw(new THREE.CylinderGeometry(r, r, 0.28, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.16), r, b * l), TYRE);
   },
 };
-const PROP = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+const PROP = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
@@ -500,11 +635,11 @@ function pergola(k, { pts, w }) {
 }
 function buildProps(f, z, photoMat) {
   const k = new Kit(z);
-  for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7]);
+  for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   const g = finishKit(k, photoMat);
   for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola')) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), m = prism([strip(p)], z, z + h, [photoMat, mat(sRGB(p.color, p.type === 'counter' ? 0.75 : 1))]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), side = mat(sRGB(p.color, p.type === 'counter' ? 0.75 : 1)), m = prism([strip(p)], z, z + h, [p.plain ? side : photoMat, side]);
     g.add(m, outline(m));
   }
   return g;
@@ -576,7 +711,7 @@ const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP -
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
-let ground = null, choices = [];
+let ground = null, street = null, choices = [];
 function buildFloors() {
 for (const f of M.floors) {
   const z = elev(f.n), isRoof = f.name === 'Roof';
@@ -598,12 +733,21 @@ for (const f of M.floors) {
   const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) walls.add(outline(m)); };
   if (!isRoof) {
     add(prism(f.plug || [], z - SLAB, z, PLUG), false);
-    add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
+    const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
+    if (f.out) {
+      const on = k => f.out[k] || [];
+      add(faces(f.walls, on('walls'), z, z + WALL, z, sided));
+      add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided));
+      add(faces(f.windows, on('windows'), z, z + SILL, z, sided));
+      add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided));
+    } else {
+      add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
+      add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
+      add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
+      add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
+    }
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
-    add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
-    add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
-    add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     const glass = prism(f.windows, z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS]);
     if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
     for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
@@ -617,6 +761,7 @@ for (const f of M.floors) {
     const glass = prism(f.skylight || [], z + 0.25, z + 0.3, GLASS_TOP);
     if (glass) { glass.castShadow = false; group.add(glass); }
   }
+  const caps = walls.children.filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
   group.add(walls);
   const labels = [], spots = [];
   for (const l of f.labels || []) {
@@ -626,7 +771,7 @@ for (const f of M.floors) {
     (l.room ? labels : spots).push(o); group.add(o);
   }
   scene.add(group);
-  floors.push({ n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
+  floors.push({ caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
 // street / surroundings, at ground level
 if (M.ground) {
@@ -639,6 +784,8 @@ if (M.ground) {
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
+  street = M.street ? buildProps({ props: M.street }, -0.04, ground.material) : null;
+  if (street) scene.add(street);
 }
 }
 
@@ -662,6 +809,7 @@ function setFloor(id) {
   for (const f of floors) {
     f.group.visible = f.isRoof ? id === 'all' : f.n <= top;
     const lit = id === 'all' ? false : f.n === top;
+    for (const m of f.caps) m.material[0] = id === 'all' || f.n < top ? WALL_CAP : WALL_TOP;
     for (const o of f.labels) o.visible = lit && state.labels;
     for (const o of f.spots) o.visible = lit && state.spots;
     f.props.visible = state.props;
@@ -669,6 +817,7 @@ function setFloor(id) {
     if (f.softfloor) f.softfloor.visible = state.soft && (id === 'all' ? false : f.n === top);
   }
   if (ground) ground.visible = state.ground && (id === 'all' || id >= 1);
+  if (street) street.visible = ground.visible && state.props;
   renderer.shadowMap.needsUpdate = true;
   // keep the camera's target on the floor being looked at
   const lvl = id === 'all' ? 0 : elev(id);
@@ -769,6 +918,7 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 document.getElementById('bTop').onclick = () => { setFree(false); overhead(); };
 document.getElementById('bTilt').onclick = () => { setFree(false); angled(); };
+document.getElementById('bMore').onclick = e => e.currentTarget.setAttribute('aria-expanded', String(document.getElementById('top').classList.toggle('more')));
 document.getElementById('bFree').onclick = () => setFree(!free.on);
 
 // ---------- loop ----------
@@ -777,6 +927,8 @@ const v = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vect
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const has = k => keys.has(k);
+  const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
+  if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
   if (free.on) {
     camera.quaternion.setFromEuler(new THREE.Euler(free.pitch, free.yaw, 0, 'YXZ'));
     camera.getWorldDirection(fwd); right.crossVectors(fwd, camera.up).normalize();
@@ -831,8 +983,8 @@ function clearMap() {
     for (const m of [c.material].flat()) if (m && !SHARED.has(m)) { m.map?.dispose(); m.dispose(); }
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
-  if (ground) { scene.remove(ground); drop(ground); }
-  floors.length = 0; ground = null;
+  for (const o of [ground, street]) if (o) { scene.remove(o); drop(o); }
+  floors.length = 0; ground = street = null;
 }
 function show(model) {
   clearMap();
@@ -846,6 +998,7 @@ function show(model) {
   sun.shadow.camera.updateProjectionMatrix();
   seed = 7;
   document.getElementById('title').textContent = M.name;
+  finish(M.style);
   buildFloors(); floorButtons();
   setFree(false);
   controls.target.set(cx, 0, cz);
@@ -877,7 +1030,7 @@ async function open(id) {
 if (maps) {
   document.getElementById('title').hidden = true; pick.hidden = false;
   pick.replaceChildren(...maps.map(m => new Option(m.name, m.id)));
-  pick.onchange = () => { location.hash = pick.value; pick.blur(); };
+  pick.onchange = () => { location.replace('#' + pick.value); pick.blur(); };
   addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== asked) open(id); });
   open(location.hash.slice(1));
 } else show(read('model'));

@@ -1,6 +1,6 @@
 """Build a 3D model of one map from its R6Calls SVG (work in progress, not used by the app yet).
 
-Usage: python3 -I tools/map3d/build_model.py <work-dir> <map id> [svg path]
+Usage: python3 -I tools/map3d/build_model.py <work-dir> <map id> [svg path] [--hd]
 
 R6Calls' floor art is Ubisoft's top-down render of each floor with the walls
 painted white on top, plus vector layers for breakable walls (yellow), windows
@@ -17,6 +17,10 @@ renders every layer of every floor alone on the same pixel grid, then:
 Each mask is traced to polygons (outer ring + holes) in metres. Writes
 <work-dir>/model/<map>/model.json and one texture per floor (the floor art with
 hatches and ladders drawn on), plus the street around the building.
+
+--hd writes the same model with sharper pictures to <work-dir>/model-hd/<map>: hatches
+and ladders drawn at twice the size, photos sharpened, 2560 px on the long side. Larger
+gains nothing, since the art itself holds 1024 px a floor.
 """
 import hashlib, json, os, re, subprocess, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -40,7 +44,9 @@ FACADE = 27          # outer layer of an outer wall (kernel size: about half tha
 LINTEL = 36          # thickest wall a door or window can sit in, px
 THIN = True          # keep partition walls thinner than 7 px
 TRIM = True          # no slivers of plain wall behind the outer layer
+FACES = True         # tell indoor from outdoor wall by wall face, instead of by an outer layer
 OVERLAYS = ['ld', 'dt']  # drawn onto the floor texture
+HD, HD_SIDE = 2, 2560   # --hd: render scale, and the finished picture's long side
 LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt', 'ld']
 
 
@@ -56,16 +62,16 @@ def frame(root, floors):
     return [min(xs) - m, min(ys) - m, max(xs) - min(xs) + 2 * m, max(ys) - min(ys) + 2 * m]
 
 
-def render(svg, out, box, floors, bg_box):
+def render(svg, out, box, floors, bg_box, k=1, layers=LAYERS, bg=2.5):
     env = dict(os.environ, NODE_PATH=os.environ.get('NODE_PATH', '/opt/node-tools/node_modules'))
     js = os.path.join(HERE, 'layers.js')
     for n in floors:
-        if all(os.path.exists(os.path.join(out, f'f{n}-{l}.png')) for l in LAYERS):
+        if all(os.path.exists(os.path.join(out, f'f{n}-{l}.png')) for l in layers):
             continue
-        subprocess.run(['node', js, svg, out, *map(str, box), str(round(box[2] * PX)), str(n), *LAYERS],
+        subprocess.run(['node', js, svg, out, *map(str, box), str(round(box[2] * PX) * k), str(n), *layers],
                        check=True, env=env, stdout=subprocess.DEVNULL)
     if not os.path.exists(os.path.join(out, 'bg.png')):
-        subprocess.run(['node', js, svg, out, *map(str, bg_box), str(round(bg_box[2] * 2.5)), '1', 'bg'],
+        subprocess.run(['node', js, svg, out, *map(str, bg_box), str(round(bg_box[2] * bg)), '1', 'bg'],
                        check=True, env=env, stdout=subprocess.DEVNULL)
         os.replace(os.path.join(out, 'f1-bg.png'), os.path.join(out, 'bg.png'))
 
@@ -322,18 +328,27 @@ def finish(d, n, mk, void, upper, roof, extra):
         cut[y0:y1, x0:x1] = 1
     for poly in extra.get('void_polys', []):   # large openings, traced by hand
         cv2.fillPoly(cut, [np.array(poly, np.int32)], 1)
+    mk['cover'] = s & (1 - cut) if void is None else s & (1 - cut) & (1 - void)    # roof over the floor below
     if roof:
         s = s & (1 - cut) if void is None else s & (1 - cut) & (1 - void)
         sky = boxes('sl') & s
         mk['skylight'], mk['skylight_rim'] = sky, ring(sky, 7) & s
         mk['parapet'] = s & (1 - cv2.erode(s, k(int(0.35 / M))))
+        for x0, y0, x1, y1 in extra.get('norail', []):   # a way onto the roof
+            mk['parapet'][y0:y1, x0:x1] = 0
         mk['slab'] = s & (1 - sky)
         mk['walls'] = z
     else:
-        hatch = boxes('fh', 1.45) & s if n >= 1 else z
+        hatch = boxes('fh', 1.45) if n >= 1 else z.copy()
+        if 'hatches' in extra:         # centres by hand, where a wall hides part of the symbol
+            hatch[:] = 0
+            for x, y in extra['hatches']:
+                r = round(1.45 / M / 2)
+                hatch[y - r:y + r, x - r:x + r] = 1
+        hatch &= s
         mk['hatch'], mk['hatch_rim'] = hatch, ring(hatch, 7) & s & (1 - hatch)
         mk['slab'] = s & (1 - hatch)
-        if n >= 1:   # outer walls get the facade material
+        if n >= 1 and not FACES:   # outer walls get the facade material
             band = cv2.dilate(outside, k(FACADE))
             inner = mk['walls'] & (1 - band)      # what is left must be a wall, not a sliver
             if TRIM:
@@ -374,12 +389,116 @@ def save_webp(img, out, **kw):
     open(out + '.key', 'w').write(key)
 
 
-def texture(d, n, out, mk=None, mirror=False):
+def open_air(mk, covered):
+    """Where this floor is outdoors: spaces joined to the picture's edge by more than a doorway,
+    and closed-in ones with nothing built above. Worked out at half size."""
+    solid = mk['walls'] | mk['soft'] | mk['windows'] | mk['doors']
+    h, w = solid.shape
+    half = lambda m: cv2.resize(m, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+    free = 1 - (half(solid * 255) > 90).astype(np.uint8)
+    bare = (half(covered * 255) < 128).astype(np.uint8)
+    free = cv2.copyMakeBorder(free, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1)
+    bare = cv2.copyMakeBorder(bare, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1)
+    r = 1.2 / M / 2                    # a gap under 2.4 m is a doorway
+    core = (cv2.distanceTransform(cv2.copyMakeBorder(free, 1, 1, 1, 1, cv2.BORDER_REPLICATE), cv2.DIST_L2, 5)[1:-1, 1:-1] > r).astype(np.uint8)
+    core[0], core[-1], core[:, 0], core[:, -1] = 1, 1, 1, 1
+    def vote(m, edge):
+        num, lab = cv2.connectedComponents(m, connectivity=4)
+        size = np.maximum(np.bincount(lab.ravel(), minlength=num), 1)
+        out = np.bincount(lab.ravel(), bare.ravel(), minlength=num) / size > 0.5
+        if edge:
+            out[lab[0, 0]] = True
+        out[0] = False
+        return out[lab].astype(np.uint8)
+    out = vote(core, True)
+    within = core & (1 - out)
+    cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    for _ in range(int(r * 1.5)):      # grow back to the walls, both kinds at the same pace
+        out, within = cv2.dilate(out, cross) & free & (1 - within), cv2.dilate(within, cross) & free & (1 - out)
+    out |= vote(free & (1 - out) & (1 - within), False)       # narrow spaces no core reaches
+    return cv2.resize(out[1:-1, 1:-1], (w, h), interpolation=cv2.INTER_NEAREST), solid
+
+
+def face_sides(ring, hole, out, solid):
+    """Cut a wall outline where it goes from indoors to outdoors: the new ring, and '1' (outdoors)
+    or '0' for the face from each point to the next."""
+    P = np.asarray(ring, float)
+    if len(P) > 1 and np.allclose(P[0], P[-1]):
+        P = P[:-1]
+    Q = np.roll(P, -1, 0)
+    sign = np.sign((P[:, 0] * Q[:, 1] - Q[:, 0] * P[:, 1]).sum()) * (-1 if hole else 1)
+    pts, flags, unknown = [], [], []
+    h, w = out.shape
+    for p, q in zip(P, Q):
+        d = q - p
+        ln = np.hypot(*d)
+        if ln < 1e-6:
+            continue
+        d /= ln
+        nv = np.array([d[1], -d[0]]) * sign
+        m = max(1, int(ln * M / 0.15))
+        t = (np.arange(m) + 0.5) / m * ln
+        see = np.full(m, -1)
+        for off in (0.45, 0.25):
+            xy = np.round(p + d * t[:, None] + nv * off / M).astype(int)
+            x, y = np.clip(xy[:, 0], 0, w - 1), np.clip(xy[:, 1], 0, h - 1)
+            ok = solid[y, x] == 0
+            see[ok] = out[y, x][ok]
+        known = np.flatnonzero(see >= 0)
+        if not len(known):
+            pts.append(p); flags.append(0); unknown.append(len(flags) - 1)
+            continue
+        see = see[known[np.abs(np.arange(m)[:, None] - known).argmin(1)]]
+        runs = np.flatnonzero(np.diff(see)) + 1
+        cuts = [0, *runs, m]
+        parts = [[a, b, see[a]] for a, b in zip(cuts, cuts[1:])]
+        i = 0
+        while len(parts) > 1 and i < len(parts):      # drop bits shorter than 0.4 m
+            if (parts[i][1] - parts[i][0]) * ln / m * M < 0.4:
+                j = i - 1 if i else 1
+                parts[j] = [min(parts[i][0], parts[j][0]), max(parts[i][1], parts[j][1]), parts[j][2]]
+                parts.pop(i)
+                i = max(j - 1, 0)
+            else:
+                i += 1
+        for a, b, v in parts:
+            if a and flags and flags[-1] == v and pts and a != 0:
+                continue
+            pts.append(p + d * (a / m * ln)); flags.append(int(v))
+    for i in unknown:                  # ends at doors and windows take their neighbour's side
+        flags[i] = flags[i - 1]
+    return pts, ''.join(map(str, flags))
+
+
+def limit(img, side=HD_SIDE):
+    big = max(img.size)
+    return img if big <= side else img.resize([round(v * side / big) for v in img.size], Image.LANCZOS)
+
+
+def sharpen(rgb, size, amount):
+    """Unsharp mask at the photo's own pixel size, held within the local range so edges get no halo."""
+    f = rgb.astype(np.float32)
+    out = f.copy()
+    for sigma, am in ((size, amount), (size * 2.2, amount * 0.35)):
+        out += am * (f - cv2.GaussianBlur(f, (0, 0), sigma))
+    k = np.ones((int(size * 2) | 1,) * 2, np.uint8)
+    return np.clip(out, cv2.erode(f, k) - 5, cv2.dilate(f, k) + 5).clip(0, 255).astype(np.uint8)
+
+
+def texture(d, n, out, mk=None, mirror=False, hd=False, items=()):
+    """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size."""
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
+    K = HD if hd else 1
+    if hd:
+        a = np.array(base)
+        x0, y0, x1, y1 = base.getchannel('A').getbbox()
+        a[y0:y1, x0:x1, :3] = sharpen(a[y0:y1, x0:x1, :3], 1.5 * K, 1.1)
+        base = Image.fromarray(a, 'RGBA')
     if mirror:           # floor drawn by hand past the edge of the art: mirror the art outwards
         a = np.array(base)
-        solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((5, 5), np.uint8))
-        need = cv2.dilate(mk['slab'], np.ones((5, 5), np.uint8)) & (1 - solid)
+        solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((4 * K + 1,) * 2, np.uint8))
+        slab = cv2.resize(mk['slab'], base.size, interpolation=cv2.INTER_NEAREST)
+        need = cv2.dilate(slab, np.ones((4 * K + 1,) * 2, np.uint8)) & (1 - solid)
         if need.any():
             _, near = cv2.distanceTransformWithLabels(1 - solid, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
             sy, sx = np.nonzero(solid)
@@ -393,43 +512,54 @@ def texture(d, n, out, mk=None, mirror=False):
             a[y, x] = a[q[:, 0], q[:, 1]]
             base = Image.fromarray(a, 'RGBA')
     for l in OVERLAYS:
-        base.alpha_composite(Image.open(os.path.join(d, f'f{n}-{l}.png')).convert('RGBA'))
+        over = np.array(Image.open(os.path.join(d, f'f{n}-{l}.png')).convert('RGBA'))
+        for _, x, y, w, h, *r in items:          # not on furniture, whose tops show this picture
+            box = cv2.boxPoints(((x * K, y * K), (w * K, h * K), float(r[0] if r else 0)))
+            cv2.fillPoly(over, [np.round(box).astype(np.int32)], (0, 0, 0, 0))
+        base.alpha_composite(Image.fromarray(over, 'RGBA'))
     if mk is not None:   # soft contact shadow where walls meet the floor
         solid = (mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['parapet']).astype(np.float32)
         ao = cv2.GaussianBlur(solid, (0, 0), 0.22 / M) * 0.55 + cv2.GaussianBlur(solid, (0, 0), 0.8 / M) * 0.3
-        f = np.clip(1 - ao, 0.45, 1)[..., None]
+        f = np.clip(1 - ao, 0.45, 1)
+        f = (cv2.resize(f, base.size) if hd else f)[..., None]
         a = np.array(base).astype(np.float32)
         a[..., :3] *= f
         base = Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
     bb = base.getchannel('A').getbbox()
-    save_webp(base.crop(bb), out, quality=84, method=6)
-    return bb
+    save_webp(limit(base.crop(bb)) if hd else base.crop(bb), out, quality=82 if hd else 84, method=6)
+    return [v / K for v in bb] if hd else bb
 
 
-def furniture(d, n, extra, H, fit=lambda x, y: (x, y), k=1.0):
+def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box):
     """Items from props/<map>.json -> metres, each tinted with the colour the
-    floor photo shows inside its footprint (lifted, as the photos are dark)."""
-    pic = rgba(os.path.join(d, f'f{n}-pic.png'))[..., :3]
+    floor photo shows inside its footprint (lifted, as the photos are dark), or with
+    a colour of its own. on_pic takes layer pixels to the photo's."""
     def tint(box):
         m = np.zeros(pic.shape[:2], np.uint8)
-        cv2.fillPoly(m, [np.round(box).astype(np.int32)], 1)
+        cv2.fillPoly(m, [np.round(on_pic(np.asarray(box))).astype(np.int32)], 1)
         px = pic[m > 0].astype(float)
         c = np.median(px, axis=0) if len(px) else np.array([128.] * 3)
-        c = c.mean() + (c - c.mean()) * 1.1
         top = max(c.max(), 1)
+        c = c.mean() + (c - c.mean()) * (1.1 if not FACES or top > 70 else 0.5 + 0.6 * top / 70)   # near-black has no true hue
         return [int(v) for v in np.clip(c * min(max(top, 95), 215) / top, 0, 255)]
+    hexed = lambda s: [int(s[i:i + 2], 16) for i in (1, 3, 5)]
     px = M * k     # metres per pixel on this floor
     def pt(x, y):
         x, y = fit(x, y)
         return [round(x * M, 3), round((H - y) * M, 3)]
     items = []
     for t, x, y, w, l, *r in extra.get('items', []):
-        r, h = r[0] if r else 0, r[1:]   # optional: degrees, height in metres
+        r, h = r[0] if r else 0, r[1:]   # optional: degrees, height in metres, colour
         core = cv2.boxPoints(((float(x), float(y)), (w * .8, l * .8), float(r)))
-        items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, tint(core), *h])
-    paths = [dict(type=t, w=round(w * px, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,  # colour from its first point
-                  color=tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
-             for t, w, pts, *h in extra.get('paths', [])]
+        own = len(h) > 1 and h[1]      # height, colour, lift off the floor
+        items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
+    paths = []
+    for t, w, pts, *h in extra.get('paths', []):       # colour from its first point, or its own
+        p = dict(type=t, w=round(w * px, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,
+                 color=hexed(h[1]) if len(h) > 1 else tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
+        if len(h) > 1:
+            p['plain'] = 1
+        paths.append(p)
     stairs = []
     for q in extra.get('stairs', []):
         q = dict(q)
@@ -483,11 +613,16 @@ def label_points(data_map, layer_dir, floor_name_to_n, src):
             look(np.arange(0.7, 1.4, 0.02))
             look(best[1] + np.arange(-0.015, 0.016, 0.005))
         fits.append((best, base))
-    (v, z, x, y), base = max(fits, key=lambda q: q[0][0])    # floors share one frame
+    best_fit = max(fits, key=lambda q: q[0][0])    # floors share one frame
+    (v, z, x, y), base = best_fit
     print(f"{data_map['id']} labels: wall match {v:.2f} at scale {z:.3f}; all " + ' '.join(f'{q[0][0]:.2f}@{q[0][1]:.2f}' for q in fits))
     out = {}
-    for f in f0:
+    for f, ((v1, z1, x1, y1), base1) in zip(f0, fits):
         g = f['game']
+        if FACES and v1 > 0.7:         # its own place, where that is certain
+            z, x, y, base = z1, x1, y1, base1
+        else:
+            (_, z, x, y), base = best_fit
         out[floor_name_to_n[f['name']]] = [
             dict(name=c['name'], room=bool(c.get('room')), x=(x + c['gx'] * g['w'] * base * z) * Q, y=(y + c['gy'] * g['h'] * base * z) * Q)
             for c in f['callouts'] if 'gx' in c]
@@ -515,7 +650,7 @@ def split_windows(walls, gaps, mn, a):
     return win[lab].astype(np.uint8)
 
 
-def main(work, mid, svg=None):
+def main(work, mid, svg=None, hd=False):
     folder, floors = r6calls.MAPS[mid]
     svg = svg or os.path.join(work, 'svg', mid + '.svg')
     if not os.path.exists(svg):
@@ -529,15 +664,18 @@ def main(work, mid, svg=None):
     pf = os.path.join(HERE, 'props', mid + '.json')
     props = json.load(open(pf)) if os.path.exists(pf) else {}
     extras = props.get('floors', {})
-    global M, ALPHA, FACADE, LINTEL, TRIM, THIN
+    global M, ALPHA, FACADE, LINTEL, TRIM, THIN, FACES
     M = props.get('metres_per_px', M)      # the floor art's zoom differs between maps
     ALPHA, FACADE = props.get('alpha', ALPHA), props.get('facade', FACADE)
     LINTEL, TRIM = props.get('lintel', LINTEL), props.get('facade_trim', TRIM)
-    THIN = props.get('thin_walls', THIN)
+    THIN, FACES = props.get('thin_walls', THIN), props.get('faces', FACES)
     layer_dir = os.path.join(work, 'layers', mid)
-    out_dir = os.path.join(work, 'model', folder)
+    pic_dir = os.path.join(work, 'layers-hd', mid) if hd else layer_dir
+    out_dir = os.path.join(work, 'model-hd' if hd else 'model', folder)
     os.makedirs(out_dir, exist_ok=True)
     render(svg, layer_dir, box, ns, bg_box)
+    if hd:
+        render(svg, pic_dir, box, ns, bg_box, HD, ['pic', *OVERLAYS], 3.4)    # 3.4: the street photo's own size
 
     H = round(box[3] * PX)
     names = {name: r6calls.FLOOR_NUMBER[name] for name in floors}
@@ -546,45 +684,74 @@ def main(work, mid, svg=None):
     labels = label_points(dmap, layer_dir, names, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src')) if dmap else {}
     model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M, storey=props.get('storey', 3.4),
                  size=[round(box[2] * PX * M, 3), round(H * M, 3)], floors=[])
-    def build_floor(n):
+    if 'style' in props:
+        model['style'] = props['style']
+    masks, fits = {}, {n: extras.get(str(n), {}).get('fit', [1.0, 0, 0]) for n in ns}
+    def cut_floor(n):
         mk = floor_masks(layer_dir, n)
+        extra = extras.get(str(n), {})
+        auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra and 'slab_polys' not in extra
+        void = void_mask(layer_dir, n, n - 1) if auto else None
+        masks[n] = finish(layer_dir, n, mk, void, n >= 2, n not in names.values(), extra)
+    def covered(n):
+        """What is built above floor n, in floor n's own picture."""
+        k, fx, fy = fits[n]
+        c = np.zeros_like(masks[n]['slab'])
+        for m in masks:
+            if m > n:
+                k2, fx2, fy2 = fits[m]
+                A = np.float32([[k2 / k, 0, (fx2 - fx) / k], [0, k2 / k, (fy2 - fy) / k]])
+                c |= cv2.warpAffine(masks[m]['cover'], A, c.shape[::-1], flags=cv2.INTER_NEAREST)
+        return c
+    def build_floor(n):
+        mk = {key: m for key, m in masks[n].items() if key != 'cover'}
         is_roof = n not in names.values()
         extra = extras.get(str(n), {})
         # "fit": [scale, dx, dy]: on some maps higher floors are painted larger, as seen from one camera
         # above; this brings the floor into 1F's frame: x * scale + dx, y * scale + dy
-        k, fx, fy = extra.get('fit', [1.0, 0, 0])
+        k, fx, fy = fits[n]
         fit = lambda x, y: (x * k + fx, y * k + fy)
         def to_m(ring):
             return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
-        auto = n - 1 in ns and n >= 2 and 'void_polys' not in extra and 'slab_polys' not in extra
-        void = void_mask(layer_dir, n, n - 1) if auto else None
-        mk = finish(layer_dir, n, mk, void, n >= 2, is_roof, extra)
         tex = f'floor{n}.webp'
-        bb = texture(layer_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra)
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra, hd, extra.get('items', []) if FACES else ())
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
         if 'fit' in extra:
             fl['fit'] = extra['fit']
+        air = open_air(mk, covered(n)) if FACES and n >= 1 and not is_roof else None
         for key, mask in mk.items():
-            fl[key] = [[to_m(r) for r in p] for p in polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30,
-                                                       clean=key not in ('softfloor',))]
-        fl['props'] = furniture(layer_dir, n, extra, H, fit, k)
+            shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',))
+            if FACES and n >= 1 and not is_roof and key in ('walls', 'windows', 'doors') and shapes:
+                sides = [[face_sides(r, i > 0, *air) for i, r in enumerate(p)] for p in shapes]
+                shapes = [[pts for pts, _ in p] for p in sides]
+                fl.setdefault('out', {})[key] = [[s for _, s in p] for p in sides]
+            fl[key] = [[to_m(r) for r in p] for p in shapes]
+        fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{n}-pic.png'))[..., :3], extra, H, fit, k)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(n, []) for x, y in [fit(p['x'], p['y'])]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
         return fl
 
-    with ThreadPoolExecutor() as ex:   # OpenCV and numpy release the GIL
-        model['floors'] = list(ex.map(build_floor, [n for n in ns if not extras.get(str(n), {}).get('skip')]))
-    bg = Image.open(os.path.join(layer_dir, 'bg.png')).convert('RGB')
-    save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=78, method=6)
+    with ThreadPoolExecutor(2 if hd else None) as ex:   # OpenCV and numpy release the GIL
+        used = [n for n in ns if not extras.get(str(n), {}).get('skip')]
+        list(ex.map(cut_floor, used))
+        model['floors'] = list(ex.map(build_floor, used))
+    bg = Image.open(os.path.join(pic_dir, 'bg.png')).convert('RGB')
+    if hd:
+        bg = limit(Image.fromarray(sharpen(np.array(bg), 1.0, 0.5)))
+    save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=82 if hd else 78, method=6)
     model['ground'] = dict(texture='ground.webp',
                            rect=[(bg_box[0] - box[0]) * PX * M, (box[1] + box[3] - bg_box[1] - bg_box[3]) * PX * M,
                                  bg_box[2] * PX * M, bg_box[3] * PX * M])
+    if 'street' in extras:             # vehicles, trees and walls around the building, on 1F's pixels
+        s = bg.size[0] / bg_box[2]
+        to_bg = lambda p: ((p / PX + np.array(box[:2])) - np.array(bg_box[:2])) * s
+        model['street'] = furniture(np.asarray(bg), extras['street'], H, on_pic=to_bg)
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:])
+    main(*(a for a in sys.argv[1:] if a != '--hd'), hd='--hd' in sys.argv)

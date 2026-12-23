@@ -3,7 +3,7 @@ name: Publish web app
 on:
   push:
     branches: [main]
-    paths: [index.html, .github/workflows/pages.yml]
+    paths: [index.html, '3d/**', .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -33,7 +33,7 @@ jobs:
         with:
           enablement: true
       - name: Collect the site
-        run: mkdir site && cp index.html site/
+        run: mkdir site && cp -r index.html 3d site/     # 3d: the 3D maps beta (tools/map3d/README.md)
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

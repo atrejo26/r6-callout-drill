@@ -6,7 +6,7 @@ Usage: python3 -I tools/build.py [bare-page-output.html] [--test test-page.html]
 
 index.html is what the desktop app loads; it has no network dependencies, and its
 Content Security Policy lets it run only its own script and style and load nothing
-from the network. The optional second output is the same page without the
+from the network but the 3D maps page beside it on the website (a beta, off by default). The optional second output is the same page without the
 <html>/<head> skeleton, for hosts that wrap pages themselves. --test writes a page
 whose app code is reachable from outside (the script isn't wrapped in its block),
 for the browser tests.
@@ -62,7 +62,7 @@ def sha(tag, html):
 def full_page(body):
     assert body.count('<script>') == 1 and body.count('<style>') == 1
     csp = (f"default-src 'none'; script-src {sha('script', body)}; style-src {sha('style', body)}; "
-           "img-src data:; font-src data:; base-uri 'none'; form-action 'none'")
+           "img-src data:; font-src data:; frame-src 'self'; base-uri 'none'; form-action 'none'")
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
             f'<meta http-equiv="Content-Security-Policy" content="{csp}">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'

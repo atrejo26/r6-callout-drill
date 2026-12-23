@@ -36,14 +36,15 @@ async function shot(page, name, opts = {}) {
 const reportViolations = prefix => document.addEventListener('securitypolicyviolation', e => console.error(prefix + (e.effectiveDirective || e.violatedDirective) + ' ' + e.blockedURI));
 
 // `allow`: console errors that are expected. `onConsole`: sees every console message,
-// from the first one.
-async function open(browser, url, { viewport = { width: 1360, height: 900 }, context = {}, init, allow = [], onConsole } = {}) {
+// from the first one. `route`: [url pattern, handler], to answer requests here.
+async function open(browser, url, { viewport = { width: 1360, height: 900 }, context = {}, init, allow = [], onConsole, route } = {}) {
   if (BROWSER === 'firefox') { const { isMobile, ...rest } = context; context = rest; }   // Firefox has no mobile mode: a narrow window with touch
   const page = await (await browser.newContext({ viewport, ...context })).newPage();
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { onConsole?.(m); if (m.type() === 'error' && !allow.some(re => re.test(m.text()))) errors.push(m.text()); });
   await page.addInitScript(reportViolations, VIOLATION);
   if (init) await page.addInitScript(init);
+  if (route) await page.route(...route);
   await page.goto(url); await ready(page); return page;
 }
 

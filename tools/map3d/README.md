@@ -1,12 +1,14 @@
 # 3D map models
 
-Work in progress, not used by the app. `build_model.py` turns R6Calls' floor art into a 3D model,
+Work in progress. The web app can show it in a "3D maps (beta)" tab, off by default. `build_model.py` turns R6Calls' floor art into a 3D model,
 `viewer.html` shows it, and `props/<map id>.json` holds everything placed or corrected by hand.
 `props/bank.json` is the finished reference: read it before starting another map.
 
     python3 tools/map3d/build_model.py <work> <map id>              # model.json + textures
     python3 -I tools/map3d/make_demo.py <work>/model/<map> out.html # one self-contained page
     python3 -I tools/map3d/make_demo.py --site out/ bank=<work>/model/bank ...  # all maps with a picker
+    python3 tools/map3d/build_model.py <work> <map id> --hd         # sharper pictures, in <work>/model-hd
+    python3 -I tools/map3d/make_demo.py --app <three-dir> 3d/ bank=<work>/model-hd/bank ...  # the app's tab
     python3 tools/map3d/tiles.py <work> <map id> <floor> out.png [x y w h] [--plain]   # photo + overlay
     node tools/map3d/views.js page.html prefix "name:Floor:px,py,h:tx,ty,h" ...        # screenshots
 
@@ -35,19 +37,22 @@ so a wrong scale makes everything look squashed or stretched.
 `storey` (default 3.4): floor to floor in metres, at the same furniture-sized scale. Bank, Clubhouse, Kafe,
 Labs and Villa come from player heights in real replays (r6-stats-app's `viewer/maps/calibration.json`:
 its metres are about 1.35 times ours, so its storeys of 3.9-4.8 are 2.9-3.6 here). `thin_walls: false`
-drops partition walls thinner than 7 px.
+drops partition walls thinner than 7 px. `faces: false` goes back to an outer stone layer instead of working
+out which side of each wall is outdoors. `style`: `{"facade": "stone|brick|plaster|wood|concrete|panel",
+"facade_color": "#rrggbb", "wall_color": "#rrggbb"}`, the outside walls and the usual inside wall colour.
 
 Per floor, all optional:
 
 | key | value |
 |---|---|
-| `items` | `[type, cx, cy, width, depth, degrees clockwise, height m]`; degrees and height optional |
-| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]` |
+| `items` | `[type, cx, cy, width, depth, degrees clockwise, height m, "#rrggbb", lift m]`; all after depth optional (`null` skips one). A colour replaces the floor photo's; lift raises it off the floor |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]` |
 | `stairs` | see below |
 | `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
 | `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
 | `slab_polys` | the whole floor outline by hand, for ragged roofs. Also turns off the automatic search |
-| `norail` | `[x0,y0,x1,y1]` where the railing round an opening must have a gap (stairs arriving or leaving) |
+| `norail` | `[x0,y0,x1,y1]` where the railing round an opening, or the roof's parapet, must have a gap (stairs arriving or leaving) |
+| `hatches` | `[x,y]` hatch centres by hand, all of them, where a wall hides part of a symbol |
 | `not_wall` | `[x,y]` on a white object wrongly read as wall |
 | `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
 | `pillars` | `[x,y,r]` round pillar the build missed |
@@ -55,13 +60,16 @@ Per floor, all optional:
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `skip` | `true` leaves a level out |
 
+Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
+(vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative.
+
 At 0 degrees the back of a seat, headboard, cistern or cabinet, the FRONT of a vehicle, and the TOP of a
 stair point up the image. 90 turns that to the right, 180 down, 270 left.
 
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) plant(box planter) bush tree parasol car van truck bike(motorbike).
+monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite) plant(box planter) bush tree parasol car van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
