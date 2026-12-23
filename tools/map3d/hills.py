@@ -1,7 +1,8 @@
 """Ground that is not flat: the "hills" of a map's street props.
 
 {"points": [[x, y, height], ...], "rest": height} gives the ground's height in metres above 1F's floor where
-the art tells it (steps, doors, ladders), on 1F's pixels. A smooth surface runs through the points and settles
+the art tells it (steps, doors, ladders), on 1F's pixels. Above 1F's floor it is held back along 1F's edge;
+"covers" are outlines of paving that runs on over rooms of 1F, a storey up. A smooth surface runs through the points and settles
 at "rest" towards the picture's edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
 """
 import numpy as np
@@ -25,7 +26,7 @@ class Hills:
         A = np.block([[K, np.ones((len(P), 1)), P[:, :2]], [np.ones((1, len(P))), np.zeros((1, 3))], [P[:, :2].T, np.zeros((2, 3))]])
         w = np.linalg.solve(A, np.r_[P[:, 2], 0, 0, 0])
         z = sum(w[i] * spline((gx - x) ** 2 + (gy - y) ** 2) for i, (x, y, _) in enumerate(P))
-        z = np.clip(z + w[-3] + w[-2] * gx + w[-1] * gy, P[:, 2].min() - 0.1, P[:, 2].max())
+        z = np.clip(z + w[-3] + w[-2] * gx + w[-1] * gy, P[:, 2].min(), P[:, 2].max())
         # away from the points, and at the picture's edge, settle
         lo, hi = P[:, :2].min(0), P[:, :2].max(0)
         out = np.hypot(np.maximum(np.maximum(lo[0] - gx, gx - hi[0]), 0), np.maximum(np.maximum(lo[1] - gy, gy - hi[1]), 0))
@@ -97,6 +98,28 @@ def base_walls(hills, rings, storey, doors, soft, above):
     return [[round(float(v), 3) for v in s] for s in out]
 
 
+def rims(hills, rings):
+    """Where the ground lies above 1F's floor: the faces that hold it back along 1F's edge, [x1, y1, x2, y2, bottom1,
+    bottom2, 2, top1, top2], seen from inside only. 1F's own walls end a slab below the next floor and hide the rest."""
+    out = []
+    for ring in rings:
+        P = np.asarray(ring, float)
+        if Polygon(P).exterior.is_ccw is False:
+            P = P[::-1]
+        for p, q in zip(P, np.roll(P, -1, 0)):
+            d = q - p
+            ln = np.hypot(*d)
+            if ln < 1e-3:
+                continue
+            m = max(1, int(np.ceil(ln / 1.5)))
+            for k in range(m):
+                a, b = p + d * k / m, p + d * (k + 1) / m
+                za, zb = hills.at(*a), hills.at(*b)
+                if max(za, zb) > 0.3:
+                    out.append([round(float(v), 3) for v in (*b, *a, 0, 0, 2, max(zb, 0), max(za, 0))])
+    return out
+
+
 def settle(street, hills):
     """Put what stands in the street on the ground: things that touch each other share one height."""
     items = street['items']
@@ -123,6 +146,7 @@ def settle(street, hills):
     for n, i in enumerate(items):
         i += [None, 0, 0][len(i) - 7:]
         i[9] = round((0 if i[0] == 'tree' else i[9]) + lows[root(n)], 3)
+        i.append(round(lows[root(n)], 3))                    # the ground it stands on
     paths = []
     for p in street['paths']:
         P = [np.array(q, float) for q in p['pts']]
@@ -155,6 +179,14 @@ def apply(model, spec, to_m):
     ground['hills'] = dict(nx=hills.nx, ny=hills.ny, rest=hills.rest, z=[int(v) for v in np.round(hills.z * 100).ravel()], full=full, cut=cut,
                            base=base_walls(hills, rings, model['storey'], below.get('doors', []), below.get('soft', []),
                                            [p for k in ('walls', 'soft', 'windows', 'doors') for p in first[k]]))
+    rim = rims(hills, rings)
+    if rim:
+        ground['hills']['base'] += rim
+    if 'covers' in spec:                                     # paving over rooms of 1F, level with 2F
+        up = unary_union([Polygon(p[0], p[1:]).buffer(0) for f in model['floors'] if f['n'] == 2 for p in f['slab']])
+        roof = unary_union([Polygon([to_m(*q) for q in r]).buffer(0) for r in spec['covers']]).difference(up)
+        ground['covers'] = [[[[round(x, 3), round(y, 3)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *p.interiors)]
+                            for p in getattr(roof, 'geoms', [roof]) if p.geom_type == 'Polygon' and p.area > 0.05]
     if 'street' in model:
         settle(model['street'], hills)
     model['spawns'] = [[*s[:4], round(hills.at(s[2], s[3]), 2)] for s in model.get('spawns', [])]

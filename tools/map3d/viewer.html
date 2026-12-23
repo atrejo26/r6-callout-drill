@@ -871,7 +871,7 @@ const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP -
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
-let ground = null, far = null, street = null, skyline = null, choices = [];
+let ground = null, far = null, street = null, skyline = null, upper = null, choices = [];
 const spawns = [];
 function buildFloors() {
 for (const f of M.floors) {
@@ -955,7 +955,7 @@ if (M.ground) {
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
-  for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
+  for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE], [2, TERRACE_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
   if (M.ground.far) {                       // the rest of the world, coarser, melting into the haze
     const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
     const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q), roughness: 1 });
@@ -966,7 +966,7 @@ if (M.ground) {
   }
   // around the building; what is taller than a van would stand in the way of a single floor
   const all = M.street?.items || [], soft = ['tree', 'pine', 'palm', 'bush', 'car', 'van', 'truck', 'bike', 'rubble'];
-  const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) > 2.6);
+  const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) - Math.max(i[10] || 0, 0) > 2.6);
   // walls go with the roof that stands on them
   const under = i => !soft.includes(i[0]) && (i[7] || 0) > 1.4 && high.some(h => {
     const a = THREE.MathUtils.degToRad(h[5]), x = i[1] - h[1], y = i[2] - h[2];
@@ -981,9 +981,18 @@ if (M.ground) {
   const tall = i => high.includes(i) || under(i) || over(i);
   const paths = M.street?.paths || [], up = p => (p.h || 0) + (hl ? 0 : p.z || 0) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
-  street = buildProps({ props: { items: all.filter(i => !tall(i)).map(level), paths: paths.filter(p => !up(p)) } }, -0.04, ground.material, true);
+  // ground a storey up: what stands on it would hide 1F
+  const raised = z => (z || 0) > 1.7;
+  street = buildProps({ props: { items: all.filter(i => !tall(i) && !raised(i[10])).map(level), paths: paths.filter(p => !up(p) && !raised(p.z)) } }, -0.04, ground.material, true);
+  upper = new THREE.Group();
+  upper.add(buildProps({ props: { items: all.filter(i => !tall(i) && raised(i[10])), paths: paths.filter(p => !up(p) && raised(p.z)) } }, -0.04, ground.material, true));
+  if (M.ground.covers) {
+    const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shapes(M.ground.covers), { depth: SLAB, bevelEnabled: false }), [ground.material, LINTEL_SIDE]);
+    m.rotation.x = -Math.PI / 2; m.position.y = FH - SLAB - 0.04; m.castShadow = m.receiveShadow = true;
+    upper.add(m);
+  }
   skyline = buildProps({ props: { items: all.filter(tall), paths: paths.filter(up) } }, -0.04, ground.material, true);
-  scene.add(street, skyline);
+  scene.add(street, skyline, upper);
 }
 }
 
@@ -1012,9 +1021,9 @@ function hillside({ nx, ny, z, full, cut }, r) {
 // the building's foot where the ground falls away: one-sided, so a Basement behind it stays in view
 function baseWalls(list, side) {
   const pos = [], nor = [], uv = [], col = [];
-  for (const [x1, y1, x2, y2, b1, b2] of list) {
+  for (const [x1, y1, x2, y2, b1, b2, , t1 = -SLAB, t2 = -SLAB] of list) {
     const dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy), s = dx > 1e-6 || (Math.abs(dx) <= 1e-6 && dy > 0) ? 1 : -1, u = (x, y) => s * (x * dx + y * dy) / l;
-    for (const [x, y, z] of [[x1, y1, b1], [x2, y2, b2], [x2, y2, -SLAB], [x1, y1, b1], [x2, y2, -SLAB], [x1, y1, -SLAB]]) {
+    for (const [x, y, z] of [[x1, y1, b1], [x2, y2, b2], [x2, y2, t2], [x1, y1, b1], [x2, y2, t2], [x1, y1, t1]]) {
       pos.push(x, z + 0.04, -y); nor.push(dy / l, 0, dx / l); uv.push(u(x, y), 1 - z); const c = 0.62 + 0.38 * Math.min(1, (z - Math.min(b1, b2)) / 2.6); col.push(c, c, c);
     }
   }
@@ -1077,6 +1086,7 @@ function setFloor(id) {
   for (const o of spawns) o.visible = id === 'all' && state.sites && dome.visible;
   if (street) street.visible = ground.visible && state.props;
   if (skyline) skyline.visible = street.visible && id === 'all';
+  if (upper) { upper.visible = ground.visible && top >= 2; upper.children[0].visible = state.props; }
   renderer.shadowMap.needsUpdate = true;
   // keep the camera's target on the floor being looked at
   const lvl = id === 'all' ? 0 : elev(id);
@@ -1138,7 +1148,7 @@ function walkGrid() {
     }
     o.children.forEach(take);
   };
-  for (const o of [...floors.map(f => f.group), ground, far, street, skyline]) if (o) take(o);
+  for (const o of [...floors.map(f => f.group), ground, far, street, skyline, upper]) if (o) take(o);
   grid = { cells, list };
 }
 const ray = new THREE.Ray(), A3 = new THREE.Vector3(), B3 = new THREE.Vector3(), C3 = new THREE.Vector3(), H3 = new THREE.Vector3();
@@ -1342,8 +1352,8 @@ function clearMap() {
     for (const m of [c.material].flat()) if (m && !SHARED.has(m)) { m.map?.dispose(); m.dispose(); }
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
-  for (const o of [ground, far, street, skyline, ...spawns]) if (o) { scene.remove(o); drop(o); }
-  floors.length = spawns.length = 0; ground = far = street = skyline = null;
+  for (const o of [ground, far, street, skyline, upper, ...spawns]) if (o) { scene.remove(o); drop(o); }
+  floors.length = spawns.length = 0; ground = far = street = skyline = upper = null;
 }
 function show(model) {
   clearMap();

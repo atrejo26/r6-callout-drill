@@ -109,6 +109,32 @@ def spread(img, known, levels=9):
     return f
 
 
+def blackout(img, house, core, m):
+    """What the art blacks out under the building and round it: dark, smooth, and joined to the middle of the house (core).
+    Shadows on the ground have a texture and stay. m = pixels per metre; worked out on a smaller picture."""
+    f = min(1, 12 / m)
+    h, w = house.shape
+    small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA).astype(np.float32).max(-1)
+    m *= f
+    size = small.shape[::-1]
+    H, C = (cv2.resize(x.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) for x in (house, core))
+    far = lambda x: cv2.distanceTransform(1 - x.astype(np.uint8), cv2.DIST_L2, 5) / m
+    blur = lambda x, s: cv2.GaussianBlur(x, (0, 0), s * m)
+    lum = blur(small, .12)
+    mid = np.median(lum[C > 0])
+    if mid > 55:                                             # a roof or bare ground (Lair, Fortress): nothing is
+        hole = far(H) <= .3
+    else:
+        rough = np.sqrt(blur((small - blur(small, .35)) ** 2, .35))
+        r = rough[C > 0]
+        dark = ((lum < mid * 1.15 + 6) & (rough < max(2.0, np.percentile(r, 75) * 1.3))).astype(np.uint8)
+        dark = (far(far(1 - dark) > .4) <= .4) & (far(H) < 16)       # opened: no thin strips
+        lab = cv2.connectedComponents((dark | (C > 0)).astype(np.uint8))[1]
+        hole = np.isin(lab, np.unique(lab[C > 0])) & (dark | (C > 0))
+        hole = (far(hole) <= 1.2) | (far(H) <= .3)
+    return cv2.resize(hole.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+
+
 def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
@@ -148,10 +174,11 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
     m_px = km / M                                                    # street pixels per metre
     ring = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(r * m_px) * 2 + 1,) * 2)
     def boxes(list_):
-        m = np.zeros_like(mk['slab'])
+        m = np.zeros((h, w), np.uint8)                               # may lie outside 1F's picture
         for x0, y0, x1, y1 in list_:
-            m[y0:y1, x0:x1] = 1
-        return on(m)
+            (u0, v0), (u1, v1) = (np.round([x * km + B[0, 2], y * km + B[1, 2]]).astype(int) for x, y in ((x0, y0), (x1, y1)))
+            m[max(v0, 0):max(v1, 0), max(u0, 0):max(u1, 0)] = 1
+        return m
     keep, blank = boxes(keep), boxes(blank)
     house = on(mk['slab'] | mk['walls']) & (1 - keep)
     # stairwells and shafts inside the building are not ground to copy from; a real courtyard is
@@ -161,17 +188,8 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
     a = pic[..., 3] / 255 * (1 - cv2.dilate(house & on(mk['walls']), ring(0.1))) * (1 - paint) * (1 - keep)
     if 'swept' in mk:
         a = a * (1 - cv2.dilate(on(mk['swept']), ring(0.12)))
-    # the blacked-out part: as dark as under the building, and joined to it
-    lum = cv2.GaussianBlur(img.max(-1), (0, 0), 0.12 * m_px)
     core = cv2.erode(house, ring(1.5))
-    if core.any():
-        dark = (lum < np.percentile(lum[core > 0], 90) * 1.25 + 6).astype(np.uint8)
-        dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, ring(0.3)) & cv2.dilate(house, ring(9))
-        num, lab = cv2.connectedComponents(dark | core)
-        hole = np.isin(lab, np.unique(lab[core > 0])) & (dark | core > 0)
-        hole = cv2.dilate(hole.astype(np.uint8), ring(1.8))
-    else:
-        hole = house
+    hole = blackout(img.clip(0, 255).astype(np.uint8), house, core, m_px) if core.any() else house
     img = img * (1 - a[..., None]) + pic[..., :3] * a[..., None]
     need = (((hole > 0) & (a < 0.85)) | (house > 0) | (paint > 0) | (blank > 0)) & (keep < 1)
     known = 1 - need.astype(np.uint8)

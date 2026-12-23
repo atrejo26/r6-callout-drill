@@ -139,6 +139,9 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 - `street.hills` (hills.py): `points` [x, y, height above 1F in metres] wherever the art tells the height, `rest` for the
   far ground, `open` for outlines of stairwells outside 1F's floor. The house gets outer walls down to the ground, left open
   at the Basement's doors and breakable walls, and what stands in the street moves with it. Chalet uses this.
+  Ground may also lie above 1F's floor (Lair's west side, level with 2F): it is held back by a wall along 1F's edge.
+  `covers`: outlines of paving that runs on over rooms of 1F a storey up, seen from 2F's view on; give the same area to
+  `street.art` so that it has the street's picture. What stands on raised ground is left out of 1F's view.
 - `street.open`: holes in flat ground, outlines or circles [x, y, radius]. With a `ramp` item (climbs the way it is turned,
   height = its rise, lift = its low end) that makes a drive down to a garage. Bank uses both.
 - A room half below the street (under Nighthaven Labs' helipad): `street.open` for its outline, thin boxes on 1F for its
