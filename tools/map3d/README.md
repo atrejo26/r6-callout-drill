@@ -6,6 +6,7 @@ Work in progress, not used by the app. `build_model.py` turns R6Calls' floor art
 
     python3 tools/map3d/build_model.py <work> <map id>              # model.json + textures
     python3 -I tools/map3d/make_demo.py <work>/model/<map> out.html # one self-contained page
+    python3 -I tools/map3d/make_demo.py --site out/ bank=<work>/model/bank ...  # all maps with a picker
     python3 tools/map3d/tiles.py <work> <map id> <floor> out.png [x y w h] [--plain]   # photo + overlay
     node tools/map3d/views.js page.html prefix "name:Floor:px,py,h:tx,ty,h" ...        # screenshots
 

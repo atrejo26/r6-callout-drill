@@ -30,6 +30,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 #top { left: 12px; top: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-width: calc(100vw - 24px); }
 #top h1 { font-size: 15px; margin: 0; }
 #top .sub { font-size: 12px; color: var(--muted); margin-top: -6px; }
+#pick { font: 600 15px system-ui, sans-serif; color: var(--text); background: var(--hover); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; width: 100%; }
+#pick option { background: var(--hover); color: var(--text); }
 .row { display: flex; flex-wrap: wrap; gap: 4px; }
 button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
   border-radius: 7px; padding: 5px 10px; cursor: pointer; }
@@ -41,7 +43,10 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 .lbl { font: 600 12px system-ui, sans-serif; color: #fff; background: rgba(10,12,16,.72); padding: 2px 6px;
   border-radius: 5px; white-space: nowrap; pointer-events: none; }
 .lbl.spot { font-weight: 500; font-size: 11px; background: rgba(10,12,16,.5); }
-#loading { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); }
+#loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 10px;
+  color: #e8eaee; background: rgba(10,12,16,.82); z-index: 6; white-space: nowrap; pointer-events: none; }
+[hidden] { display: none !important; }
+#loading button { pointer-events: auto; color: #fff; border-color: #6a707a; }
 @media (max-width: 640px) { #help { display: none; } }
 #top { max-width: min(410px, calc(100vw - 24px)); }
 .panel { z-index: 5; }
@@ -60,6 +65,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 <div id="loading">Loading 3D map…</div>
 <div id="top" class="panel">
   <h1 id="title">Map</h1>
+  <select id="pick" aria-label="Map" hidden></select>
   <div class="sub">3D preview, work in progress</div>
   <div class="row" id="floors"></div>
   <div class="row">
@@ -85,22 +91,23 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   <b>Shift</b> faster · <b>Wheel</b> speed · <b>F</b> back to overhead</div>
 </div>
 
+<!-- one of these is filled in: a whole model, or the list of maps to load from maps/<id>.json -->
 <script id="model" type="application/json">/*MODEL*/</script>
+<script id="maps" type="application/json">/*MAPS*/</script>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
-const M = JSON.parse(document.getElementById('model').textContent);
+const read = id => { const t = document.getElementById(id).textContent; return t.startsWith('/*') || !t.trim() ? null : JSON.parse(t); };
+let M = null;            // the model being shown
 const FH = 4.2;          // floor to floor, metres
 const SLAB = 0.35;       // floor thickness
 const WALL = FH - SLAB;  // wall height
 const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5;
 const elev = n => (n - 1) * FH;   // 1F at ground level
 
-document.getElementById('title').textContent = M.name;
-document.title = M.name + ' in 3D';
 
 // ---------- renderer / scene ----------
 const host = document.getElementById('view');
@@ -122,17 +129,12 @@ const sky = new THREE.Color(0x1a1d22);
 scene.background = sky;
 scene.fog = new THREE.Fog(sky, 180, 420);
 
-const [SW, SH] = M.size;
-const cx = SW / 2, cz = -SH / 2;   // model centre (x east, -z north)
+let cx = 0, cz = 0, fitDist = 50;   // model centre (x east, -z north) and the distance that shows all of it
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 2000);
 
 scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 1.6));
 const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
-sun.position.set(cx - 40, 90, cz + 55);
-sun.target.position.set(cx, 0, cz);
 sun.castShadow = true;
-const S = Math.max(SW, SH) * 0.75;
-Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });
 sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.02;
@@ -416,6 +418,9 @@ const BUILD = {
 };
 const PROP = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
+// kept when another map is loaded; everything else belongs to one map
+const SHARED = new Set([EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+  METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
   const add = (list, m, shadow) => { if (!list.length) return null; const o = new THREE.Mesh(mergeGeometries(list), m); o.castShadow = shadow; o.receiveShadow = m !== UNDER; g.add(o); return o; };
@@ -506,6 +511,8 @@ function buildStairs(f, z) {
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
+let ground = null, choices = [];
+function buildFloors() {
 for (const f of M.floors) {
   const z = elev(f.n), isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
@@ -556,7 +563,6 @@ for (const f of M.floors) {
   floors.push({ n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
 // street / surroundings, at ground level
-let ground = null;
 if (M.ground) {
   const r = M.ground.rect;
   // leave the building's footprint open, so stairwells and hatches see the basement
@@ -568,17 +574,20 @@ if (M.ground) {
   ground.receiveShadow = true;
   scene.add(ground);
 }
+}
 
 // ---------- floor selection ----------
 const state = { floor: 'all', labels: true, spots: false, ground: true, soft: false, props: true, hatch: false };
-const real = floors.filter(f => !f.isRoof);
 const fbox = document.getElementById('floors');
-const choices = [{ id: 'all', name: 'Whole map' }, ...real.map(f => ({ id: f.n, name: f.name }))];
-choices.forEach((c, i) => {
-  const b = document.createElement('button');
-  b.textContent = c.name; b.dataset.id = c.id; b.title = `${c.name} (${i + 1})`;
-  b.onclick = () => setFloor(c.id); fbox.appendChild(b);
-});
+function floorButtons() {
+  choices = [{ id: 'all', name: 'Whole map' }, ...floors.filter(f => !f.isRoof).map(f => ({ id: f.n, name: f.name }))];
+  fbox.replaceChildren(...choices.map((c, i) => {
+    const b = document.createElement('button');
+    b.textContent = c.name; b.dataset.id = c.id; b.title = `${c.name} (${i + 1})`;
+    b.onclick = () => setFloor(c.id);
+    return b;
+  }));
+}
 function setFloor(id) {
   state.floor = id;
   for (const b of fbox.children) b.classList.toggle('on', String(b.dataset.id) === String(id));
@@ -617,7 +626,6 @@ controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
 controls.minDistance = 4; controls.maxDistance = 260;
 controls.maxPolarAngle = Math.PI * 0.47;
 controls.zoomToCursor = true;
-const fitDist = Math.max(SW, SH) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05;
 function overhead() {
   const y = controls.target.y;
   controls.target.set(cx, y, cz);
@@ -675,7 +683,7 @@ renderer.domElement.addEventListener('wheel', e => {
 renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 
 addEventListener('keydown', e => {
-  if (e.target.closest && e.target.closest('input,textarea')) return;
+  if (e.target.closest && e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
   keys.add(k);
   if (k === 'f') setFree(!free.on);
@@ -746,12 +754,63 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight); labelR.setSize(innerWidth, innerHeight);
 });
 
-controls.target.set(cx, 0, cz);
-setFloor('all');
-overhead();
-document.getElementById('loading').remove();
-window.__view = { camera, controls, setFree, free, M, FH };
-window.__ready = true;
+// ---------- loading a map ----------
+function clearMap() {
+  const drop = o => o.traverse(c => {
+    if (c.isCSS2DObject) c.element.remove();
+    c.geometry?.dispose();
+    for (const m of [c.material].flat()) if (m && !SHARED.has(m)) { m.map?.dispose(); m.dispose(); }
+  });
+  for (const f of floors) { scene.remove(f.group); drop(f.group); }
+  if (ground) { scene.remove(ground); drop(ground); }
+  floors.length = 0; ground = null;
+}
+function show(model) {
+  clearMap();
+  M = model;
+  const [w, h] = M.size, S = Math.max(w, h) * 0.75;
+  cx = w / 2; cz = -h / 2;
+  fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);
+  sun.position.set(cx - 40, 90, cz + 55); sun.target.position.set(cx, 0, cz);
+  Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });
+  sun.shadow.camera.updateProjectionMatrix();
+  seed = 7;
+  document.getElementById('title').textContent = M.name;
+  buildFloors(); floorButtons();
+  setFree(false);
+  controls.target.set(cx, 0, cz);
+  setFloor('all'); overhead();
+  document.getElementById('loading').hidden = true;
+  window.__view = { camera, controls, setFree, free, renderer, M, FH };
+  window.__ready = true;
+}
+const maps = read('maps'), pick = document.getElementById('pick'), loading = document.getElementById('loading');
+let asked = '';
+async function open(id) {
+  const m = maps.find(x => x.id === id) || maps[0];
+  asked = pick.value = m.id;
+  window.__ready = false;
+  loading.hidden = false; loading.textContent = `Loading ${m.name}…`;
+  try {
+    const r = await fetch(`maps/${m.id}.json`);
+    if (!r.ok) throw new Error(r.status);
+    const model = await r.json();
+    if (asked === m.id) show(model);     // a later choice wins
+  } catch (e) {
+    if (asked !== m.id) return;
+    console.error(e);
+    const b = document.createElement('button');
+    b.textContent = 'Try again'; b.onclick = () => open(m.id);
+    loading.replaceChildren(`${m.name} did not load.`, b);
+  }
+}
+if (maps) {
+  document.getElementById('title').hidden = true; pick.hidden = false;
+  pick.replaceChildren(...maps.map(m => new Option(m.name, m.id)));
+  pick.onchange = () => { location.hash = pick.value; pick.blur(); };
+  addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id !== asked) open(id); });
+  open(location.hash.slice(1));
+} else show(read('model'));
 tick();
 </script>
 </body>
