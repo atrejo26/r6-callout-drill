@@ -177,7 +177,11 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=())
     ring = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(r * m_px) * 2 + 1,) * 2)
     def boxes(list_):
         m = np.zeros((h, w), np.uint8)                               # may lie outside 1F's picture
-        for x0, y0, x1, y1 in list_:
+        for q in list_:
+            if len(q) == 2:                                          # [width, points]: a band along a line
+                cv2.polylines(m, [np.int32(np.round(np.array(q[1], float) * km + B[:, 2]))], False, 1, max(1, int(round(q[0] * km))))
+                continue
+            x0, y0, x1, y1 = q
             (u0, v0), (u1, v1) = (np.round([x * km + B[0, 2], y * km + B[1, 2]]).astype(int) for x, y in ((x0, y0), (x1, y1)))
             m[max(v0, 0):max(v1, 0), max(u0, 0):max(u1, 0)] = 1
         return m
@@ -902,7 +906,7 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
     paths = []
     for t, w, pts, *h in extra.get('paths', []):       # colour from its first point, or its own
-        p = dict(type=t, w=round(w * px, 3), pts=[pt(*q) for q in pts], h=h[0] if h else None,
+        p = dict(type=t, w=round(w * px, 3), pts=[[*pt(*q[:2]), *q[2:]] for q in pts], h=h[0] if h else None,
                  color=hexed(h[1]) if len(h) > 1 and h[1] else tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
         if len(h) > 1 and h[1]:
             p['plain'] = 1
@@ -910,12 +914,24 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
             p['z'] = h[2]
         paths.append(p)
     stairs = []
-    for q in extra.get('stairs', []):
-        q = dict(q)
-        q['x'], q['y'] = pt(q['x'], q['y'])
+    for e in extra.get('stairs', []):
+        q = dict(e)
+        q['x'], q['y'] = pt(e['x'], e['y'])
         for key in ('w', 'l', 'r0', 'r1'):
             if key in q:
                 q[key] = round(q[key] * px, 3)
+        # where the picture shows it, if it stands elsewhere, and the colour of its sides
+        d = q.pop('drawn', None) or [e[key] for key in ('x', 'y', 'w', 'l') if key in e] + ([e['r1']] * 2 if 'r1' in e else [])
+        if d[:2] != [e['x'], e['y']]:
+            q['pic'] = [*pt(*d[:2]), round(d[2] * px, 3), round(d[3] * px, 3)]
+        if q['kind'] != 'arc':
+            box = cv2.boxPoints(((float(d[0]), float(d[1])), (d[2] * .8, d[3] * .8), float(q.get('rot', 0))))
+            m = np.zeros(pic.shape[:2], np.uint8)
+            cv2.fillPoly(m, [np.round(on_pic(np.asarray(box))).astype(np.int32)], 1)
+            if not m.any() or (pic[m > 0].max(axis=1) > 6).mean() < .5:
+                q['out'] = 1       # not on this floor's picture: outside, on the street's
+            elif 'color' not in q:
+                q['color'] = tint(box)
         stairs.append(q)
     return dict(items=items, paths=paths, stairs=stairs)
 

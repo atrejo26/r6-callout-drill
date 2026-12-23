@@ -796,6 +796,16 @@ function strip(p) {
   return [[...L, ...R]];
 }
 // slatted roof on posts over an outline; pts[0]..pts[1] is the wall side
+// girder: a beam, pole, cable or arch through points [x, y, height of its middle], w wide and h thick
+function girder(k, { pts, w, h, color }) {
+  const c = sRGB(color), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), m = new THREE.Matrix4(), over = pts.length > 2 ? (h || 0.2) * 0.35 : 0;
+  for (let i = 1; i < pts.length; i++) {
+    a.set(pts[i - 1][0], pts[i - 1][2], -pts[i - 1][1]); b.set(pts[i][0], pts[i][2], -pts[i][1]);
+    if (Math.hypot(b.x - a.x, b.z - a.z) < 0.02) b.x += 0.02;
+    m.lookAt(a, b, up).setPosition(a.clone().add(b).multiplyScalar(0.5));
+    k.raw(new THREE.BoxGeometry(w, h || 0.2, a.distanceTo(b) + over).applyMatrix4(m), c);
+  }
+}
 function pergola(k, { pts, w }) {
   const wood = new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
   const edge = x => {   // lowest outline point at this x
@@ -838,30 +848,40 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   if (!photoMat) k.crown = k.soft;
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
+  for (const p of (f.props?.paths || []).filter(p => p.type === 'girder')) girder(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
-  for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola')) {
+  for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola' && p.type !== 'girder')) {
     const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
     g.add(m, outline(m));
   }
   return join(g);
 }
 const STEP = new THREE.Color(0x9b9a96), STONE_C = new THREE.Color(0xc9cbcc);
-function buildStairs(f, z) {
+function buildStairs(f, z, photoMat, out) {   // out: those that the street's picture shows
   const k = new Kit(z);
-  for (const s of f.props?.stairs || []) {
-    if (s.kind === 'landing') { k.at([0, s.x, s.y, 0, 0, 0]).box(STEP, 0, s.at * FH - 0.22, 0, s.w, 0.22, s.l); continue; }
+  for (const s of (f.props?.stairs || []).filter(s => !!s.out === !!out)) {
+    // treads and landings wear the stairs as painted; pic: [x, y, width, length] there, where they stand elsewhere
+    const wide = s.w ?? s.r1, long = s.l ?? s.r1, [px, py, pw, pl] = s.pic || [s.x, s.y, wide, long];
+    const tread = g => {
+      const p = g.attributes.position, uv = g.attributes.uv, c = Math.cos(k.rot), n = Math.sin(k.rot);
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i) * pw / wide, l = p.getZ(i) * pl / long; uv.setXY(i, px + x * c + l * n, py + x * n - l * c); }
+      k.photo.push(k.place(g));
+    };
+    const flat = (w, d, y, lz) => tread(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, y + 0.006, lz));
+    if (s.kind === 'landing') { k.at([0, s.x, s.y, 0, 0, 0]).box(s.color ? sRGB(s.color) : STEP, 0, s.at * FH - 0.22, 0, s.w, 0.22, s.l); flat(s.w, s.l, s.at * FH, 0); continue; }
     const n = Math.round((s.to - s.from) * FH / 0.19), rise = (s.to - s.from) * FH / n, y0 = s.from * FH;
     const c = s.color ? sRGB(s.color) : STEP;
     if (s.kind === 'flight') {
+      const rail = s.rail ?? (s.to - s.from) * FH > 0.7;      // a few low steps have none
       k.at([0, s.x, s.y, 0, 0, s.rot]);
       for (let i = 0; i < n; i++) {
         const y = y0 + (i + 1) * rise, lz = s.l / 2 - (i + 0.5) * s.l / n, low = Math.max(y0, y - rise - 0.24);
-        k.box(c, 0, low, lz, s.w, y - low, s.l / n);
-        if (i % 4 === 1) for (const e of [-1, 1]) k.box(DARK, e * (s.w / 2 - 0.03), y, lz, 0.035, 0.88, 0.035);
+        k.box(c, 0, low, lz, s.w, y - low, s.l / n); flat(s.w, s.l / n, y, lz);
+        if (rail && i % 4 === 1) for (const e of [-1, 1]) k.box(DARK, e * (s.w / 2 - 0.03), y, lz, 0.035, 0.88, 0.035);
       }
       const H = (s.to - s.from) * FH, tilt = Math.atan2(H, s.l);   // one straight handrail per side
-      for (const e of [-1, 1]) k.raw(new THREE.BoxGeometry(0.05, 0.05, Math.hypot(H, s.l)).rotateX(tilt).translate(e * (s.w / 2 - 0.03), y0 + H / 2 + rise / 2 + 0.9, 0), DARK);
+      if (rail) for (const e of [-1, 1]) k.raw(new THREE.BoxGeometry(0.05, 0.05, Math.hypot(H, s.l)).rotateX(tilt).translate(e * (s.w / 2 - 0.03), y0 + H / 2 + rise / 2 + 0.9, 0), DARK);
       continue;
     }
     // curved stair: wedge steps between two stone balustrades
@@ -881,10 +901,14 @@ function buildStairs(f, z) {
     for (let i = 0; i < n; i++) {
       const t0 = i / n, t1 = (i + 1) / n, y = y0 + (i + 1) * rise, low = t => Math.max(0, Y(t) - 0.35);
       wedge(s.r0, s.r1, A(t0), A(t1), low(t0), low(t1), y, y, c);
+      const at = (r, t) => [r * Math.cos(THREE.MathUtils.degToRad(A(t))), y + 0.006, r * Math.sin(THREE.MathUtils.degToRad(A(t)))], q = [at(s.r0, t0), at(s.r0, t1), at(s.r1, t1), at(s.r1, t0)];
+      if (s.a1 < s.a0) q.reverse();
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(2), 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); tread(g);
       for (const [r0, r1] of [[s.r0 - 0.16, s.r0], [s.r1, s.r1 + 0.16]]) wedge(r0, r1, A(t0), A(t1), low(t0), low(t1), Y(t0) + 1, Y(t1) + 1, STONE_C);
     }
   }
-  return finishKit(k, null);
+  return finishKit(k, photoMat);
 }
 
 // what hangs on the walls: [x, y, bearing it faces]
@@ -939,7 +963,7 @@ for (const f of M.floors) {
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
   const props = buildProps(f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
-  group.add(props, buildStairs(f, z), buildFixtures(f, z));
+  group.add(props, buildStairs(f, z, topMat), buildFixtures(f, z));
   if (lids) group.add(lids);
   let softfloor = null;
   if ((f.softfloor || []).length) {
@@ -1035,7 +1059,7 @@ if (M.ground) {
     return odd;
   });
   const tall = i => high.includes(i) || under(i) || over(i);
-  const paths = M.street?.paths || [], up = p => (p.h || 0) + (hl ? 0 : p.z || 0) > 2.6;
+  const paths = M.street?.paths || [], up = p => (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? 0 : p.z || 0)) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   // ground a storey up: what stands on it would hide 1F
   const raised = z => (z || 0) > 1.7;
@@ -1048,6 +1072,7 @@ if (M.ground) {
     upper.add(m);
   }
   skyline = buildProps({ props: { items: all.filter(tall), paths: paths.filter(up) } }, -0.04, ground.material, true);
+  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), ground.material, true));
   scene.add(street, skyline, upper);
 }
 }

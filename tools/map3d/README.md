@@ -66,7 +66,7 @@ Per floor, all optional:
 | key | value |
 |---|---|
 | `items` | `[type, cx, cy, width, depth, degrees clockwise, height m, "#rrggbb", lift m]`; all after depth optional (`null` skips one). A colour replaces the floor photo's; lift raises it off the floor |
-| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]` |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, pipes, poles, arches, a crane's arm |
 | `stairs` | see below |
 | `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
 | `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
@@ -114,6 +114,10 @@ where the stair STARTS:
 Arc angles are clockwise from the right (90 = down). The floor above needs a `voids` box over the
 stairwell and a `norail` box where the stair comes out. Outdoor stairs work the same way.
 
+Treads and landings wear the picture of the stairs and take the colour of their sides from it (`"color"` sets another).
+A stair outside 1F's floor picture wears the street's. Flights that climb less than 0.7 m get no handrail; `"rail"` true or
+false decides otherwise.
+
 ## Reading the art
 
 - The models must match the game: nothing added, nothing left out, windows as windows and doors as doors.
@@ -153,5 +157,5 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
   x, y, w, d to the crown as painted. A tree's crown is kept in `crowns.webp` and worn by the model; palms have fronds of their own.
   Where the art shows a tree's trunk leaning away, x, y is its foot and a tenth value holds the middle of the painted crown:
   `["tree", x, y, w, d, 0, height, null, 0, [x, y]]`.
-- `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` paints out things that 1F's
+- `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` (boxes, or `[width, [[x,y],...]]` for a band along a line) paints out things that 1F's
   picture shows but that don't belong on the ground.

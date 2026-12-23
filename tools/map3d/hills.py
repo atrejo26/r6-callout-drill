@@ -149,11 +149,15 @@ def settle(street, hills):
         i[10:11] = [round(lows[root(n)], 3)]                 # the ground it stands on
     paths = []
     for p in street['paths']:
-        P = [np.array(q, float) for q in p['pts']]
+        P = [np.array(q[:2], float) for q in p['pts']]
         z = [hills.at(*q) for q in P]
         for a, b in zip(P, P[1:]):
             m = max(1, int(np.hypot(*(b - a)) / 1.5))
             z += [hills.at(*(a + (b - a) * k / m)) for k in range(1, m)]
+        if p['type'] == 'girder':
+            g = round(min(z), 3)
+            paths.append(dict(p, z=g, pts=[[*q[:2], round(q[2] + g, 3)] for q in p['pts']]))
+            continue
         if p['type'] == 'pergola' or max(z) - min(z) < 0.2:
             paths.append(dict(p, z=round(min(z), 3)))
             continue

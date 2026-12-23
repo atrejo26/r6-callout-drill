@@ -224,6 +224,9 @@ def stand(extra, lean, mk, storey, ground=False):
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):
+        if t == 'girder':                                   # points with heights
+            paths.append([t, w, [[*(round(float(v), 2) for v in (own.foot(p[:2], p[2]) if own else p[:2])), p[2]] for p in pts], *r])
+            continue
         h = 0 if ground else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
         P = [own.foot(p, h) if own else np.array(p, float) for p in pts]
         if t != 'pergola':
@@ -243,6 +246,7 @@ def stand(extra, lean, mk, storey, ground=False):
     stairs = []
     for s in extra.get('stairs', []):
         s = dict(s)
+        s['drawn'] = [s['x'], s['y'], s.get('w', s.get('r1')), s.get('l', s.get('r1'))]
         if s['kind'] == 'arc':
             z = (s['from'] + s['to']) / 2 * storey
             if own and not own.still([s['x'], s['y']]):
