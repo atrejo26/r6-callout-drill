@@ -1,6 +1,8 @@
 # 3D map models
 
-Work in progress. The web app can show it in a "3D maps (beta)" tab, off by default. `build_model.py` turns R6Calls' floor art into a 3D model,
+Work in progress. The web app shows it in a "3D maps (beta)" tab, off by default; the website serves the
+generated `3d/` folder at the root of the repository (the `--app` command below, from the `--hd` models, with
+callouts.json's map ids). `build_model.py` turns R6Calls' floor art into a 3D model,
 `viewer.html` shows it, and `props/<map id>.json` holds everything placed or corrected by hand.
 `props/bank.json` is the finished reference: read it before starting another map.
 
@@ -8,7 +10,7 @@ Work in progress. The web app can show it in a "3D maps (beta)" tab, off by defa
     python3 -I tools/map3d/make_demo.py <work>/model/<map> out.html # one self-contained page
     python3 -I tools/map3d/make_demo.py --site out/ bank=<work>/model/bank ...  # all maps with a picker
     python3 tools/map3d/build_model.py <work> <map id> --hd         # sharper pictures, in <work>/model-hd
-    python3 -I tools/map3d/make_demo.py --app <three-dir> 3d/ bank=<work>/model-hd/bank ...  # the app's tab
+    python3 -I tools/map3d/make_demo.py --app <three-dir> 3d/ bank=<work>/model-hd/bank ...  # the website's 3d/
     python3 tools/map3d/tiles.py <work> <map id> <floor> out.png [x y w h] [--plain]   # photo + overlay
     node tools/map3d/views.js page.html prefix "name:Floor:px,py,h:tx,ty,h" ...        # screenshots
     python3 tools/map3d/openings.py <work> <map id> <floor> out.png  # every door and window beside the art

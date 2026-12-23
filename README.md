@@ -4,7 +4,7 @@ A trainer for Rainbow Six Siege callouts on the Pro League map pool: Border, Cha
 Clubhouse, Villa, Nighthaven Labs, Fortress, Bank, Kafe Dostoyevsky and Lair.
 
 **Play it in your browser: https://atrejo26.github.io/r6-callout-drill/** (no download).
-It updates whenever `index.html` changes on main, once the tests pass.
+It updates whenever `index.html` or `3d/` changes on main, once the tests pass.
 
 Callout names and positions come from Paltry's R6 Map Call Sheets (FireBirds), with some
 renamed, added or removed by hand: 564 callouts across 25 floors. Each floor shows the in-game map from [R6Calls](https://www.r6calls.com) (labels,
@@ -69,6 +69,16 @@ The page fills the window. On a desktop the settings sit in a column on the left
 tablets and phones they open from the menu button at the top, so the map and the question
 get the screen. On phones the map runs edge to edge and the keyboard only opens when you
 tap the answer box.
+
+### 3D maps (beta)
+
+On the website the settings have a **3D maps (beta)** switch, off to start with. Switched on, it
+adds a tab with a 3D model of each of the nine maps: every floor from above like a match
+replay, turned, tilted and zoomed at will, a free camera, and walking through at eye level.
+The map picked in the drill is the one shown; the drill stays where it was. Nothing of it is
+loaded until the tab is opened. Walls, doors, windows, breakables and furniture follow
+R6Calls' floor art; heights are estimates, and details may still be off. The Windows apps
+don't have it. `3d/` is generated: see `tools/map3d/README.md`.
 
 ### Abbreviations
 
@@ -180,6 +190,8 @@ name picks that browser, anything else picks the test files whose names include 
 - `progress`: old progress carried over, the update note (for progress from before 1.1.3
   only), the report and sharing it, and shared links (from before the stages too), well
   formed or damaged
+- `maps3d`: the 3D maps beta off and hidden until switched on, its tab, and no switch in
+  the desktop apps
 - `secure`: the app code out of the console's reach, the Content Security Policy, the
   answer kept out of the page, damaged saves, no network requests
 
@@ -191,7 +203,8 @@ fails in any of the three, nothing is published or built.
 ## Security
 
 - The page loads nothing from the network: data, floor images and fonts are inside
-  `index.html`. Its Content Security Policy runs only its own script and style (by hash)
+  `index.html`. Only the 3D maps beta, when its tab is opened, loads its page, maps and code
+  from `3d/` on the same site, and that page can't load from anywhere else either. Its Content Security Policy runs only its own script and style (by hash)
   and allows images and fonts only from inside the file, so nothing injected can run
   or send anything anywhere.
 - The app's code sits in one block, out of reach of the browser console, and the

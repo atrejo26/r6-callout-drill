@@ -40,6 +40,7 @@ button:hover { background: var(--hover); }
 button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 #help { right: 12px; bottom: 12px; padding: 8px 12px; font-size: 12px; color: var(--muted); max-width: 300px; }
 #help b { color: var(--text); font-weight: 600; }
+#credit { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; }
 #mode { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); padding: 4px 12px; font-size: 12px; pointer-events: none; }
 .lbl { font: 600 12px system-ui, sans-serif; color: #fff; background: rgba(10,12,16,.72); padding: 2px 6px;
   border-radius: 5px; white-space: nowrap; pointer-events: none; }
@@ -102,7 +103,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     <button id="bWalk" title="Walk through the map at eye level (V)">Walk</button>
     <button id="bMore" aria-expanded="false" aria-controls="top">Options</button>
   </div>
-  <div id="touch">One finger moves the map, two fingers zoom and turn it.</div>
+  <div id="touch">One finger moves the map, two fingers zoom and turn it.<br>Map art by R6Calls, built on Ubisoft's maps. Heights are estimates.</div>
 </div>
 <div id="mode" class="panel">Overhead</div>
 <div id="help" class="panel">
@@ -112,6 +113,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   <b>Shift</b> faster · <b>Wheel</b> speed · <b>F</b> back to overhead</div>
   <div id="helpWalk" hidden><b>Drag</b> look · <b>WASD</b> walk · <b>Shift</b> run<br>
   Stairs work on foot, and open hatches drop you down · <b>V</b> back to overhead</div>
+  <div id="credit">Map art by R6Calls (r6calls.com), built on Ubisoft's maps. Heights are estimates.</div>
 </div>
 
 <!-- one of these is filled in: a whole model, or the list of maps to load from maps/<id>.json -->
