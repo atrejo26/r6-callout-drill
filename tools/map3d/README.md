@@ -109,4 +109,6 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
   rug, however solid it looks (Chalet's framed dark squares).
 - A strip that crosses over a counter, or joins another at a post, hangs overhead: a `beam`, not a `lowwall`.
 - White, flat, sharp-edged shapes are walls or pillars. Soft-edged white is light: not a wall.
+- A ladder symbol stands beside the ladder, not on it, on every floor that sees it: the ladder runs from the
+  lowest floor with an up arrow to the lowest with a down arrow. Look for its rails at the roof edge near by.
 - Paper litter, rugs, floor stains and light patches are not furniture.

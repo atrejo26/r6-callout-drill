@@ -45,9 +45,8 @@ LINTEL = 36          # thickest wall a door or window can sit in, px
 THIN = True          # keep partition walls thinner than 7 px
 TRIM = True          # no slivers of plain wall behind the outer layer
 FACES = True         # tell indoor from outdoor wall by wall face, instead of by an outer layer
-OVERLAYS = ['ld']  # drawn onto the floor texture
 HD, HD_SIDE = 2, 2560   # --hd: render scale, and the finished picture's long side
-LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt', 'ld']
+LAYERS = ['pic', 'bw', 'losw', 'losf', 'fh', 'ch', 'sl', 'dt']
 
 
 def frame(root, floors):
@@ -601,7 +600,7 @@ def sharpen(rgb, size, amount):
     return np.clip(out, cv2.erode(f, k) - 5, cv2.dilate(f, k) + 5).clip(0, 255).astype(np.uint8)
 
 
-def texture(d, n, out, mk=None, mirror=False, hd=False, items=()):
+def texture(d, n, out, mk=None, mirror=False, hd=False):
     """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size."""
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
     K = HD if hd else 1
@@ -630,12 +629,6 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, items=()):
             q[ok] = m[ok]
             a[y, x] = a[q[:, 0], q[:, 1]]
             base = Image.fromarray(a, 'RGBA')
-    for l in OVERLAYS:
-        over = np.array(Image.open(os.path.join(d, f'f{n}-{l}.png')).convert('RGBA'))
-        for _, x, y, w, h, *r in items:          # not on furniture, whose tops show this picture
-            box = cv2.boxPoints(((x * K, y * K), (w * K, h * K), float(r[0] if r else 0)))
-            cv2.fillPoly(over, [np.round(box).astype(np.int32)], (0, 0, 0, 0))
-        base.alpha_composite(Image.fromarray(over, 'RGBA'))
     if mk is not None:   # soft contact shadow where walls meet the floor
         solid = (mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['parapet']).astype(np.float32)
         ao = cv2.GaussianBlur(solid, (0, 0), 0.22 / M) * 0.55 + cv2.GaussianBlur(solid, (0, 0), 0.8 / M) * 0.3
@@ -908,7 +901,7 @@ def main(work, mid, svg=None, hd=False):
     os.makedirs(out_dir, exist_ok=True)
     render(svg, layer_dir, box, ns)
     if hd:
-        render(svg, pic_dir, box, ns, HD, ['pic', *OVERLAYS])
+        render(svg, pic_dir, box, ns, HD, ['pic'])
 
     H = round(box[3] * PX)
     names = {name: r6calls.FLOOR_NUMBER[name] for name in floors}
@@ -948,7 +941,7 @@ def main(work, mid, svg=None, hd=False):
         def to_m(ring):
             return [[round(x * M, 3), round((H - y) * M, 3)] for x, y in (fit(*q) for q in ring)]  # y up = north
         tex = f'floor{n}.webp'
-        bb = texture(pic_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra, hd, extra.get('items', []) if FACES else ())
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), mk, 'slab_polys' in extra, hd)
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
