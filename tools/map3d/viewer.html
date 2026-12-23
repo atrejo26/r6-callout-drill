@@ -270,6 +270,35 @@ function outline(m) {
   l.raycast = () => {};
   return l;
 }
+// one mesh for all pieces of a group that look alike: a map would otherwise be drawn in some 500 steps.
+// Only for groups that are shown and hidden as a whole. Walls keep their own mesh: setFloor changes their top.
+function join(group) {
+  const bins = new Map();
+  for (const m of [...group.children]) {
+    if (!(m.isMesh || m.isLineSegments) || m.children.length || !m.visible || (Array.isArray(m.material) && m.material[0] === WALL_TOP)) continue;
+    m.updateMatrix();
+    const mats = [m.material].flat(), whole = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry, parts = [];
+    if (mats.length === 1) parts.push([whole, mats[0]]);
+    else for (const { start, count, materialIndex } of whole.groups) if (count) {
+      const g = new THREE.BufferGeometry();
+      for (const [k, a] of Object.entries(whole.attributes)) g.setAttribute(k, new THREE.BufferAttribute(a.array.slice(start * a.itemSize, (start + count) * a.itemSize), a.itemSize));
+      parts.push([g, mats[materialIndex]]);
+    }
+    for (const [g, mat] of parts) {
+      const key = [m.type, mat.uuid, m.castShadow, m.receiveShadow, m.renderOrder, Object.hasOwn(m, 'raycast'), Object.keys(g.attributes).sort()].join();
+      if (!bins.has(key)) bins.set(key, { m, mat, list: [] });
+      bins.get(key).list.push(g.applyMatrix4(m.matrix));
+    }
+    group.remove(m);
+  }
+  for (const { m, mat, list } of bins.values()) {
+    const g = list.length > 1 ? mergeGeometries(list) : list[0]; g.clearGroups();
+    const o = new m.constructor(g, mat); o.castShadow = m.castShadow; o.receiveShadow = m.receiveShadow; o.renderOrder = m.renderOrder;
+    if (Object.hasOwn(m, 'raycast')) o.raycast = m.raycast;
+    group.add(o);
+  }
+  return group;
+}
 // canvas textures, laid out in metres (extrude side UVs are in metres)
 function canvasTex(w, h, draw, rx, ry) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -802,12 +831,12 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
-  const g = finishKit(k, photoMat);
+  const g = finishKit(k, photoMat), sides = {};
   for (const p of (f.props?.paths || []).filter(p => p.type !== 'pergola')) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), side = mat(sRGB(p.color, p.type === 'counter' ? 0.75 : 1)), y = z + (p.z || 0), m = prism([strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
     g.add(m, outline(m));
   }
-  return g;
+  return join(g);
 }
 const STEP = new THREE.Color(0x9b9a96), STONE_C = new THREE.Color(0xc9cbcc);
 function buildStairs(f, z) {
@@ -945,7 +974,7 @@ for (const f of M.floors) {
     }
   }
   const caps = walls.children.filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
-  group.add(walls);
+  group.add(join(walls));
   const labels = [], spots = [];
   for (const l of f.labels || []) {
     const d = document.createElement('div');
@@ -1398,7 +1427,7 @@ function show(model) {
   controls.target.set(cx, 0, cz);
   setFloor('all'); overhead();
   document.getElementById('loading').hidden = true;
-  window.__view = { camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH };
+  window.__view = { scene, camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH };
   window.__ready = true;
 }
 const maps = read('maps'), pick = document.getElementById('pick'), loading = document.getElementById('loading');
