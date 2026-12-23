@@ -442,6 +442,8 @@ function vehicle(k, c, w, l, van) {
     k.box(new THREE.Color(0xa01b16), a * w * 0.38, belt - 0.24 * s, l / 2 + 0.01, w * 0.14, 0.12 * s, 0.05);
   }
 }
+// leaf colour: the item's own if it was given one, or else a green
+const foliage = (k, c, hue, sat) => k.plain ? c.clone().multiplyScalar(0.65 + rnd() * 0.6) : new THREE.Color().setHSL(hue + rnd() * 0.06, sat, 0.2 + rnd() * 0.17);
 const leaf = (k, x, y, z, r, c) => k.raw(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.8, 1).rotateZ(rnd() * 3).rotateY(rnd() * 6).translate(x, y, z), c);
 const EAVE = 0.18;      // roof thickness at the edges
 const roofBase = (k, c, w, d, h) => k.box(c.clone().multiplyScalar(0.8), 0, 0, 0, w, Math.min(EAVE, h), d);
@@ -546,7 +548,7 @@ const BUILD = {
     k.cyl(new THREE.Color(0x5b4632), 0, 0, 0, 0.13, 0.08, 2.4, 9); k.cyl(new THREE.Color(0x6b6459), 0, 0, 0, 0.55, 0.6, 0.45, 18);
     for (let i = 0; i < 110; i++) {
       const a = rnd() * 6.283, u = rnd() * 2 - 1, q = Math.sqrt(1 - u * u) * (0.72 + rnd() * 0.24);
-      leaf(k, Math.cos(a) * q * w / 2, 2.75 + u * 0.95, Math.sin(a) * q * d / 2, 0.15 + rnd() * 0.17, new THREE.Color().setHSL(0.15 + rnd() * 0.06, 0.42, 0.2 + rnd() * 0.17));
+      leaf(k, Math.cos(a) * q * w / 2, 2.75 + u * 0.95, Math.sin(a) * q * d / 2, 0.15 + rnd() * 0.17, foliage(k, c, 0.15, 0.42));
     }
   },
   palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
@@ -598,7 +600,7 @@ const BUILD = {
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
   bush(k, c, w, d) {
     const n = Math.min(160, Math.max(10, Math.round(w * d * 22)));
-    for (let i = 0; i < n; i++) { const a = rnd() * 6.283, q = Math.sqrt(rnd()) * 0.5; leaf(k, Math.cos(a) * q * w, 0.15 + rnd() * 0.55, Math.sin(a) * q * d, 0.14 + rnd() * 0.16, new THREE.Color().setHSL(0.24 + rnd() * 0.06, 0.32, 0.17 + rnd() * 0.15)); }
+    for (let i = 0; i < n; i++) { const a = rnd() * 6.283, q = Math.sqrt(rnd()) * 0.5; leaf(k, Math.cos(a) * q * w, 0.15 + rnd() * 0.55, Math.sin(a) * q * d, 0.14 + rnd() * 0.16, foliage(k, c, 0.24, 0.32)); }
   },
   bike(k, c, w, l) {   // motorbike, front at the top
     for (const s of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 18).rotateZ(Math.PI / 2).translate(0, 0.31, s * (l / 2 - 0.31)), TYRE);
@@ -806,7 +808,14 @@ if (M.ground) {
   ground.receiveShadow = true;
   scene.add(ground);
   // around the building; what is taller than a van would stand in the way of a single floor
-  const all = M.street?.items || [], tall = i => !['tree', 'bush', 'car', 'van', 'truck'].includes(i[0]) && (i[7] || 0) + (i[9] || 0) > 2.6;
+  const all = M.street?.items || [], soft = ['tree', 'palm', 'bush', 'car', 'van', 'truck', 'bike', 'rubble'];
+  const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) > 2.6);
+  // walls go with the roof that stands on them
+  const under = i => !soft.includes(i[0]) && (i[7] || 0) > 1.4 && high.some(h => {
+    const a = THREE.MathUtils.degToRad(h[5]), x = i[1] - h[1], y = i[2] - h[2];
+    return Math.abs(x * Math.cos(a) - y * Math.sin(a)) < h[3] / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) < h[4] / 2;
+  });
+  const tall = i => high.includes(i) || under(i);
   street = buildProps({ props: { items: all.filter(i => !tall(i)), paths: M.street?.paths } }, -0.04, ground.material);
   skyline = buildProps({ props: { items: all.filter(tall) } }, -0.04, ground.material);
   scene.add(street, skyline);
