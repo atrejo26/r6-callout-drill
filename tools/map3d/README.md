@@ -122,3 +122,8 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
   at the Basement's doors and breakable walls, and what stands in the street moves with it. Chalet uses this.
 - `street.open`: holes in flat ground, outlines or circles [x, y, radius]. With a `ramp` item (climbs the way it is turned,
   height = its rise, lift = its low end) that makes a drive down to a garage. Bank uses both.
+- A room half below the street (under Nighthaven Labs' helipad): `street.open` for its outline, thin boxes on 1F for its
+  floor, `lowwall`s with a lift (`[type, width, points, height, colour, lift]`). What stands over the opening shows only in
+  the whole map.
+- `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` paints out things that 1F's
+  picture shows but that don't belong on the ground.

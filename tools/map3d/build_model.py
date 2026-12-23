@@ -107,11 +107,12 @@ def spread(img, known, levels=9):
     return f
 
 
-def street_picture(art, rect, box, pic_dir, mk, hd):
+def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=()):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
     the ground around it. Returns the picture and its box in drawing units, and the whole art,
-    smaller, for the distance."""
+    smaller, for the distance. Boxes on 1F's picture: keep = the street's art shows, not 1F's (a roof
+    over a 1F room); blank = painted things to fill in with the ground around them."""
     img = np.asarray(Image.open(art)).astype(np.float32)
     s = img.shape[1] / rect[2]                                       # picture pixels per drawing unit
     # the art darkens towards its edges, as seen through a lens: lift that, gently
@@ -144,12 +145,18 @@ def street_picture(art, rect, box, pic_dir, mk, hd):
     on = lambda m: cv2.warpAffine(m.astype(np.uint8), B, (w, h), flags=cv2.INTER_NEAREST)
     m_px = km / M                                                    # street pixels per metre
     ring = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(r * m_px) * 2 + 1,) * 2)
-    house = on(mk['slab'] | mk['walls'])
+    def boxes(list_):
+        m = np.zeros_like(mk['slab'])
+        for x0, y0, x1, y1 in list_:
+            m[y0:y1, x0:x1] = 1
+        return on(m)
+    keep, blank = boxes(keep), boxes(blank)
+    house = on(mk['slab'] | mk['walls']) & (1 - keep)
     # stairwells and shafts inside the building are not ground to copy from; a real courtyard is
     num, lab, st, _ = cv2.connectedComponentsWithStats(1 - house)
     house |= (st[:, 4] < 25 * m_px ** 2)[lab].astype(np.uint8)
     paint = cv2.dilate(((pic[..., :3].min(-1) > 205) & (pic[..., 3] > 60)).astype(np.uint8), ring(0.12))
-    a = pic[..., 3] / 255 * (1 - cv2.dilate(house & on(mk['walls']), ring(0.1))) * (1 - paint)
+    a = pic[..., 3] / 255 * (1 - cv2.dilate(house & on(mk['walls']), ring(0.1))) * (1 - paint) * (1 - keep)
     # the blacked-out part: as dark as under the building, and joined to it
     lum = cv2.GaussianBlur(img.max(-1), (0, 0), 0.12 * m_px)
     core = cv2.erode(house, ring(1.5))
@@ -162,7 +169,7 @@ def street_picture(art, rect, box, pic_dir, mk, hd):
     else:
         hole = house
     img = img * (1 - a[..., None]) + pic[..., :3] * a[..., None]
-    need = ((hole > 0) & (a < 0.85)) | (house > 0) | (paint > 0)
+    need = (((hole > 0) & (a < 0.85)) | (house > 0) | (paint > 0) | (blank > 0)) & (keep < 1)
     known = 1 - need.astype(np.uint8)
     near = cv2.distanceTransformWithLabels(1 - known, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)[1]
     sy, sx = np.nonzero(known)
@@ -788,6 +795,8 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
                  color=hexed(h[1]) if len(h) > 1 else tint(cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
         if len(h) > 1:
             p['plain'] = 1
+        if len(h) > 2:       # lift off the floor
+            p['z'] = h[2]
         paths.append(p)
     stairs = []
     for q in extra.get('stairs', []):
@@ -970,7 +979,7 @@ def main(work, mid, svg=None, hd=False):
         model['floors'] = list(ex.map(build_floor, used))
     art, marks = drawing(svg, layer_dir)
     whole = marks['bg']['pic']
-    bg, bg_box, far = street_picture(art, whole, box, pic_dir, masks[1], hd)
+    bg, bg_box, far = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')))
     save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]

@@ -902,8 +902,14 @@ if (M.ground) {
     const a = THREE.MathUtils.degToRad(h[5]), x = i[1] - h[1], y = i[2] - h[2];
     return Math.abs(x * Math.cos(a) - y * Math.sin(a)) < h[3] / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) < h[4] / 2;
   });
-  const tall = i => high.includes(i) || under(i);
-  const paths = M.street?.paths || [], up = p => (p.h || 0) > 2.6;
+  // and what stands over an opening in the ground hides the room below
+  const over = i => (i[9] || 0) > 0.9 && (M.ground.open || []).some(r => {
+    let odd = false;
+    for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > i[2] !== r[b][1] > i[2] && i[1] < (r[b][0] - r[a][0]) * (i[2] - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd;
+    return odd;
+  });
+  const tall = i => high.includes(i) || under(i) || over(i);
+  const paths = M.street?.paths || [], up = p => (p.h || 0) + (hl ? 0 : p.z || 0) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   street = buildProps({ props: { items: all.filter(i => !tall(i)).map(level), paths: paths.filter(p => !up(p)) } }, -0.04, ground.material, true);
   skyline = buildProps({ props: { items: all.filter(tall), paths: paths.filter(up) } }, -0.04, ground.material, true);
