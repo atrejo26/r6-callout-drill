@@ -29,7 +29,7 @@ def main(folders):
                     for x, e in enumerate(edges):
                         if any(cross(*e, *o) for o in edges[x + 1:]):
                             n += 1
-                            print(m['map'], f['name'], key, i, 'near ({:.0f},{:.0f})'.format(e[0][0] / M, H - e[0][1] / M))
+                            print(m['map'], f['name'], key, i, 'near ({:.0f},{:.0f})'.format(e[0][0] / M, (H - e[0][1]) / M))
     print(n, 'crossings')
 
 

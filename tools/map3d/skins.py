@@ -49,7 +49,7 @@ def glow(art, K, shapes, sides, mk, m, step=1.2):
         k = max(1, int(round(np.hypot(*(b - a)) * m / step)))
         p = a + (b - a) * np.linspace(0, 1, k + 1)[:, None] + n * .5 / m
         x, y = np.clip(np.round(p[:, 0]).astype(int), 0, w - 1), np.clip(np.round(p[:, 1]).astype(int), 0, h - 1)
-        if near[y, x].max() < .02:                                           # nothing painted there
+        if near[y, x].max() < .25:                                           # no floor there: the outside of a Basement wall
             continue
         out[key][i][j][q] = ''.join('%02x%02x%02x' % tuple(int(v) for v in np.clip(c * 128, 0, 255)) for c in tint[y, x])
     return out
