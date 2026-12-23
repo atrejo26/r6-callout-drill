@@ -97,9 +97,11 @@ def regularize(ring, snap_deg=12, jog=4.0, max_move=11.0):
         a = np.degrees(np.arctan2(d[1], d[0])) % 180
         s45 = round(a / 45) * 45 % 180
         ang.append(s45 if abs((a - s45 + 90) % 180 - 90) < snap_deg else None)
-    # absorb short jogs between two edges of the same snapped direction
+    # absorb short jogs between two edges of the same snapped direction, running the same way:
+    # the end of a thin strip has them running opposite ways
+    run = [q - p for p, q in E]
     for i in range(n):
-        if ln[i] < jog and ang[i - 1] is not None and ang[i - 1] == ang[(i + 1) % n]:
+        if ln[i] < jog and ang[i - 1] is not None and ang[i - 1] == ang[(i + 1) % n] and run[i - 1] @ run[(i + 1) % n] > 0:
             ang[i] = ang[i - 1]
     # group consecutive edges into lines
     start = next((i for i in range(n) if ang[i] != ang[i - 1] or ang[i] is None), None)
@@ -413,7 +415,7 @@ def open_air(mk, covered):
     out = vote(core, True)
     within = core & (1 - out)
     cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    for _ in range(int(r * 1.5)):      # grow back to the walls, both kinds at the same pace
+    for _ in range(int(r * 2.5)):      # grow back to the walls and into corners, both kinds at the same pace
         out, within = cv2.dilate(out, cross) & free & (1 - within), cv2.dilate(within, cross) & free & (1 - out)
     out |= vote(free & (1 - out) & (1 - within), False)       # narrow spaces no core reaches
     return cv2.resize(out[1:-1, 1:-1], (w, h), interpolation=cv2.INTER_NEAREST), solid
@@ -499,7 +501,10 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, items=()):
         solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((4 * K + 1,) * 2, np.uint8))
         slab = cv2.resize(mk['slab'], base.size, interpolation=cv2.INTER_NEAREST)
         need = cv2.dilate(slab, np.ones((4 * K + 1,) * 2, np.uint8)) & (1 - solid)
-        if need.any():
+        # copy ground only, not the white paint of the walls
+        paint = (a[..., :3].min(-1) > 225).astype(np.uint8)
+        solid &= 1 - cv2.dilate(paint, np.ones((6 * K + 1,) * 2, np.uint8))
+        if need.any() and solid.any():
             _, near = cv2.distanceTransformWithLabels(1 - solid, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
             sy, sx = np.nonzero(solid)
             at = np.zeros((near.max() + 1, 2), np.int32)
@@ -577,7 +582,7 @@ def white_walls(img, alpha=None):
     return (w if alpha is None else w & (alpha > 200)).astype(np.float32)
 
 
-def label_points(data_map, layer_dir, floor_name_to_n, src):
+def label_points(data_map, layer_dir, floor_name_to_n, src, sure=0.7):
     """Callout spots of the app's floor images, in this model's pixel grid. The
     app's image is found on the floor art by its white walls (R6Calls redraws
     maps now and then, so the two can differ in crop, scale and photo)."""
@@ -619,7 +624,7 @@ def label_points(data_map, layer_dir, floor_name_to_n, src):
     out = {}
     for f, ((v1, z1, x1, y1), base1) in zip(f0, fits):
         g = f['game']
-        if FACES and v1 > 0.7:         # its own place, where that is certain
+        if FACES and v1 > sure:         # its own place, where that is certain
             z, x, y, base = z1, x1, y1, base1
         else:
             (_, z, x, y), base = best_fit
@@ -681,7 +686,7 @@ def main(work, mid, svg=None, hd=False):
     names = {name: r6calls.FLOOR_NUMBER[name] for name in floors}
     data = json.load(open(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src', 'callouts.json')))
     dmap = next((m for m in data['maps'] if folder.startswith(m['id'])), None)
-    labels = label_points(dmap, layer_dir, names, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src')) if dmap else {}
+    labels = label_points(dmap, layer_dir, names, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src'), props.get('label_match', 0.7)) if dmap else {}
     model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M, storey=props.get('storey', 3.4),
                  size=[round(box[2] * PX * M, 3), round(H * M, 3)], floors=[])
     if 'style' in props:

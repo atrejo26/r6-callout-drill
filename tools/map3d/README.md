@@ -38,7 +38,8 @@ so a wrong scale makes everything look squashed or stretched.
 Labs and Villa come from player heights in real replays (r6-stats-app's `viewer/maps/calibration.json`:
 its metres are about 1.35 times ours, so its storeys of 3.9-4.8 are 2.9-3.6 here). `thin_walls: false`
 drops partition walls thinner than 7 px. `faces: false` goes back to an outer stone layer instead of working
-out which side of each wall is outdoors. `style`: `{"facade": "stone|brick|plaster|wood|concrete|panel",
+out which side of each wall is outdoors. `label_match` (0.7): how well a floor's
+own room names must line up before they are trusted over the best floor's. `style`: `{"facade": "stone|brick|plaster|wood|concrete|panel",
 "facade_color": "#rrggbb", "wall_color": "#rrggbb"}`, the outside walls and the usual inside wall colour.
 
 Per floor, all optional:
@@ -62,7 +63,8 @@ Per floor, all optional:
 
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
 (vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative. What is taller than about 2.6 m, other than
-trees and vehicles, shows only in Whole map, so that it never hides a single floor.
+trees and vehicles, shows only in Whole map with the walls under it, so that it never hides a single floor.
+Trees and rocks wear the picture seen from above unless given a colour.
 
 `street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely
 mistakes in a built model (blocked doorways, items in walls, bare rooms).
@@ -73,7 +75,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite) plant(box planter) bush tree palm(height of the trunk) rubble(debris heap) parasol car van truck bike(motorbike).
+monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
