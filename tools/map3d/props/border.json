@@ -1,7 +1,7 @@
 {
  "_about": "Border, hand-placed from the R6Calls floor photos. Units: layer pixels. See README.md.",
  "metres_per_px": 0.017,
- "light": {"sky": "#4c6272", "horizon": "#83836f", "ambient": ["#ecebe0", "#44423a", 1.9], "sun": ["#fff0cc", 2.1, 215, 48]},
+ "light": {"sky": "#4c6272", "horizon": "#83836f", "ambient": ["#ecebe0", "#44423a", 1.9], "sun": ["#fff0cc", 2.1, 67, 56]},
  "style": {"facade": "plaster", "facade_color": "#cbb48c", "wall_color": "#ddd5c4"},
  "floors": {
   "1": {"mend": [{"circles": [[538, 1072, 16]], "fill": [555, 1050, 585, 1100], "grow": 0}, {"pts": [[1948, 726], [1964, 726], [1964, 802], [1948, 802]], "fill": [1928, 740, 1942, 790], "grow": 0}], "slab_polys": [[[131,942],[247,942],[247,396],[969,396],[969,231],[1432,231],[1432,400],[2004,400],[2004,1227],[2127,1227],[2127,1867],[2011,1867],[2011,1990],[131,1990]]],

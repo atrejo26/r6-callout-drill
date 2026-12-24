@@ -1,7 +1,7 @@
 {
  "_about": "Fortress, read off the floor photos (see README). Levels 3-5 are the main roof, the tower tops and the tower roofs. The yard north of Fountain is a raised terrace, one storey below the roof its stair leads to.",
  "metres_per_px": 0.0207,
- "light": {"sky": "#5f80a6", "horizon": "#b39b80", "ambient": ["#eeeaea", "#544a40", 1.9], "sun": ["#ffebcc", 2.2, 262, 42]},
+ "light": {"sky": "#5f80a6", "horizon": "#b39b80", "ambient": ["#eeeaea", "#544a40", 1.9], "sun": ["#ffebcc", 2.2, 256, 40]},
  "storey": 3.4,
  "style": {"facade": "plaster", "facade_color": "#e6a772", "wall_color": "#eadfcd"},
  "floors": {

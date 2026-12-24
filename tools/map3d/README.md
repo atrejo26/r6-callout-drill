@@ -61,6 +61,7 @@ own room names must line up before they are trusted over the best floor's. `styl
 `band_color` (the ledge at each storey) and `rail_color` (railings of wooden balusters in this colour, not glass and steel), `cap_color` (the coping along the roof's edge), `bank` (bare rock in this colour where walls hold back raised ground, Lair). `light`:
 `{"sky": "#rrggbb", "horizon": "#rrggbb", "ambient": [above, below, strength], "sun": [colour, strength, compass degrees,
 height degrees]}`, the time of day in the map's own art; without it, plain daylight.
+The sun belongs where the picture's own shadows say, or everything has two of them: try suns and take the one whose shadows fall on the dark places.
 
 Per floor, all optional:
 

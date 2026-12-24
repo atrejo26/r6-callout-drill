@@ -1,7 +1,7 @@
 {
  "_about": "Hand-placed furniture and corrections for Villa, read off the floor art. Format: tools/map3d/README.md. lintel 0 turns the automatic doors and windows off: all of them are listed under add.",
  "metres_per_px": 0.031, "lintel": 0, "facade": 17, "storey": 3.3,
- "light": {"sky": "#5d6b92", "horizon": "#a08a76", "ambient": ["#eee8e8", "#51463c", 2.1], "sun": ["#ffe2bd", 2.2, 38, 42]},
+ "light": {"sky": "#5d6b92", "horizon": "#a08a76", "ambient": ["#eee8e8", "#51463c", 2.1], "sun": ["#ffe2bd", 2.5, 32, 29]},
  "style": {"facade": "plaster", "facade_color": "#d9bd94", "wall_color": "#e9e0d0"},
  "label_match": 0.5, "floors": {
   "0": {"headers": [[1326, 665, 1432, 675], [1019, 727, 1066, 735], [948, 823, 1011, 832], [1012, 823, 1070, 832], [948, 919, 1011, 930], [1013, 919, 1070, 929], [1142, 921, 1323, 933], [1008, 1105, 1066, 1113], [1005, 732, 1016, 925], [1053, 376, 1061, 458], [1112, 1340, 1119, 1402], [1136, 1111, 1147, 1255], [1228, 1340, 1236, 1402], [1320, 942, 1328, 1084], [1429, 674, 1437, 922], [1461, 1475, 1469, 1535]],

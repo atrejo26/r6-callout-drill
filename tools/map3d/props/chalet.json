@@ -1,7 +1,7 @@
 {
  "_about": "Hand-placed furniture and outlines for Chalet, read off the floor photos. Units: pixels of the layer renders. See tools/map3d/README.md.",
  "metres_per_px": 0.0200, "facade": 41,
- "light": {"sky": "#39466e", "horizon": "#87757f", "ambient": ["#dcdff5", "#4c4446", 1.8], "sun": ["#ffd9bd", 1.7, 118, 36]},
+ "light": {"sky": "#39466e", "horizon": "#87757f", "ambient": ["#dcdff5", "#4c4446", 1.8], "sun": ["#ffd9bd", 1.7, 112, 37]},
  "style": {"facade": "wood", "facade_color": "#94694a", "wall_color": "#ddd3c4"},
  "floors": {
   "0": {"mend": [{"pts": [[1378, 427], [1528, 427], [1528, 472], [1378, 472]], "color": [9, 8, 13]}], "lean": [0.027, 745, 1170], "fit": [1.023,-14,-26],
