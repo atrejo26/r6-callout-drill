@@ -297,7 +297,7 @@ def settle(street, hills):
             g = round(min(z), 3)
             paths.append(dict(p, z=g, pts=[[*q[:2], round(q[2] + g, 3)] for q in p['pts']]))
             continue
-        if p['type'] in ('pergola', 'platform') or max(z) - min(z) < 0.2:
+        if p['type'] in ('pergola', 'platform', 'roofed', 'woods') or max(z) - min(z) < 0.2:
             paths.append(dict(p, z=round(min(z) + (p.get('z') or 0), 3), **({'g': round(min(z), 3)} if p['type'] == 'platform' and p.get('z') else {})))
             continue
         for a, b in zip(P, P[1:]):        # down a slope in short lengths

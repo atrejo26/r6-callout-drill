@@ -488,7 +488,7 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.leafy = []; this.glass = []; this.fronts = [[], [], []]; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.glass = []; this.fronts = [[], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.size = [it[3], it[4]]; return this; }
@@ -650,7 +650,7 @@ function loft(rings, n = 20, a0 = 0, a1 = 1, r = 1) {
 const foliage = c => c.clone().multiplyScalar(0.65 + rnd() * 0.6);
 // a tree's crown: clumps that wear the picture seen from above, or the item's own colour
 const beyond = k => near && k.wild && (k.x < near[0] || k.x > near[0] + near[2] || k.y < near[1] || k.y > near[1] + near[3]);   // off the detailed picture
-const clump = (k, g, c, tight) => beyond(k) && !k.pic ? k.raw(g, foliage(c ?? 0x39352a), k.soft) : k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, k.crown, tight);
+const clump = (k, g, c, tight) => k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, beyond(k) && !k.pic ? k.far : k.crown, tight);
 // one of them: a ragged ball, lit as part of the whole crown (mid, height of its middle) and not face by face
 function tuft(r, x, y, z, mid, flat = 0.75) {
   const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position, n = g.attributes.normal, s = rnd() * 9, v = new THREE.Vector3(), o = new THREE.Vector3();
@@ -1168,6 +1168,7 @@ function finishKit(k, photoMat) {
   add(k.soft, PROP, true);
   if (photoMat) add(k.crown, photoMat, true);
   add(k.leafy, leafy, true);
+  add(k.far, aloft, true);
   if (photoMat) add(k.photo, photoMat, false);
   add(k.aloft, aloft, false);
   k.fronts.forEach((l, i) => { const o = l.length && add(l, fading(i < 2 ? { map: (i ? aloft : photoMat).map } : { vertexColors: true }), false); if (o) o.receiveShadow = i === 2; });
@@ -1280,10 +1281,10 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'bars')) for (let i = 1; i < p.pts.length; i++) {
-    const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / 0.16)), H = p.h || 2.4, c = sRGB(p.color);
+    const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / 0.16)), H = p.h || 2.4, c = sRGB(p.color), o = p.z || 0;
     k.at([0, 0, 0, 0, 0, 0]);
-    for (let j = 0; j <= n; j++) k.box(c, ax + (bx - ax) * j / n, 0, -(ay + (by - ay) * j / n), 0.03, H, 0.03);
-    for (const y of [0.05, H / 2, H]) girder(k, { pts: [[ax, ay, y], [bx, by, y]], w: 0.05, h: 0.05, color: p.color });
+    for (let j = 0; j <= n; j++) k.box(c, ax + (bx - ax) * j / n, o, -(ay + (by - ay) * j / n), 0.03, H, 0.03);
+    for (const y of [0.05, H / 2, H]) girder(k, { pts: [[ax, ay, o + y], [bx, by, o + y]], w: 0.05, h: 0.05, color: p.color });
   }
   for (const p of (f.props?.paths || []).filter(p => p.type === 'girder')) girder(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
