@@ -29,7 +29,7 @@ def patches(a, K, mk, extra, M):
             solid |= wide
     for q in extra.get('paths', []):
         pts = np.round(np.array([p[:2] for p in q[2]], float)).astype(np.int32)
-        if q[0] == 'platform':
+        if q[0] in ('platform', 'earth'):
             m = cv2.fillPoly(np.zeros(size, np.uint8), [pts], 1)
             if len(q) > 5 and .3 <= (q[5] or 0) <= 1.3 and not q[4]:
                 x0, y0, x1, y1 = *pts.min(0), *pts.max(0)

@@ -1207,7 +1207,7 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
     paths = []
     for t, w, pts, *h in extra.get('paths', []):       # colour from its first point (a platform: from all of it), or its own
         p = dict(type=t, w=round(w * px, 3), pts=[[*pt(*q[:2]), *q[2:]] for q in pts], h=h[0] if h else None,
-                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint([q[:2] for q in pts] if t in ('platform', 'roofed', 'woods') else cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
+                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint([q[:2] for q in pts] if t in ('platform', 'earth', 'roofed', 'woods') else cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
         if len(h) > 1 and h[1]:
             p['plain'] = 1
         if len(h) > 2:       # lift off the floor

@@ -336,9 +336,9 @@ def stand(extra, lean, mk, storey, ground=False):
         if t == 'board':                                    # closes a window: given on the wall as drawn, and stays in it
             paths.append([t, w, [[round(float(a), 2) for a in (lean.foot(p) if lean else p)] for p in pts], *r])
             continue
-        h = 0 if ground else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
+        h = 0 if ground or t == 'earth' else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
         P = [own.foot(p, h) if own else np.array(p, float) for p in pts]
-        if t not in ('pergola', 'platform'):
+        if t not in ('pergola', 'platform', 'earth'):
             for i, j in ((0, 1), (-1, -2)):                 # ends drawn against a wall reach it
                 p, q = np.array(pts[i], float), np.array(pts[j], float)
                 u = (p - q) / max(np.hypot(*(p - q)), 1e-6)
@@ -350,7 +350,7 @@ def stand(extra, lean, mk, storey, ground=False):
         if t == 'platform' and not ground:
             a, b = ((*np.min(q, axis=0), *np.max(q, axis=0)) for q in (np.array(pts, float), np.array(P)))
             pairs.append((*([(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, 0] for x0, y0, x1, y1 in (a, b)), h, BARE if len(r) > 1 and r[1] else False))
-        elif t != 'pergola' and not ground:                   # each stretch is a box of its own
+        elif t not in ('pergola', 'earth') and not ground:                   # each stretch is a box of its own
             for (p, q), (p1, q1) in zip(zip(pts, pts[1:]), zip(P, P[1:])):
                 box = lambda a, b: [*(np.add(a, b) / 2), w, float(np.hypot(*np.subtract(b, a))) + w * .6, float(np.degrees(np.arctan2(b[1] - a[1], b[0] - a[0]))) - 90]
                 pairs.append((box(p, q), box(p1, q1), h, BARE if len(r) > 1 and r[1] else False))

@@ -1496,6 +1496,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
   const farOut = p => aloft && near && p.pts.some(([x, y]) => x < near[0] || x > near[0] + near[2] || y < near[1] || y > near[1] + near[3]);
+  const earth = c => sides['e' + c.getHex()] ??= new THREE.MeshStandardMaterial({ map: ROCK(), color: c, roughness: 1 });   // solid ground between walls
   const own = {}, body = (g, m) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o; };
   for (const p of (f.props?.paths || []).filter(p => ['woods', 'roofed', 'vines'].includes(p.type))) {
     const y = z + (p.z || 0), m = farOut(p) || p.type === 'woods' ? aloft : photoMat, c = sRGB(p.color);
@@ -1505,7 +1506,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
     g.add(body(walls, wall), body(roof, m));
   }
   for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([p.type === 'platform' ? [p.pts] : strip(p)], y, y + h, [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side]);
     if (wild && !p.plain && p.type === 'platform') seenLow(m.geometry);
     g.add(m, outline(m));
   }
@@ -2236,8 +2237,32 @@ function tick() {
   if (houses.length && skyline?.visible) fadeHouses(dt);
   camera.updateMatrixWorld();
   if (!seen.equals(camera.matrixWorld)) { seen.copy(camera.matrixWorld); redraw(); }
-  if (dirty > 0) { dirty--; renderer.render(scene, camera); labelR.render(scene, camera); }
+  if (dirty > 0) { dirty--; renderer.render(scene, camera); labelR.render(scene, camera); spread(); }
   requestAnimationFrame(tick);
+}
+// signs never lie on top of each other: they move a line up or down, or go: bomb sites first, then room names, cameras, callouts, and the nearer one of two alike.
+// Seen from inside the building they fade with the distance, so the next rooms' names don't cover the wall in front.
+const RANK = { site: 0, room: 1, cam: 2, spot: 3 }, at2d = new THREE.Vector3();
+function spread() {
+  const shown = [];
+  for (const f of floors) if (f.group.visible) for (const [list, kind] of [[f.labels, 'room'], [f.spots, 'spot'], [f.marks, '']]) for (const o of list) {
+    const e = o.element;
+    if (!o.visible || e.style.display === 'none') continue;
+    if (!o.size) { if (!e.offsetWidth) continue; o.size = [e.offsetWidth / 2 + 2, e.offsetHeight / 2 + 2]; }
+    at2d.setFromMatrixPosition(o.matrixWorld);
+    const far = at2d.distanceTo(camera.position); at2d.project(camera);
+    shown.push({ e, far, w: o.size[0], h: o.size[1], x: (at2d.x + 1) * innerWidth / 2, y: (1 - at2d.y) * innerHeight / 2, rank: RANK[kind || (e.classList.contains('site') ? 'site' : 'cam')] });
+  }
+  shown.sort((a, b) => a.rank - b.rank || a.far - b.far);
+  const kept = [];
+  for (const l of shown) {
+    const fits = y => kept.every(k => Math.abs(k.x - l.x) >= k.w + l.w || Math.abs(k.y - y) >= k.h + l.h);
+    const by = [0, 1, -1, 1.6, -1.6].map(k => k * 2 * l.h).find(dy => fits(l.y + dy));   // a line lower or higher, else not at all
+    if (by !== undefined) kept.push({ ...l, y: l.y + by });
+    const o = by === undefined ? '0' : free.on ? Math.max(.25, Math.min(1, 1.5 - l.far / 16)).toFixed(2) : '', m = by ? Math.round(by) + 'px' : '';
+    if (l.e.style.opacity !== o) l.e.style.opacity = o;
+    if (l.e.style.marginTop !== m) l.e.style.marginTop = m;
+  }
 }
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
