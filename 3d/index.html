@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-xw2IaQEMN/LzwMkB73TPxMKnGJscHKs8zzBExi0WXqw=' 'sha256-NuaScxUm/th9EL8fSKPyXIZRANeaNwPEmahi6YgiBRM=' 'sha256-kX3tXVmoUVX24RTLh99mSZhV4+3H1TmxeOriyxbjATg='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-xw2IaQEMN/LzwMkB73TPxMKnGJscHKs8zzBExi0WXqw=' 'sha256-NuaScxUm/th9EL8fSKPyXIZRANeaNwPEmahi6YgiBRM=' 'sha256-vL/1GguZMSJeZjuRFsmKhElgChJWQKx+sYmE4E08ixA='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>3D map preview</title>
 <meta name="claude:search" content="Interactive 3D floor plans of nine Rainbow Six Siege maps: Bank, Border, Chalet, Clubhouse, Villa, Nighthaven Labs, Fortress, Kafe and Lair. Pick a map and a floor, look from overhead like a match replay, tilt and zoom, or fly through the rooms in freecam. Shows room names, furniture, breakable walls and hatches.">
@@ -131,8 +131,9 @@ let M = null;            // the model being shown
 let FH = 4.2;            // floor to floor, metres; set per map
 const SLAB = 0.35;       // floor thickness
 let WALL = FH - SLAB;    // wall height
-const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5;
-const elev = n => (n - 1) * FH;   // 1F at ground level
+const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5, HEADER = 2.5;
+const elev = n => (n - 1) * FH - (n < 1 ? sunk : 0);   // 1F at ground level
+let sunk = 0;            // a Basement that lies deeper than a storey
 
 
 // ---------- renderer / scene ----------
@@ -154,6 +155,18 @@ const scene = new THREE.Scene();
 const DIM = new THREE.Color(0x1a1d22), haze = new THREE.Color(0x1a1d22);   // behind a single floor; in the distance
 scene.background = haze;
 scene.fog = new THREE.Fog(haze, 180, 420);
+// everything fades into the haze over the last metres before the edge of the painted world: x0, y0, x1, y1
+const rim = new Float32Array(5), RIM = 16;
+for (const k in THREE.ShaderLib) THREE.ShaderLib[k].uniforms.rim = { value: rim };
+Object.entries({
+  fog_pars_vertex: 'varying vec3 vRim;', fog_vertex: 'vRim = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;', fog_pars_fragment: 'varying vec3 vRim; uniform float rim[5];',
+  fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / rim[4]; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y) - 0.45 * clamp(vRim.y / 8.0, 0.0, 1.0)));`,   // what is tall goes before the ground under it does, or its top would float
+
+}).forEach(([k, v]) => { THREE.ShaderChunk[k] += `\n#ifdef USE_FOG\n${v}\n#endif\n`; });
+// only leaves have an alpha map (LEAVES): it cuts them out and says how light each one is; both sides of a leaf are lit as the crown is there
+THREE.ShaderChunk.alphamap_fragment = '#ifdef USE_ALPHAMAP\n  vec2 leaf = texture2D(alphaMap, vAlphaMapUv).rg; diffuseColor.a *= leaf.g; diffuseColor.rgb *= 0.12 + 1.35 * leaf.r;\n#endif';
+THREE.ShaderChunk.map_fragment = THREE.ShaderChunk.map_fragment.replace('vec4 sampledDiffuseColor = texture2D( map, vMapUv );', '#ifdef USE_ALPHAMAP\n  vec4 sampledDiffuseColor = textureLod(map, vMapUv, 2.5);      // a spray has the mean colour of its place\n#else\n  vec4 sampledDiffuseColor = texture2D( map, vMapUv );\n#endif');
+THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace('#ifdef DOUBLE_SIDED', '#if defined(DOUBLE_SIDED) && !defined(USE_ALPHAMAP)');
 // sky: a dome that follows the camera, from the haze at the horizon up to the colour overhead
 const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
@@ -161,7 +174,7 @@ const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.Sha
   vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `varying vec3 d; uniform vec3 low, high, glow, to;
     void main() { vec3 n = normalize(d); float h = clamp(n.y, 0.0, 1.0), s = max(dot(n, to), 0.0);
-      gl_FragColor = vec4(mix(low, high, 1.0 - pow(1.0 - h, 2.2)) + glow * (pow(s, 6.0) * 0.35 + pow(s, 90.0) * 0.5) * step(0.0, n.y), 1.0); }`,
+      gl_FragColor = vec4(mix(low, high, 1.0 - pow(1.0 - h, 2.2)) + glow * (pow(s, 6.0) * 0.35 + pow(s, 90.0) * 0.5) * smoothstep(0.0, 0.14, n.y), 1.0); }`,
 }));
 dome.renderOrder = -10; dome.frustumCulled = false;
 dome.onBeforeRender = (r, sc, cam) => { dome.position.copy(cam.position); dome.updateMatrixWorld(); dome.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, dome.matrixWorld); };
@@ -185,11 +198,12 @@ const loader = new THREE.TextureLoader();
 let dirty = 2;                              // frames left to draw; nothing is drawn while the view is still
 const redraw = () => { dirty = 2; };
 const seen = new THREE.Matrix4();           // camera of the last drawn frame
-function tex(src, rect) {
+function tex(src, rect, wrap = THREE.ClampToEdgeWrapping) {
   const t = loader.load(src, redraw);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   // ExtrudeGeometry caps get UVs = shape x/y in metres; map them onto rect
+  t.wrapS = t.wrapT = wrap;
   t.repeat.set(1 / rect[2], 1 / rect[3]);
   t.offset.set(-rect[0] / rect[2], -rect[1] / rect[3]);
   return t;
@@ -203,6 +217,11 @@ function shapes(polys) {
 }
 // extrude polygons (x east, y north) upward from z0 to z1.
 // shade: darken the lower part of the sides (cheap ambient occlusion)
+// what lies below 1F's level wears the street's picture as its camera saw it: nearer to the point under the camera
+function seenLow(g) {
+  const p = g.attributes.position, q = g.attributes.normal, t = g.attributes.uv;
+  if (eye) for (let i = 0; i < p.count; i++) if (p.getY(i) < -0.1 && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
+}
 function prism(polys, z0, z1, mats, shade = false) {
   if (!polys.length || z1 <= z0) return null;
   const g = new THREE.ExtrudeGeometry(shapes(polys), { depth: z1 - z0, bevelEnabled: false, curveSegments: 1 });
@@ -246,10 +265,16 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow) {
       groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), shade(e, y)]);
     }
   };
+  // the end of a wall, in a doorway: no picture of its own, so it takes the colours at the corner of the face beside it
+  const own = (i, j, n) => skin.strips[skin.at[which][i][j][n]], inside = (i, j, n) => sides[i]?.[j]?.[n] !== '1';
+  const beside = (i, j, n, m) => {
+    const p = (n + m - 1) % m, q = (n + 1) % m, s = inside(i, j, p) && own(i, j, p), t = inside(i, j, q) && own(i, j, q);
+    return s ? [s[0] + s[2] - 1, s[1], 1] : t ? [t[0], t[1], 1] : null;
+  };
   polys.forEach((p, i) => p.forEach((ring, j) => {
     const area = ring.reduce((t, a, n) => { const b = ring[(n + 1) % ring.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0);
     const turn = (area > 0) === (j === 0);      // walk with the solid on the left
-    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = !out && skin && skin.strips[skin.at[which][i][j][n]]; const tint = glow?.[i]?.[j]?.[n]; turn ? quad(a, b, out, strip, false, tint) : quad(b, a, out, strip, true, tint); });
+    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = !out && skin && (own(i, j, n) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.9 && beside(i, j, n, ring.length)); const tint = glow?.[i]?.[j]?.[n]; turn ? quad(a, b, out, strip, false, tint) : quad(b, a, out, strip, true, tint); });
   }));
   for (const [y, up] of [[z1, 1], [z0, -1]]) {
     if (up < 0 && z0 <= floor) continue;        // stands on the floor
@@ -310,6 +335,42 @@ function canvasTex(w, h, draw, rx, ry) {
   t.repeat.set(1 / rx, 1 / ry);
   return t;
 }
+// leaves: three sprays, below the second of them a patch where they lie close, then a fir's bough, ragged at its lower edge, and a palm's frond, its tip up. Green: there is a leaf, red: how light it is
+const LEAVES = canvasTex(1024, 512, (x, w, h) => {
+  let s = 5; const r = () => (s = s * 16807 % 2147483647) / 2147483647, H = h / 4;
+  const leaf = (X, Y, a, L, v) => {
+    x.save(); x.translate(X, Y); x.rotate(a); x.fillStyle = `rgb(${v | 0},255,0)`; x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(L * 0.45, -L * 0.42, L, 0); x.quadraticCurveTo(L * 0.45, L * 0.42, 0, 0); x.fill();
+    x.fillStyle = `rgb(${v * 0.72 | 0},255,0)`; x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(L * 0.45, L * 0.42, L, 0); x.fill(); x.restore();
+  };
+  x.fillStyle = 'rgb(130,0,0)'; x.fillRect(0, 0, w, h);
+  [[H, H], [3 * H, H], [H, 3 * H], [3 * H, 3 * H]].forEach(([X, Y], q) => {
+    x.save(); x.beginPath(); x.rect(X - H + 1, Y - H + 1, 2 * H - 2, 2 * H - 2); x.clip();
+    if (q === 3) { x.fillStyle = 'rgb(40,255,0)'; x.fillRect(X - H, Y - H, 2 * H, 2 * H); }
+    for (let i = 0, n = q === 3 ? 420 : 120; i < n; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * 92 * (0.8 + 0.2 * Math.sin(a * 3 + q * 2));
+      if (q === 3) leaf(X + (r() * 2.2 - 1.1) * H, Y + (r() * 2.2 - 1.1) * H, a, 22 + r() * 14, 40 + i / n * 45 + r() * 50);
+      else leaf(X + Math.cos(a) * d, Y + Math.sin(a) * d, a + (r() - 0.5) * 1.9, 20 + r() * 15, 85 + i / n * 85 + r() * 75);
+    }
+    x.restore();
+  });
+  x.fillStyle = 'rgb(20,255,0)'; x.fillRect(514, 0, 254, 210); x.lineCap = 'round';
+  for (let i = 0; i < 300; i++) {      // twigs with needles, hanging down, the lower ones first; light on top, dark where the next one covers them
+    const t = 1 - i / 300, X = 514 + r() * 254, Y = t * 440 * (0.72 + 0.28 * r()) - 40, L = 62 + r() * 46, a = (r() - 0.5) * 0.8, v = 70 + r() * 120;
+    x.save(); x.beginPath(); x.rect(514, 0, 254, h); x.clip(); x.translate(X, Y); x.rotate(a);
+    for (const [c, W, o] of [[0.25, 7, 3], [1, 3.4, 0]]) {
+      x.strokeStyle = `rgb(${v * c | 0},255,0)`; x.lineWidth = W; x.beginPath();
+      for (let j = 0; j < 8; j++) for (const e of [-1, 1]) { x.moveTo(0, j / 8 * L + o); x.lineTo(e * (21 - j * 1.8), j / 8 * L + 17 + o); }
+      x.moveTo(0, 0); x.lineTo(0, L + 8); x.stroke();
+    }
+    x.restore();
+  }
+  for (let j = 0; j < 58; j++) for (const e of [-1, 1]) {      // leaflets on both sides of a rib
+    const t = (j + 0.5) / 58, Y = 508 - t * 440, l = 122 * Math.min(1, 0.35 + t * 3.2) * (1 - 0.62 * t ** 2.4) * (0.86 + r() * 0.14), a = 0.62 - 0.36 * t + (r() - 0.5) * 0.1, X = 896 + e * l * Math.cos(a) * 1.02, U = Y - l * Math.sin(a) - 18 * t, v = 95 + r() * 120;
+    x.fillStyle = `rgb(${v | 0},255,0)`; x.beginPath(); x.moveTo(896, Y + 4); x.quadraticCurveTo(896 + e * l * 0.5, Y - l * 0.36 + 3, X, U); x.quadraticCurveTo(896 + e * l * 0.4, Y - l * 0.36 - 4, 896, Y - 4); x.fill();
+  }
+  x.strokeStyle = 'rgb(225,255,0)'; x.lineWidth = 5; x.beginPath(); x.moveTo(896, 511); x.lineTo(896, 40); x.stroke();
+}, 1, 1);
+Object.assign(LEAVES, { colorSpace: THREE.NoColorSpace, channel: 1, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
 // stone facade: 1.2 m x 0.6 m blocks, running bond
 const STONE = canvasTex(256, 256, (x, w, h) => {
   x.fillStyle = '#d9cfbd'; x.fillRect(0, 0, w, h);
@@ -370,6 +431,19 @@ function grain(m, w, h) {
   };
   return m;
 }
+// plain painted things: fine grain, soft stains and faint streaks down their sides, so that large faces do not look like cut card
+function worn(m) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.grainMap = { value: GRAIN };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wAt;').replace('#include <project_vertex>', '#include <project_vertex>\nwAt = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D grainMap; varying vec3 wAt;\nfloat spot(vec2 q) { return texture2D(grainMap, q).g - .5; }')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wN = abs(cross(dFdx(wAt), dFdy(wAt))); bool flat_ = wN.y > max(wN.x, wN.z);
+        vec2 wUv = flat_ ? wAt.xz : wN.x > wN.z ? wAt.zy : wAt.xy;
+        diffuseColor.rgb *= 1. + .32 * spot(wUv * .9) + .4 * spot(wUv * .017) + .6 * spot(wUv * .0027 + .37) + (flat_ ? 0. : .4 * spot(wUv * vec2(.021, .0016)));`);
+  };
+  return m;
+}
 // other outside walls ("style" in a map's props): light grey drawings, tinted with the map's own colour
 const blots = (x, w, h, n, r, a) => { let q = 23; const f = () => (q = (q * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < n; i++) { x.fillStyle = f() < 0.6 ? `rgba(0,0,0,${a * f()})` : `rgba(255,255,255,${a * f()})`; x.beginPath(); x.ellipse(f() * w, f() * h, r * (0.3 + f()), r * (0.2 + f() * 0.6), f() * 3, 0, 7); x.fill(); } };
@@ -408,11 +482,22 @@ const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness:
 const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), COPING = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
-const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true });
+const LINTEL_SIDE = mat(0xb8b2a8), HEADER_TOP = mat(0x77736d), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true }), DECK_SIDE = mat(0x8f9391, { vertexColors: true });
+const LEDGE = mat(0x55524c, { side: THREE.DoubleSide });
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
-for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE, HEADER_TOP]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+// what hangs over a cleaned part of the street wears the picture as it was
+let aloft = null, clean = [], eye = null, near = null;      // eye: where the street picture was taken from
+const encloses = (r, x, y) => { let odd = false; for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd; return odd; };
+const cleaned = (x, y) => aloft && clean.some(r => encloses(r, x, y));
 let leafy = null;                     // tree crowns, with the sheet of their pictures
+const LEAF = mat(0xffffff, { vertexColors: true, roughness: 1, alphaMap: LEAVES, alphaTest: 0.4, side: THREE.DoubleSide });
+// the same picture on leaves. It was painted in the light of the sun, which the scene adds again: most of its tint is taken out
+function leaved(m) {
+  const s = new THREE.Color(({ ...LIGHT, ...M.light }).sun[0]), l = 0.3 * s.r + 0.6 * s.g + 0.1 * s.b, t = new THREE.Color((l / s.r) ** 0.7, (l / s.g) ** 0.7 * 1.06, (l / s.b) ** 0.2);
+  return mat(m.color.clone().multiply(t), { map: m.map, roughness: 1, alphaMap: LEAVES, alphaTest: 0.4, side: THREE.DoubleSide });
+}
 // the walls' own pictures
 function skinMat(skin) {
   const t = tex(skin.texture, [0, 0, 1, 1]);
@@ -427,6 +512,7 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
   FACADE_TOP.color.set(facade_color || '#e6dccb'); if (facade_color) FACADE_TOP.color.lerp(new THREE.Color(1, 1, 1), 0.25);
   WALL_SIDE.color.set(wall_color || '#d6d1c8');
   TERRACE_SIDE.map = bank ? ROCK() : STONE; TERRACE_SIDE.color.set(bank || '#b3a89c');            // what holds raised ground back: rock in this colour, or masonry
+  DECK_SIDE.map = FACADE_SIDE.map;
   WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
   SLAB_SIDE.color.set(facade_color || '#55524c'); if (facade_color) SLAB_SIDE.color.multiplyScalar(0.6);     // floor edges, as a band round the building
   if (band_color) { SLAB_SIDE.color.set(band_color); FACADE_TOP.color.set(band_color); WALL_CAP.color.set(band_color); }
@@ -450,10 +536,10 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.under = []; this.soft = []; this.crown = []; this.leafy = []; this.glass = []; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.spray = []; this.farSpray = []; this.leafySpray = []; this.softSpray = []; this.glass = []; this.fronts = [[], [], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
-  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.pic = it[11]; this.size = [it[3], it[4]]; return this; }
+  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.size = [it[3], it[4]]; return this; }
   place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
   raw(g, col, list = this.solid) {
     if (g.index) g = g.toNonIndexed();
@@ -477,15 +563,52 @@ class Kit {
   }
   // any surface seen from above, with the floor photo laid over it
   skin(g, list = this.photo, near = 1) {     // near < 1: takes the picture from closer to the item's middle
+    if (list === this.photo && aloft && (this.lift > 2.2 && cleaned(this.x, this.y) || near && !(this.x > near[0] && this.x < near[0] + near[2] && this.y > near[1] && this.y < near[1] + near[3]))) list = this.aloft;   // further out: the coarse picture
     g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
-    if (list === this.crown && this.pic) {
+    if ((list === this.crown || list === this.spray) && this.pic) {
       const [l, b, w, h] = this.pic, on = v => 0.5 + THREE.MathUtils.clamp(v * near, -0.49, 0.49);
       for (let i = 0; i < p.count; i++) uv.setXY(i, l + w * on((p.getX(i) - this.x) / this.size[0]), b + h * on((-p.getZ(i) - this.y) / this.size[1]));
-      this.leafy.push(g); return;
+      (list === this.spray ? this.leafySpray : this.leafy).push(g); return;
     }
     for (let i = 0; i < p.count; i++) uv.setXY(i, this.x + (p.getX(i) - this.x) * near, this.y + (-p.getZ(i) - this.y) * near);
     list.push(g);
+  }
+  // a block w x d from y0 up to y0 + h, seen by the camera the street was drawn from (its x, y and height): the roof and the
+  // sides that face it wear what the picture shows of them, the others are plain
+  // Without a colour of its own a house wears the picture of its front on the back as well.
+  seen(col, w, d, y0, h, [X, Y, H, ...own]) {     // own: its part of the sheet of crowns, and what that shows of the ground
+    const s = Math.sin(this.rot), c = Math.cos(this.rot), at = (x, z) => [this.x + x * c + z * s, this.y + x * s - z * c];
+    const low = own.length && this.up - this.lift < -8 ? this.up - this.lift : 0;      // down in a valley: the picture lies there
+    const shot = ([x, y], up) => { const q = (H - low) / (H - up), a = X + (x - X) * q, b = Y + (y - Y) * q; return own.length ? [own[0] + own[2] * Math.min(1, Math.max(0, (a - own[4]) / own[6])), own[1] + own[3] * Math.min(1, Math.max(0, (b - own[5]) / own[7]))] : [a, b]; }, P = [], U = [], Q = [], base = this.up + y0;
+    const quad = (list, pts, from = pts) => { for (const i of [0, 1, 2, 0, 2, 3]) { const [p, up] = pts[i]; list.push(p[0], this.z + up, -p[1]); if (list === P) U.push(...shot(from[i][0], from[i][1])); } };
+    const C = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, b]) => at(a * w / 2, b * d / 2)), shown = C.map((a, i) => { const b = C[(i + 1) % 4]; return (X - a[0]) * (b[1] - a[1]) - (Y - a[1]) * (b[0] - a[0]) > 0; });
+    const roof = C.map(p => [p, base + h]), [fx, fy, fw, fh] = M.ground.far?.rect || [-1e9, -1e9, 2e9, 2e9], [u, v] = shot([this.x, this.y], base + h);
+    quad(own.length || u > fx && u < fx + fw && v > fy && v < fy + fh ? P : Q, roof);
+    C.forEach((a, i) => {
+      const b = C[(i + 1) % 4], j = this.sides ? this.sides[i] : shown[i] ? i : -1, n = j < 0 ? 1 : 10, a1 = C[j], b1 = C[(j + 1) % 4];
+      for (let k = 0; k < n; k++) { const lo = base + h * k / n, hi = base + h * (k + 1) / n; quad(j < 0 ? Q : P, [[a, lo], [b, lo], [b, hi], [a, hi]], j < 0 ? undefined : [[a1, lo], [b1, lo], [b1, hi], [a1, hi]]); }
+    });
+    const mesh = (p, uv) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g; };
+    if (this.up <= 1) houses.push({ ring: C, lo: base, hi: base + h, on: 1, slim: Math.max(w, d) < 5.8 });       // a slim tower hides little: it stays
+    if (P.length) this.front(mesh(P, U), own.length);
+    if (Q.length) { const g = this.own(mesh(Q)), a = new Float32Array(Q.length); for (let i = 0; i < Q.length / 3; i++) col.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.fronts[2].push(g); }
+  }
+  // the house it belongs to: what stands on a roof goes with the one below
+  own(g) {
+    let id = this.up > 1 ? houses.findIndex(o => encloses(o.ring, this.x, this.y)) : houses.length - 1;
+    if (id < 0 && this.up > 1) id = houses.reduce((b, o, i) => { const l = Math.hypot((o.ring[0][0] + o.ring[2][0]) / 2 - this.x, (o.ring[0][1] + o.ring[2][1]) / 2 - this.y); return l < b[0] ? [l, i] : b; }, [1e9, 0])[1];
+    g.setAttribute('house', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); return g;
+  }
+  front(g, own) {
+    const U = g.attributes.uv.array, far = !near || U.some((v, i) => i % 2 ? v < near[1] || v > near[1] + near[3] : v < near[0] || v > near[0] + near[2]), n = g.attributes.normal;
+    for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);      // its light is painted: lit like the ground beside it
+    this.fronts[own ? 3 : far || cleaned(this.x, this.y) ? 1 : 0].push(this.own(g));
+  }
+  wear(g) {
+    const p = g.attributes.position, t = g.attributes.uv, [X, Y, H] = this.pic;
+    for (let i = 0; i < p.count; i++) { const q = H / (H - p.getY(i)); t.setXY(i, X + (p.getX(i) - X) * q, Y + (-p.getZ(i) - Y) * q); }
+    this.front(g);
   }
   // roof slopes: polygons of [x, height, z] in the item's own frame, corners counter-clockwise from above
   slopes(col, quads) {
@@ -493,13 +616,14 @@ class Kit {
     for (const q of quads) for (let i = 1; i < q.length - 1; i++) p.push(...q[0], ...q[i], ...q[i + 1]);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals();
+    if (this.pic) { this.wear(this.place(g)); return; }
     this.raw(g.clone(), col);
     if (!this.plain) this.skin(g.translate(0, 0.01, 0));
   }
   shade(w, d) { this.under.push(this.place(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, 0.015, 0))); }
 }
 const HOLE = new THREE.Color(0x07080a), STEEL = new THREE.Color(0x6d7378);
-const DARK = new THREE.Color(0x24262a), TYRE = new THREE.Color(0x141517), PALE = new THREE.Color(0xcfd3d6);
+const DARK = new THREE.Color(0x24262a), TYRE = new THREE.Color(0x141517), PALE = new THREE.Color(0xcfd3d6), METAL_GREY = new THREE.Color(0x858b90);
 const legs = (k, c, w, d, h, t = 0.05) => { for (const a of [-1, 1]) for (const b of [-1, 1]) k.box(c, a * (w / 2 - t), 0, b * (d / 2 - t), t, h, t); };
 function seat(k, c, w, d) {
   const arm = Math.min(0.2, w * 0.14), back = Math.min(0.26, d * 0.3), n = Math.max(1, Math.round((w - 2 * arm) / 0.85));
@@ -513,35 +637,69 @@ function seat(k, c, w, d) {
     k.box(lite, x, 0.46, -d / 2 + back + 0.05, cw - 0.05, 0.3, 0.1);
   }
 }
-function vehicle(k, c, w, l, van, estate, pickup) {   // estate: long roof down to the tail; pickup: short cab, covered bed
-  const s = l / (van ? 4.6 : 4.3), H = (van ? 2.0 : estate ? 1.6 : 1.4) * s, belt = (van ? 1.05 : 0.8) * s, clear = 0.22 * s;
-  k.box(c, 0, clear, 0, w, belt - clear, l, true);
-  // cabin: glass band, tapered, with a painted roof carrying the photo
-  const z0 = van ? -l * 0.36 : pickup ? -l * 0.32 : estate ? -l * 0.3 : -l * 0.2, z1 = van ? l * 0.49 : pickup ? -l * 0.03 : estate ? l * 0.46 : l * 0.36, g = new THREE.BoxGeometry(w * 0.94, H - belt, z1 - z0), p = g.attributes.position;
-  const tf = van || estate ? 0.12 : 0.24, tb = van ? 0.01 : estate ? 0.07 : 0.16;
-  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setX(i, p.getX(i) * 0.86); p.setZ(i, p.getZ(i) < 0 ? p.getZ(i) + (z1 - z0) * tf : p.getZ(i) - (z1 - z0) * tb); }
-  if (pickup) k.box(c, 0, belt, l * 0.232, w * 0.96, 0.16 * s, l * 0.52, true);
-  g.computeVertexNormals();
-  k.raw(g.translate(0, (H + belt) / 2, (z0 + z1) / 2), van ? c.clone().multiplyScalar(0.85) : DARK);
-  const rl = (z1 - z0) * (1 - tf - tb), rz = z0 + (z1 - z0) * tf + rl / 2;
-  k.box(c, 0, H, rz, w * 0.82, 0.05, rl, true);
-  if (van) {   // windscreen lies on the sloped front, side windows on the flanks
-    const run = (z1 - z0) * tf, up = H - belt;
-    k.raw(new THREE.BoxGeometry(w * 0.8, Math.hypot(run, up) * 0.72, 0.04).rotateX(Math.atan2(run, up)).translate(0, belt + up * 0.52, z0 + run * 0.52 - 0.01), DARK);
-    for (const a of [-1, 1]) k.raw(new THREE.BoxGeometry(0.04, up * 0.5, l * 0.14).rotateZ(a * Math.atan2(w * 0.066, up)).translate(a * w * 0.441, belt + up * 0.5, z0 + run + l * 0.09), DARK);
+function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: long roof down to the tail; pickup: short cab, covered bed; swat: a van with a bonnet; police: light bar, red on the left (1) or right (2)
+  const s = l / (van ? 4.6 : 4.3), H = (van ? 2.0 : estate ? 1.6 : 1.42) * s, belt = (van ? 1.05 : 0.82) * s, clear = 0.22 * s;
+  // along the length, 0 = nose: foot and top of the windscreen, end of the roof, foot of the rear window. The glass wears its own picture
+  const [a, b, e, f] = swat ? [0.24, 0.33, 0.98, 0.99] : van ? [0.12, 0.23, 0.98, 0.99] : pickup ? [0.2, 0.3, 0.46, 0.49] : estate ? [0.27, 0.42, 0.88, 0.97] : [0.25, 0.42, 0.77, 0.91];
+  const z = t => (t - 0.5) * l, W0 = w * 0.47, W1 = w * 0.4, roof = van ? H : H + 0.03;
+  // body: bonnet and tail a little lower than the belt, corners drawn in
+  const hull = new THREE.Shape(), rw = w / 2, rc = Math.min(0.16 * s, rw * 0.4);
+  hull.moveTo(-rw + rc * 1.5, -l / 2); hull.lineTo(rw - rc * 1.5, -l / 2); hull.quadraticCurveTo(rw, -l / 2, rw, -l / 2 + rc * 2); hull.lineTo(rw, l / 2 - rc); hull.quadraticCurveTo(rw, l / 2, rw - rc, l / 2); hull.lineTo(-rw + rc, l / 2); hull.quadraticCurveTo(-rw, l / 2, -rw, l / 2 - rc); hull.lineTo(-rw, -l / 2 + rc * 2); hull.quadraticCurveTo(-rw, -l / 2, -rw + rc * 1.5, -l / 2);
+  const dip = (x, y, zz) => { const t = zz / l + 0.5; return y > belt - 0.01 ? y - (t < a ? (a - t) * 0.5 : t > f && !pickup ? (t - f) * 0.5 : 0) * s : y; };
+  const g = new THREE.ExtrudeGeometry(hull, { depth: belt - clear, bevelEnabled: false, curveSegments: 3 }).rotateX(Math.PI / 2).translate(0, belt, 0), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, dip(p.getX(i), p.getY(i), p.getZ(i)));
+  g.clearGroups(); g.computeVertexNormals(); k.raw(g, c);
+  const quad = (q, col, list) => {
+    const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(), 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); m.computeVertexNormals();
+    if (list) k.skin(m); else k.raw(m, col);
+  };
+  const strip = (t0, t1, y0, y1, x0, x1, col) => {        // across the car, sloping from t0 to t1
+    const q = [[-x0, y0, z(t0)], [-x1, y1, z(t1)], [x1, y1, z(t1)], [x0, y0, z(t0)]];
+    quad(q, col, !k.plain);
+  };
+  const lid = belt + 0.006, wb = rw - rc * 0.5, Yd = t => dip(0, lid, z(t));
+  strip(0.03, a, Yd(0.03), Yd(a), wb * 0.9, wb, c); strip(a, f, lid, lid, wb, wb, c);
+  if (f < 0.95) strip(f, 0.985, Yd(f), Yd(0.985), wb, wb * 0.97, c);
+  if (pickup) k.box(c, 0, belt, z(0.745), w * 0.98, 0.1 * s, l * 0.488, true);
+  strip(a, b, belt, roof, W0, W1, DARK); strip(b, e, roof, roof, W1, W1, c); strip(e, f, roof, belt, W1, W0, van ? c : DARK);
+  for (const m of [-1, 1]) {
+    const q = [[m * W0, belt, z(a)], [m * W0, belt, z(f)], [m * W1, roof, z(e)], [m * W1, roof, z(b)]];
+    quad(m < 0 ? q : q.reverse(), van ? c.clone().multiplyScalar(0.85) : DARK);
+    if (van) { const u = (roof - belt), at = (t, v) => [m * (W0 + (W1 - W0) * v + 0.012), belt + u * v, z(t)], g2 = [at(b * 0.92, 0.15), at(b + 0.15, 0.15), at(b + 0.15, 0.8), at(b + 0.015, 0.8)]; quad(m < 0 ? g2 : g2.reverse(), DARK); }
+    else for (const t of pickup ? [] : estate ? [0.55, 0.76] : [0.58]) {   // door posts
+      const g2 = [[m * (W0 + 0.012), belt, z(t - 0.012)], [m * (W0 + 0.012), belt, z(t + 0.012)], [m * (W1 + 0.012), roof, z(t + 0.012)], [m * (W1 + 0.012), roof, z(t - 0.012)]];
+      quad(m < 0 ? g2 : g2.reverse(), c);
+    }
+    k.box(c, m * (rw + 0.05), belt + 0.02, z(a + 0.05), 0.12, 0.11 * s, 0.16);      // mirrors
   }
-  for (const a of [-1, 1]) for (const b of [-0.31, 0.31]) {
-    const t = new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.08), 0.31 * s, b * l);
-    k.raw(t, TYRE);
+  for (const m of [-1, 1]) for (const t of [-0.31, 0.31]) k.raw(new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(m * (w / 2 - 0.08), 0.31 * s, t * l), TYRE);
+  if (police) {
+    const t = van ? b + 0.07 : 0.52, side = police === 2 ? -1 : 1; k.box(DARK, 0, roof, z(t), w * 0.68, 0.05, 0.24);
+    k.box(new THREE.Color(0xd8231c), -side * w * 0.19, roof + 0.05, z(t), w * 0.28, 0.1, 0.2); k.box(new THREE.Color(0x1f6fd8), side * w * 0.19, roof + 0.05, z(t), w * 0.28, 0.1, 0.2);
   }
-  for (const a of [-1, 1]) {
-    k.box(PALE, a * w * 0.36, belt - 0.24 * s, -l / 2 - 0.01, w * 0.18, 0.12 * s, 0.05);
-    k.box(new THREE.Color(0xa01b16), a * w * 0.38, belt - 0.24 * s, l / 2 + 0.01, w * 0.14, 0.12 * s, 0.05);
+  const front = dip(0, belt, -l / 2), rear = dip(0, belt, l / 2);
+  for (const m of [-1, 1]) {
+    k.box(PALE, m * w * 0.3, front - 0.24 * s, -l / 2 + 0.01, w * 0.2, 0.12 * s, 0.05);
+    k.box(new THREE.Color(0xa01b16), m * w * 0.36, rear - 0.24 * s, l / 2 - 0.01, w * 0.16, 0.12 * s, 0.05);
   }
+  k.box(DARK, 0, clear, -l / 2 + 0.02, w * 0.72, 0.16 * s, 0.05); k.box(DARK, 0, clear, l / 2 - 0.02, w * 0.72, 0.14 * s, 0.05);
+}
+// a skin over rings [z, middle y, half width, half height] with rounded corners; a0 to a1: only that part of the way round (0 = right, .25 = top)
+function loft(rings, n = 20, a0 = 0, a1 = 1, r = 1) {
+  const v = [], uv = [], ix = [], m = n + 1;
+  for (const [z, y, w, h] of rings) for (let i = 0; i <= n; i++) {
+    const a = (a0 + (a1 - a0) * i / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), e = 0.8;
+    v.push(Math.sign(c) * Math.abs(c) ** e * w * r, y + Math.sign(s) * Math.abs(s) ** e * h * r, z); uv.push(0, 0);
+  }
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < n; i++) { const q = j * m + i; ix.push(q, q + m, q + 1, q + 1, q + m, q + m + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+  if (a0 === 0 && a1 === 1) { const N = g.attributes.normal; for (let j = 0; j < rings.length; j++) { const p = j * m, q = p + n, t = new THREE.Vector3(N.getX(p) + N.getX(q), N.getY(p) + N.getY(q), N.getZ(p) + N.getZ(q)).normalize(); N.setXYZ(p, t.x, t.y, t.z); N.setXYZ(q, t.x, t.y, t.z); } }
+  return g.toNonIndexed();
 }
 const foliage = c => c.clone().multiplyScalar(0.65 + rnd() * 0.6);
 // a tree's crown: clumps that wear the picture seen from above, or the item's own colour
-const clump = (k, g, c, near) => k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, k.crown, near);
+const beyond = k => near && k.wild && (k.x < near[0] || k.x > near[0] + near[2] || k.y < near[1] || k.y > near[1] + near[3]);   // off the detailed picture
+const clump = (k, g, c, tight) => k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, beyond(k) && !k.pic ? k.far : k.crown, tight);
 // one of them: a ragged ball, lit as part of the whole crown (mid, height of its middle) and not face by face
 function tuft(r, x, y, z, mid, flat = 0.75) {
   const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position, n = g.attributes.normal, s = rnd() * 9, v = new THREE.Vector3(), o = new THREE.Vector3();
@@ -555,8 +713,44 @@ function tuft(r, x, y, z, mid, flat = 0.75) {
   }
   return g;
 }
+// what is behind the sprays: a tuft under the patch of close leaves, each face with a piece of it
+function close(g) {
+  const p = g.attributes.position, T = new Float32Array(p.count * 2), [A, B, C] = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    A.fromBufferAttribute(p, i); B.fromBufferAttribute(p, i + 1).sub(A); C.fromBufferAttribute(p, i + 2).sub(A);
+    const b = B.length(), x = C.dot(B) / b, y = Math.sqrt(Math.max(0, C.lengthSq() - x * x)), q = Math.min(0.4, 0.44 / Math.max(b, x, y)), u = 0.52 + rnd() * (0.46 - q * Math.max(b, x)), v = 0.02 + rnd() * (0.46 - q * y), S = 1 / 2;      // the other half of the sheet is the bough and the frond
+    T.set([u * S, v, (u + b * q) * S, v, (u + Math.max(0, x) * q) * S, v + y * q], i * 2);
+  }
+  g.setAttribute('uv1', new THREE.BufferAttribute(T, 2)); return g;
+}
+const leafage = (k, g, c, tight) => k.plain || !k.spray ? k.raw(g, foliage(c), k.softSpray) : k.skin(g, beyond(k) && !k.pic ? k.farSpray : k.spray, tight);
+const core = (k, g, c) => leafage(k, close(g), c, 0.8);
+// n sprays of leaves; at() gives each its place and which way it looks. A spray has one colour: the picture's at its place, or a shade of c
+function sprays(k, c, n, at, size) {
+  const P = [], N = [], T = [], o = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const [x, y, z, nx, ny, nz] = at(), L = size * (0.36 + rnd() * 0.24), l = Math.hypot(nx, ny, nz) || 1, U = [nx / l, ny / l, nz / l], q = Math.floor(rnd() * 3), u = q === 1 ? 0.5 : 0, v = q === 2 ? 0 : 0.5;
+    o.set(U[0] + (rnd() - 0.5) * 1.8, U[1] + (rnd() - 0.5) * 1.8, U[2] + (rnd() - 0.5) * 1.8).normalize();
+    t.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).cross(o).normalize(); b.crossVectors(o, t);
+    for (const [e, f] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+      P.push(x + (t.x * e + b.x * f) * L, y + (t.y * e + b.y * f) * L, z + (t.z * e + b.z * f) * L); T.push((u + 0.25 + e * 0.245) / 2, v + 0.25 + f * 0.245);
+      N.push(U[0] + o.x * 0.2, U[1] + o.y * 0.2, U[2] + o.z * 0.2);
+    }
+  }
+  if (!P.length) return;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals(); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
+  if (k.plain || !k.spray) {
+    k.raw(g, c, k.softSpray); const a = g.attributes.color;
+    for (let i = 0; i < a.count; i += 6) { const m = 0.75 + rnd() * 0.6; for (let j = i; j < i + 6; j++) a.setXYZ(j, a.getX(j) * m, a.getY(j) * m, a.getZ(j) * m); }
+    return;
+  }
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(T.length), 2)); k.skin(g, beyond(k) && !k.pic ? k.farSpray : k.spray, 0.9);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i += 6) { const u = (uv.getX(i) + uv.getX(i + 2)) / 2, v = (uv.getY(i) + uv.getY(i + 2)) / 2; for (let j = 0; j < 6; j++) uv.setXY(i + j, u, v); }
+}
+const foliageOn = (k, c, n, at, size = 1) => sprays(k, c, Math.max(10, n / 7), at, 0.46 * size);
 // n single leaves; at() gives each its place and which way it looks. A leaf has one colour: the picture's at its place, or a shade of c
-function foliageOn(k, c, n, at, size = 1) {
+function leavesOn(k, c, n, at, size = 1) {
   const P = [[], [], []], N = [[], [], []], o = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     const [x, y, z, nx, ny, nz] = at(), L = size * (0.06 + rnd() * 0.08), part = k.plain ? i % 3 : 0;
@@ -576,9 +770,10 @@ function foliageOn(k, c, n, at, size = 1) {
   });
 }
 const EAVE = 0.18;      // roof thickness at the edges
-const roofBase = (k, c, w, d, h) => k.box(c.clone().multiplyScalar(0.8), 0, 0, 0, w, Math.min(EAVE, h), d);
+const roofBase = (k, c, w, d, h) => k.pic || k.box(c.clone().multiplyScalar(0.8), 0, 0, 0, w, Math.min(EAVE, h), d);
 const BUILD = {
   // roofs, h high at the ridge. gable: ridge along the depth, hip: along the longer side, shed: high at the back
+  house(k, c, w, d, h = 6) { if (k.pic || eye) k.seen(c, w, d, 0, h, k.pic || eye); else k.box(c, 0, 0, 0, w, h, d, true); },
   gable(k, c, w, d, h = w * 0.3) {
     const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
     k.slopes(c, [[[-a, e, -b], [-a, e, b], [0, h, b], [0, h, -b]], [[a, e, b], [a, e, -b], [0, h, -b], [0, h, b]]]);
@@ -593,6 +788,12 @@ const BUILD = {
     const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
     k.slopes(c, [[[-a, e, b], [a, e, b], [a, h, -b], [-a, h, -b]]]);
     const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[a, e, -b], [-a, e, -b], [-a, h, -b], [a, h, -b]], [[-a, e, -b], [-a, e, b], [-a, h, -b]], [[a, e, b], [a, e, -b], [a, h, -b]]]); k.plain = p;
+  },
+  // where two sheds meet at a corner of the house: highest at the bottom right
+  corner(k, c, w, d, h = 1) {
+    const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
+    k.slopes(c, [[[-a, e, -b], [-a, e, b], [a, h, b]], [[-a, e, -b], [a, h, b], [a, e, -b]]]);
+    const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[-a, e, b], [a, e, b], [a, h, b]], [[a, e, b], [a, e, -b], [a, h, b]]]); k.plain = p;
   },
   // roof lantern: a closed box at the back, glass sloping down from it to a kerb (higher on the small ones)
   lantern(k, c, w, d, h = 2) {
@@ -690,6 +891,39 @@ const BUILD = {
       for (const b of [-0.85, 0.25]) k.raw(new THREE.BoxGeometry(0.04, Math.hypot(0.6, 0.42) * s, 0.05).rotateZ(a * 0.61).translate(a * 0.62 * s, 0.32 * s, b * s), STEEL);
     }
   },
+  // aircraft with tilting rotors, in three pieces: its body (nose at the top, w across the cabin), the wing (front edge at the top), an engine pod with the hub on it
+  airframe(k, c, w, l, h = 2) {
+    const R = [[0, .62, .03, .03], [.008, .62, .2, .16], [.025, .6, .32, .27], [.055, .58, .42, .38], [.1, .55, .48, .46], [.16, .52, .5, .5], [.32, .52, .5, .5], [.4, .6, .5, .58], [.52, .62, .5, .56], [.62, .68, .47, .49], [.74, .78, .38, .38], [.86, .9, .28, .28], [.97, .98, .22, .22], [1, 1, .1, .1]].map(([t, y, a, b]) => [(t - .5) * l, y * h, a * w, b * h]);
+    k.raw(loft(R, 24), c);
+    const at = t => { const z = (t - .5) * l, j = Math.max(1, R.findIndex(r => r[0] >= z)), u = (z - R[j - 1][0]) / (R[j][0] - R[j - 1][0]); return R[j].map((v, i) => R[j - 1][i] + (v - R[j - 1][i]) * u); }, pane = k.plain && w > 1.2 ? new THREE.Color(0x5a2a2a) : DARK;
+    for (const [a, b] of [[.13, .235], [.265, .37], [.03, .105], [.395, .47]]) k.raw(loft([.05, .065, .08, .095, .11].map(at), 6, a, b, 1.012), pane);      // cockpit panes
+    for (const a of [-1, 1]) k.raw(loft([[-.02, .3, .02, .03], [.0, .3, .1, .14], [.05, .3, .15, .2], [.13, .3, .15, .2], [.2, .31, .08, .13], [.23, .32, .02, .03]].map(([t, y, p, q]) => [t * l, y * h, p * w, q * h]), 14).translate(a * w * .52, 0, 0), c);
+  },
+  wing(k, c, w, d, h = 0.35) {
+    const g = loft([[-.5, .58, 0], [-.45, .62, 0], [-.12, .94, -.02], [0, 1, -.02], [.12, .94, -.02], [.45, .62, 0], [.5, .58, 0]].map(([t, q]) => [t * w, h / 2, q * d / 2, h / 2]), 16).rotateY(Math.PI / 2);
+    k.raw(g, c); for (const a of [-1, 1]) k.box(c.clone().multiplyScalar(.8), a * w * .27, h * .1, d * .34, w * .3, h * .5, d * .16);     // flaps
+  },
+  pod(k, c, w, d, h = 2.3) { k.raw(new THREE.LatheGeometry([[0, 0], [.55, 0], [.78, .12], [.98, .4], [1, .62], [.9, .82], [.62, .93], [.36, .97], [.34, 1.1], [.2, 1.18], [0, 1.2]].map(([r, y]) => new THREE.Vector2(r * w / 2, y * h)), 20).scale(1, 1, d / w), c); },
+  // shipping container with corrugated steel sides between posts and rails, w x d
+  container(k, c, w, d, h = 2.6) {
+    const dim = c.clone().multiplyScalar(0.72), t = .1, wave = (n, len, up, put) => {     // n folds along len, up high; put(a, depth, b) places a point
+      const P = [], N = 4 * n, D = i => (i % 4 === 1 || i % 4 === 2 ? .045 : 0);
+      for (let i = 0; i < N; i++) { const a = len * ((i + .5 * (i % 2)) / N - .5), b = len * ((i + 1 + .5 * ((i + 1) % 2)) / N - .5), A = D(i), B = D(i + 1); for (const [p, q, y] of [[a, A, 0], [b, B, 0], [b, B, up], [a, A, 0], [b, B, up], [a, A, up]]) P.push(...put(p, q, y)); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.computeVertexNormals(); k.raw(g, c);
+    };
+    const nd = Math.max(3, Math.round(d / .3)), nw = Math.max(3, Math.round(w / .3)), H = h - 2 * t;
+    for (const a of [-1, 1]) {
+      wave(nd, d - 2 * t, H, (p, q, y) => [a * (w / 2 - q), t + y, -a * p]); wave(nw, w - 2 * t, H, (p, q, y) => [a * p, t + y, a * (d / 2 - q)]);
+      for (const b of [-1, 1]) k.box(dim, a * (w - t) / 2, 0, b * (d - t) / 2, t, h, t);
+      for (const y of [0, h - t]) { k.box(dim, a * (w - t) / 2, y, 0, t, t, d); k.box(dim, 0, y, a * (d - t) / 2, w, t, t); }
+    }
+    wave(nd, d - 2 * t, w - 2 * t, (p, q, x) => [x - w / 2 + t, h - .02 - q, p]);
+  },
+  cart(k, c, w, l) {   // hand trolley: a tray on castors, its load on top, a bent tube to push it by at the back
+    k.box(c, 0, 0.16, 0, w, 0.05, l); k.box(c, 0, 0.21, 0, w - 0.08, 0.24, l - 0.08, true);
+    for (const a of [-1, 1]) { k.box(c, a * (w / 2 - 0.02), 0.21, 0, 0.04, 0.3, l); k.box(c, 0, 0.21, a * (l / 2 - 0.02), w, 0.3, 0.04); k.box(STEEL, a * (w / 2 - 0.05), 0.2, -l / 2 - 0.05, 0.035, 0.75, 0.035); for (const b of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 12).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.08), 0.08, b * (l / 2 - 0.12)), TYRE); }
+    k.box(STEEL, 0, 0.93, -l / 2 - 0.05, w - 0.065, 0.035, 0.035);
+  },
   trailer(k, c, w, l, h = 0.95) {   // flat cart with boards round it; the drawbar sticks out at the top
     k.box(c, 0, 0.5, 0, w, 0.08, l, true);
     for (const a of [-1, 1]) { k.box(c, a * (w / 2 - 0.02), 0.58, 0, 0.04, h - 0.58, l); k.box(c, 0, 0.58, a * (l / 2 - 0.02), w, h - 0.58, 0.04); k.raw(new THREE.CylinderGeometry(0.3, 0.3, 0.12, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 + 0.05), 0.3, l * 0.08), TYRE); }
@@ -726,7 +960,40 @@ const BUILD = {
       k.raw(g, c.clone().multiplyScalar(0.72 + part * 0.3), k.soft);
     }
   },
-  dome(k, c, w, d, h = Math.min(w, d) / 2) { k.raw(new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w, h * 2, d), c); },
+  dome(k, c, w, d, h = Math.min(w, d) / 2) {
+    if (k.wild && k.plain && h > 1.5 * Math.max(w, d)) {      // much taller than wide, outside: a cypress
+      const a = t => Math.sin(Math.PI * Math.min(1, 0.12 + 0.88 * t) ** 0.62) ** 0.75;      // how wide it is at which part of its height
+      const g = new THREE.CylinderGeometry(0.02, 0.5, 1, 9, 7, true).toNonIndexed(), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), t = p.getY(i) + 0.5, r = Math.hypot(x, z) || 1, q = a(t) * 0.36; p.setXYZ(i, x / r * q * w, t * h * 0.95, z / r * q * d); }
+      g.computeVertexNormals(); core(k, g, c.clone().multiplyScalar(0.8));
+      return sprays(k, c, 14 + 30 * h * Math.max(w, d), () => { const t = rnd() ** 1.15, b = rnd() * 6.283, q = a(t) * (0.36 + rnd() * 0.1); return [Math.cos(b) * q * w, 0.1 + t * h * 0.94, Math.sin(b) * q * d, Math.cos(b), 0.35, Math.sin(b)]; }, 0.3 + 0.25 * Math.max(w, d));
+    }
+    const g = e => new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w + e, h * 2 + e, d + e);
+    k.raw(g(0), c); if (!k.plain) k.skin(g(0.015).toNonIndexed(), k.photo, 0.97);
+  },
+  heap(k, c, w, d, h = 0.09) {   // clothes, rags, sheets: a low soft mound under the floor picture, running out to nothing
+    const n = 14, bump = Array.from({ length: 6 }, () => [rnd() * 1.3 - 0.65, rnd() * 1.3 - 0.65, 0.3 + rnd() * 0.3, 0.55 + rnd() * 0.45]);
+    const g = new THREE.PlaneGeometry(w, d, n, n).rotateX(-Math.PI / 2), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i) / w * 2, v = p.getZ(i) / d * 2, e = Math.min(1, Math.hypot(u, v)), m = bump.reduce((q, b) => Math.max(q, b[3] * Math.exp(-((u - b[0]) ** 2 + (v - b[1]) ** 2) / (b[2] * b[2]))), 0);
+      p.setY(i, e >= 1 ? -0.03 : 0.006 + h * Math.min(1, (1 - e) * 1.7) * (0.3 + 0.7 * m) * (0.85 + rnd() * 0.3));
+    }
+    g.computeVertexNormals(); k.plain ? k.raw(g, c, k.soft) : k.skin(g.toNonIndexed(), k.photo);
+  },
+  horn(k, c, w, l) {   // loudspeaker lying down, its mouth at the top
+    k.raw(new THREE.CylinderGeometry(w / 2, w * 0.17, l * 0.7, 20).rotateX(-Math.PI / 2).translate(0, w / 2, -l * 0.15), c);
+    k.raw(new THREE.CylinderGeometry(w * 0.24, w * 0.24, l * 0.3, 16).rotateX(Math.PI / 2).translate(0, w / 2, l * 0.35), c);
+    k.raw(new THREE.CylinderGeometry(w * 0.4, w * 0.4, 0.02, 20).rotateX(Math.PI / 2).translate(0, w / 2, -l * 0.5), DARK);
+  },
+  smoke(k, c, w, l, h = 6) {   // a column rising from the bottom end to the top one, widening and thinning out
+    const C = Math.cos(k.rot), S = Math.sin(k.rot);
+    for (let i = 0; i < 150; i++) {
+      const t = Math.pow((i + rnd()) / 150, 0.75), a = rnd() * 6.283, o = Math.sqrt(rnd()) * w * (0.05 + 0.36 * t);
+      const X = Math.cos(a) * o, Z = l * (0.5 - t) + Math.sin(a) * o;
+      k.smoke.push([X * C + Z * S + k.x, k.z + k.up + 0.4 + h * t + Math.sin(a * 3) * o * 0.4, Z * C - X * S - k.y, t, 0.66 + rnd() * 0.34 - 0.2 * (1 - Math.min(1, t * 5))]);
+    }
+  },
+  ball(k, c, w, d, h = w) { k.raw(new THREE.SphereGeometry(0.5, 20, 14).scale(w, h, d).translate(0, h / 2, 0), c, k.soft); },
   drum(k, c, w, d, h = 1) { k.raw(new THREE.CylinderGeometry(0.5, 0.5, 1, 28).scale(w, h, d).translate(0, h / 2, 0), c); },
   desk(k, c, w, d) {
     const d2 = c.clone().multiplyScalar(0.62), x = w >= d;
@@ -735,35 +1002,44 @@ const BUILD = {
     for (const s of [-1, 1]) x ? k.box(d2, s * (w / 2 - 0.04), 0, 0, 0.05, 0.71, d - 0.08) : k.box(d2, 0, 0, s * (d / 2 - 0.04), w - 0.08, 0.71, 0.05);
     if (Math.max(w, d) > 1.2) x ? k.box(d2, w / 2 - 0.28, 0.12, 0, 0.42, 0.58, d - 0.12) : k.box(d2, 0, 0.12, d / 2 - 0.28, w - 0.12, 0.58, 0.42);
   },
-  table(k, c, w, d) {
-    k.shade(w, d); k.box(c, 0, 0.7, 0, w, 0.06, d, true);
-    k.box(c.clone().multiplyScalar(0.7), 0, 0.62, 0, w - 0.16, 0.08, d - 0.16); legs(k, DARK, w - 0.08, d - 0.08, 0.7, 0.07);
+  table(k, c, w, d, h = 0.76) {
+    k.shade(w, d); k.box(c, 0, h - 0.06, 0, w, 0.06, d, true);
+    k.box(c.clone().multiplyScalar(0.7), 0, h - 0.14, 0, w - 0.16, 0.08, d - 0.16); legs(k, DARK, w - 0.08, d - 0.08, h - 0.06, 0.07);
   },
   round(k, c, w) { k.shade(w * 0.8, w * 0.8); k.cyl(c, 0, 0.7, 0, w / 2, w / 2, 0.05, 24, true); k.cyl(DARK, 0, 0, 0, 0.05, 0.05, 0.7, 8); k.cyl(DARK, 0, 0, 0, w * 0.28, w * 0.24, 0.04); },
   sofa: seat, armchair: seat,
   chair(k, c, w, d) {
     k.box(c, 0, 0.42, 0, w, 0.07, d); k.box(c, 0, 0.49, -d / 2 + 0.03, w, 0.42, 0.06); legs(k, DARK, w, d, 0.42, 0.04);
   },
-  stool(k, c, w, d) { k.box(c, 0, 0.08, 0, w, 0.36, d, true); legs(k, DARK, w, d, 0.08, 0.06); },
-  cabinet(k, c, w, d) {
+  tub(k, c, w, d) {   // chair with a round seat and a curved back
+    const a = Math.min(w, d) / 2, o = new THREE.Shape(), at = (r, t) => [Math.cos(t) * r * w / 2 / a, Math.sin(t) * r * d / 2 / a], ring = [];
+    for (let i = 0; i <= 12; i++) ring.push(at(a, 0.1 + i / 12 * (Math.PI - 0.2)));
+    for (let i = 12; i >= 0; i--) ring.push(at(a - 0.035, 0.1 + i / 12 * (Math.PI - 0.2)));
+    ring.forEach((q, i) => i ? o.lineTo(...q) : o.moveTo(...q));
+    k.raw(new THREE.ExtrudeGeometry(o, { depth: 0.36, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, 0.44, 0), c);
+    k.cyl(c, 0, 0.4, 0.01, a * 0.9, a * 0.93, 0.07, 20, true); legs(k, DARK, w * 0.72, d * 0.72, 0.4, 0.035);
+  },
+  stool(k, c, w, d, h = 0.44) { k.box(c, 0, 0.08, 0, w, h - 0.08, d, true); legs(k, DARK, w, d, 0.08, 0.06); },
+  cabinet(k, c, w, d, h = 0.9) {
     const side = c.clone().multiplyScalar(0.8), dk = c.clone().multiplyScalar(0.4), x = w >= d, L = Math.max(w, d), n = Math.max(1, Math.round(L / 0.7));
-    k.box(dk, 0, 0, 0, w - 0.06, 0.08, d - 0.06); k.box(side, 0, 0.08, 0, w, 0.78, d); k.box(c, 0, 0.86, 0, w + 0.03, 0.04, d + 0.03, true);
-    for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, 0.7, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, 0.7, 0.02); }
+    k.box(dk, 0, 0, 0, w - 0.06, 0.08, d - 0.06); k.box(side, 0, 0.08, 0, w, h - 0.12, d); k.box(c, 0, h - 0.04, 0, w + 0.03, 0.04, d + 0.03, true);
+    for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, h - 0.2, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, h - 0.2, 0.02); }
+    for (let i = 0; i < n; i++) { const p = -L / 2 + L * (i + (i % 2 ? 0.14 : n > 1 ? 0.86 : 0.8)) / n; x ? k.box(METAL_GREY, p, h - 0.3, 0, 0.018, 0.13, d + 0.05) : k.box(METAL_GREY, 0, h - 0.3, p, w + 0.05, 0.13, 0.018); }   // handles
   },
   counter(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.06, 0.98, d - 0.06); k.box(c, 0, 0.98, 0, w, 0.06, d, true); },
-  shelf(k, c, w, d) {
-    const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), f = c.clone().multiplyScalar(0.75), n = Math.max(1, Math.round(L / 1.1));
+  shelf(k, c, w, d, H = 1.99) {
+    const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), f = c.clone().multiplyScalar(0.75), n = Math.max(1, Math.round(L / 1.1)), m = Math.max(2, Math.round((H - 0.07) / 0.48)), e = (H - 0.07) / m;
     const b = (col, along, y, len, h, dep) => x ? k.box(col, along, y, 0, len, h, dep) : k.box(col, 0, y, along, dep, h, len);
-    for (let i = 0; i <= n; i++) b(f, -L / 2 + 0.02 + (L - 0.04) * i / n, 0, 0.04, 1.95, D);
-    for (let s = 0; s < 4; s++) {
-      b(f, 0, 0.1 + s * 0.48, L, 0.035, D);
+    for (let i = 0; i <= n; i++) b(f, -L / 2 + 0.02 + (L - 0.04) * i / n, 0, 0.04, H - 0.04, D);
+    for (let s = 0; s < m; s++) {
+      b(f, 0, 0.1 + s * e, L, 0.035, D);
       for (let p = -L / 2 + 0.08; p < L / 2 - 0.25;) {
         const len = 0.16 + rnd() * 0.3, h = 0.16 + rnd() * 0.22;
-        if (rnd() > 0.22 && p + len < L / 2 - 0.05) b(c.clone().offsetHSL((rnd() - 0.5) * 0.05, 0, (rnd() - 0.4) * 0.16), p + len / 2, 0.135 + s * 0.48, len, h, D * 0.8);
+        if (rnd() > 0.22 && p + len < L / 2 - 0.05) b(c.clone().offsetHSL((rnd() - 0.5) * 0.05, 0, (rnd() - 0.4) * 0.16), p + len / 2, 0.135 + s * e, len, h, D * 0.8);
         p += len + 0.03;
       }
     }
-    x ? k.box(c, 0, 1.95, 0, L, 0.04, D, true) : k.box(c, 0, 1.95, 0, D, 0.04, L, true);
+    x ? k.box(c, 0, H - 0.04, 0, L, 0.04, D, true) : k.box(c, 0, H - 0.04, 0, D, 0.04, L, true);
   },
   rack(k, c, w, d) {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(1, Math.round(L / 0.75)), a = new THREE.Color(0x3f8fd8), g = new THREE.Color(0x3fbf6a);
@@ -779,67 +1055,90 @@ const BUILD = {
     k.box(c, 0, 0, 0, w, 1.9, d, true);
     for (let i = 0; i < n; i++) { const p = -w / 2 + w * (i + 0.5) / n; k.box(dk, p + w / n / 2, 0.05, 0, 0.015, 1.8, d + 0.015); for (let v = 0; v < 3; v++) k.box(dk, p, 1.55 + v * 0.07, 0, w / n * 0.5, 0.02, d + 0.015); }
   },
-  crate(k, c, w, d) { k.box(c, 0, 0, 0, w, 0.55, d, true); const e = c.clone().multiplyScalar(0.6); for (const y of [0, 0.49]) k.box(e, 0, y, 0, w + 0.025, 0.05, d + 0.025); },
+  crate(k, c, w, d, h = 0.55) { k.box(c, 0, 0, 0, w, h, d, true); const e = c.clone().multiplyScalar(0.6); for (const y of h > 0.8 ? [0, h / 2 - 0.025, h - 0.06] : [0, h - 0.06]) k.box(e, 0, y, 0, w + 0.025, 0.05, d + 0.025); },
   pallet(k, c, w, d) { for (let i = 0; i < 5; i++) k.box(c, 0, 0.1, -d / 2 + d * (i + 0.5) / 5, w, 0.03, d / 5 - 0.04, true); for (const s of [-1, 0, 1]) k.box(c.clone().multiplyScalar(0.6), s * (w / 2 - 0.05), 0, 0, 0.08, 0.1, d); },
-  partition(k, c, w, d) { k.box(new THREE.Color(0x6f767c), 0, 0, 0, w, 1.35, d); k.box(DARK, 0, 1.35, 0, w + 0.02, 0.03, d + 0.02); },
-  plant(k, c, w, d) {
+  partition(k, c, w, d, h = 1.38) { const own = k.plain; k.box(own ? c : new THREE.Color(0x6f767c), 0, 0, 0, w, h - 0.03, d); k.box(own ? c : DARK, 0, h - 0.03, 0, w + 0.02, 0.03, d + 0.02); },
+  plant(k, c, w, d, tall) {   // `tall`: with its leaves
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(2, Math.round(L / (D * 0.32)));
-    k.box(new THREE.Color(0x6b6459), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
-    const h = Math.min(0.62, D * 0.7);
-    foliageOn(k, c, Math.min(900, Math.max(80, w * d * 360)), () => {
-      const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = 0.4 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
+    const h = tall ? Math.min(0.62, tall * 0.55) : Math.min(0.62, D * 0.7), box = tall ? tall - h : 0.42;
+    k.box(new THREE.Color(0x6b6459).lerp(c, 0.6).multiplyScalar(0.85), 0, 0, 0, w, box, d); k.box(new THREE.Color(0x2c241b), 0, box, 0, w - 0.08, 0.01, d - 0.08);
+    foliageOn(k, c, Math.min(1000, Math.max(150, w * d * 460)), () => {
+      const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = box - 0.02 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
       return [x ? u * L : v * D, y, x ? v * D : u * L, x ? 0 : v * 2, 0.8, x ? v * 2 : 0];
     }, Math.min(1, 0.4 + D * 0.7));
-    k.box(c.clone().multiplyScalar(0.33), 0, 0.42, 0, x ? L * 0.94 : D * 0.74, h * 0.55, x ? D * 0.74 : L * 0.94);
+    for (let i = 0, m = Math.max(1, Math.round(L / D)), e = L / m; i < m; i++) {   // the thick of the leaves: low mounds, not a block
+      const o = (i + 0.5) * e - L / 2, g = new THREE.IcosahedronGeometry(1, 1).scale(x ? e * 0.55 : D * 0.44, h * (0.5 + rnd() * 0.14), x ? D * 0.44 : e * 0.55).translate(x ? o : 0, box + h * 0.04, x ? 0 : o);
+      core(k, g, c.clone().multiplyScalar(0.6));
+    }
   },
   tree(k, c, w, d, h = Math.min(5, Math.max(3.4, w * 0.85))) {
     const R = Math.max(w, d) / 2, Y = Math.min(R, h * 0.34), bark = new THREE.Color(0x5b4632);
     k.cyl(bark, 0, 0, 0, 0.09 + R * 0.05, 0.06 + R * 0.03, h - Y, 9);
     if (!k.wild) k.cyl(new THREE.Color(0x6b6459), 0, 0, 0, 0.55, 0.6, 0.45, 18);
     for (let i = 0; i < 4; i++) { const a = i * 1.57 + rnd(), g = new THREE.CylinderGeometry(0.02 + R * 0.01, 0.04 + R * 0.02, R, 6).translate(0, R / 2, 0).rotateZ(-0.8).rotateY(a).translate(0, h - Y * 1.9, 0); k.raw(g, bark, k.soft); }
-    const balls = [];
-    for (let i = 0; i < 34; i++) {
-      const a = i * 2.4 + rnd() * 0.6, u = 1 - 1.75 * (i + 0.5) / 34, q = Math.sqrt(1 - u * u) * (0.62 + rnd() * 0.2), r = R * (0.27 + rnd() * 0.15);
+    const balls = [], away = beyond(k), n = away ? 18 : 34;       // far out: fewer and larger
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.4 + rnd() * 0.6, u = 1 - 1.75 * (i + 0.5) / n, q = Math.sqrt(1 - u * u) * (0.62 + rnd() * 0.2), r = R * (0.27 + rnd() * 0.15) * (away ? 1.3 : 1);
       const x = Math.cos(a) * q * w / 2, y = h - Y + u * Y * 0.8, z = Math.sin(a) * q * d / 2;
-      clump(k, tuft(r * 0.94, x, y, z, h - Y * 1.3), c, 0.8); balls.push([x, y, z, r]);
+      if (i % 2) core(k, tuft(r * 0.72, x * 0.84, y - r * 0.05, z * 0.84, h - Y * 1.3), c); balls.push([x, y, z, r]);
     }
-    foliageOn(k, c, Math.min(1500, 420 * R), () => {      // leaves all over the clumps, so that the crown has no hard edge
-      const [x, y, z, r] = balls[Math.floor(rnd() * balls.length)], u = rnd() * 1.7 - 0.7, a = rnd() * 6.283, q = Math.sqrt(Math.max(0, 1 - u * u)), t = r * (0.92 + rnd() * 0.3);
-      return [x + Math.cos(a) * q * t, y + u * t * 0.78, z + Math.sin(a) * q * t, Math.cos(a) * q, u + 0.25, Math.sin(a) * q];
-    }, 0.9 + R * 0.35);
+    core(k, tuft(1, 0, 0, 0, 0, 1).scale(w * 0.3, Y * 0.62, d * 0.3).translate(0, h - Y * 1.05, 0), c);
+    sprays(k, c, (away ? 60 : 150) * R, () => {
+      const [x, y, z, r] = balls[Math.floor(rnd() * balls.length)], u = rnd() * 1.7 - 0.7, a = rnd() * 6.283, q = Math.sqrt(Math.max(0, 1 - u * u)), t = r * (0.78 + rnd() * 0.36);
+      return [x + Math.cos(a) * q * t, y + u * t * 0.78, z + Math.sin(a) * q * t, Math.cos(a) * q + x / w, u + 0.3, Math.sin(a) * q + z / d];
+    }, (0.72 + 0.16 * R) * (away ? 1.35 : 1));
+  },
+  bare(k, c, w, d, h = 4) {   // a tree without leaves: every branch forks into thinner ones
+    const bark = new THREE.Color(0x3b372d), UP = new THREE.Vector3(0, 1, 0), grow = (p, dir, l, r, n) => {
+      const q = p.clone().addScaledVector(dir, l), g = new THREE.CylinderGeometry(r * 0.62, r, l, n > 2 ? 7 : 4, 1, true).translate(0, l / 2, 0);
+      k.raw(g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, dir)).translate(p.x, p.y, p.z), bark);
+      if (n) for (let i = 0, m = n > 2 ? 5 : 3, a = rnd() * 6.28; i < m; i++) {
+        const t = a + i / m * 6.28 + rnd() * 0.7, s = n > 2 ? 0.55 + rnd() * 0.5 : 0.5 + rnd() * 0.35;
+        const side = new THREE.Vector3(Math.cos(t), 0, Math.sin(t)); side.addScaledVector(dir, -side.dot(dir)).normalize();
+        grow(p.clone().lerp(q, i && n < 3 ? 0.55 + rnd() * 0.4 : 0.98), dir.clone().multiplyScalar(Math.cos(s)).addScaledVector(side, Math.sin(s)).normalize(), n > 2 ? w * 0.4 : l * 0.62, r * 0.55, n - 1);
+      }
+    };
+    grow(new THREE.Vector3(), new THREE.Vector3(0.05, 1, 0.03).normalize(), h * 0.45, 0.035 + w * 0.016, 3);
   },
   pine(k, c, w, d, h = Math.min(7, Math.max(3.6, w * 1.5))) {   // conifer: ragged skirts, narrower to the top
-    const R = Math.max(w, d) / 2, n = 6;
+    const R = Math.max(w, d) / 2, n = 7, m = 11;
     k.cyl(new THREE.Color(0x4a3a2b), 0, 0, 0, 0.08 + R * 0.05, 0.05, h * 0.5, 8);
     for (let i = 0; i < n; i++) {
-      const t = i / n, r = R * (1 - t * 0.86), y = h * (0.14 + t * 0.74), g = new THREE.ConeGeometry(r, h * 0.27, 11, 1, true).toNonIndexed(), p = g.attributes.position;
-      const wob = Array.from({ length: 11 }, () => 0.8 + rnd() * 0.24), at = v => wob[Math.round((Math.atan2(p.getX(v), p.getZ(v)) / 6.2832 + 1) * 11) % 11];
-      for (let v = 0; v < p.count; v++) if (p.getY(v) < 0) { const m = at(v); p.setXYZ(v, p.getX(v) * m, p.getY(v) - (m - 0.9) * h * 0.12, p.getZ(v) * m); }
-      g.computeVertexNormals(); clump(k, g.rotateY(rnd() * 6).translate(0, y + h * 0.13, 0), c);
+      const t = i / n, r = R * (1.06 - t * 0.9), y = h * (0.1 + t * 0.74), H = h * 0.29, P = [], N = [], T = [], turn = rnd() * 6.283, rim = Array.from({ length: m }, (_, q) => [0.8 + (q % 2) * 0.24 + rnd() * 0.14, ((q % 2) * 0.5 + rnd()) * 0.045 * h]);
+      const at = q => { const a = turn + q / m * 6.283, [e, drop] = rim[q % m]; return [Math.cos(a) * r * e, y - drop, Math.sin(a) * r * e]; };
+      for (let q = 0; q < m; q++) {      // each side is a bough: its needles run out at the lower edge
+        const a = at(q), b = at(q + 1), u = 0.506 + rnd() * 0.075, U = u + 0.15, mid = turn + (q + 0.5) / m * 6.283, top = 0.12;
+        const c0 = [Math.cos(turn + q / m * 6.283) * r * top, y + H, Math.sin(turn + q / m * 6.283) * r * top], c1 = [Math.cos(turn + (q + 1) / m * 6.283) * r * top, y + H, Math.sin(turn + (q + 1) / m * 6.283) * r * top];
+        P.push(...a, ...c0, ...b, ...b, ...c0, ...c1); T.push(u, 0.1, u + 0.05, 0.96, U, 0.1, U, 0.1, u + 0.05, 0.96, U - 0.05, 0.96);
+        for (const e of [0, 0.5, 1, 1, 0.5, 0.7]) { const f = mid + (e - 0.5) * 0.5; N.push(Math.cos(f), 0.55, Math.sin(f)); }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals();
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(T.length), 2)); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
+      leafage(k, g, c, 0.92);
     }
   },
-  palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
-    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, n = 13, R = Math.min(w, d) / 2;
+  palm(k, c, w, d, h = 5) {   // leaning trunk, a full crown of fronds
+    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, away = beyond(k), n = away ? 13 : 22, R = Math.min(w, d) / 2;
+    const leaf = k.plain ? c.getHSL({}) : { h: 0.225, s: 0.34, l: 0.283 };
     for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
-    for (let i = 0; i < n; i++) {      // each frond: a drooping rib with a row of leaflets on both sides, yellower to the tip
-      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.4, W = 0.22 + R * 0.13, N = 11, tone = rnd() * 0.07;
-      const at = (t, o, dy = 0) => [Math.cos(a) * r * t - Math.sin(a) * o + lean, h + up * Math.sin(t * 2.6) - t * t * R * 0.55 + dy, Math.sin(a) * r * t + Math.cos(a) * o];
-      for (let part = 0; part < 3; part++) {
-        const p = [];
-        for (let j = 0; j < N; j++) if (Math.floor(j * 3 / N) === part) for (const s of [-1, 1]) {
-          const t = (j + 0.4) / N, l = W * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.2)) * (0.85 + rnd() * 0.3);
-          p.push(...at(t - 0.055, 0), ...at(t + 0.055, 0), ...at(Math.min(1.08, t + 0.13), s * l, -l * 0.42));
-        }
-        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
-        k.raw(g, new THREE.Color().setHSL(0.225 - part * 0.02 + tone * 0.4, 0.34 + part * 0.05, 0.17 + part * 0.06 + tone), k.soft);
+    const P = [], N = [], T = [], C = [], q = new THREE.Color(), E = away ? 4 : 6;
+    for (let i = 0; i < n; i++) {      // each frond: a strip folded along its rib that rises and droops, the inner ones steeper, yellower to the tip
+      const k1 = (i + 0.5) / n, a = i * 2.4 + rnd() * 0.5, r = R * (0.62 + 0.36 * k1 + rnd() * 0.1), rise = R * (1.0 - 0.62 * k1 + rnd() * 0.12), droop = R * (0.62 + 0.55 * k1 + rnd() * 0.15), W = (0.2 + R * 0.22) * (0.9 + rnd() * 0.2), ca = Math.cos(a), sa = Math.sin(a), tone = rnd() * 0.05, deep = 0.72 + 0.28 * (1 - k1);
+      const at = (t, o) => { const f = r * t * (1 - 0.12 * t * k1); return [ca * f - sa * o * W + lean, h - 0.05 + rise * t - droop * t * t - Math.abs(o) * W * 0.38, sa * f + ca * o * W]; };
+      for (let e = 0; e < E; e++) for (const o of [-1, 0]) for (const [y, z] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
+        const t = (e + z) / E, b = o + y; P.push(...at(t, b)); T.push(0.875 + b * 0.122, 0.004 + t * 0.985);
+        N.push(ca * 0.55 - sa * b * 0.35, 0.9, sa * 0.55 + ca * b * 0.35);
+        q.setHSL(leaf.h - t * 0.035 + tone * 0.4, leaf.s + t * 0.06, (k.plain ? leaf.l * 1.15 : leaf.l) * (0.62 + 0.55 * t) * (0.85 + tone * 4) * (0.8 + deep * 0.25)); C.push(q.r, q.g, q.b);
       }
     }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals(); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
+    k.raw(g, bark, k.softSpray); g.attributes.color.array.set(C);
   },
-  rubble(k, c, w, d) {   // tumbled chunks, thickest in the middle
-    const n = Math.min(60, Math.max(7, Math.round(w * d * 16)));
+  rubble(k, c, w, d, top = 0.12) {   // tumbled chunks, thickest in the middle
+    const n = Math.min(110, Math.max(7, Math.round(w * d * 16 * (1 + top))));
     for (let i = 0; i < n; i++) {
       const a = rnd() * 6.283, q = Math.pow(rnd(), 0.7), e = 0.07 + rnd() * 0.17, h = e * (0.35 + rnd() * 0.4);
-      const g = new THREE.BoxGeometry(e * (0.8 + rnd() * 0.7), h, e).rotateZ((rnd() - 0.5) * 0.7).rotateY(rnd() * 3.14).translate(Math.cos(a) * q * w * 0.46, h / 2 + (1 - q) * 0.12 * rnd(), Math.sin(a) * q * d * 0.46);
+      const g = new THREE.BoxGeometry(e * (0.8 + rnd() * 0.7), h, e).rotateZ((rnd() - 0.5) * 0.7).rotateY(rnd() * 3.14).translate(Math.cos(a) * q * w * 0.46, h / 2 + (1 - q) * top * rnd(), Math.sin(a) * q * d * 0.46);
       k.raw(g, c.clone().multiplyScalar(0.72 + rnd() * 0.45));
     }
   },
@@ -859,9 +1158,9 @@ const BUILD = {
     k.cyl(brass, 0, h + w * 0.1, 0, 0.012, 0.012, Math.max(0.1, WALL - h - w * 0.1), 5); ball(0, 0);
     for (let i = 0; i < 6; i++) { const a = i / 6 * 2 * Math.PI; k.raw(new THREE.BoxGeometry(R, 0.02, 0.02).translate(R / 2, h + w * 0.1, 0).rotateY(a), brass); ball(Math.cos(a) * R, Math.sin(a) * R); }
   },
-  globe(k, c, w, d, h = 2.2) {   // round lamp on a bracket, turned with its back to the wall
+  globe(k, c, w, d, h = 2.2) {   // round lamp on a bracket (as long as d), turned with its back to the wall
     k.raw(new THREE.SphereGeometry(w / 2, 14, 10).translate(0, h, 0), k.plain ? c : new THREE.Color(0xfff6e0));
-    k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, 0, 0.09, 0.07, 0.09); k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, -w * 0.45, 0.05, 0.05, w * 0.9);
+    k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, 0, 0.09, 0.07, 0.09); const l = d > w * 1.4 ? d : w * 0.9; k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, -l / 2, 0.05, 0.05, l);
   },
   // round door of a strongroom, standing open: w across, d thick, bolts all round and a wheel on its front
   vault(k, c, w, d) {
@@ -880,7 +1179,7 @@ const BUILD = {
     cyl(w * 0.18, w / 2, s, h, k.plain ? c : new THREE.Color(0x2a2623)); cyl(w * 0.4, w * 0.4, 0.01, h - 0.005, new THREE.Color(0xfff0cc)); cyl(0.012, 0.012, Math.max(0.1, 3 - h - s), h + s, DARK);
   },
   parasol(k, c, w) { k.cyl(PALE, 0, 0, 0, 0.03, 0.03, 2.35, 8); k.cyl(DARK, 0, 0, 0, 0.26, 0.24, 0.08); k.cyl(c, 0, 2.05, 0, w / 2, 0.05, 0.4, 8); },
-  car(k, c, w, l) { vehicle(k, c, w, l, false); }, van(k, c, w, l) { vehicle(k, c, w, l, true); }, estate(k, c, w, l) { vehicle(k, c, w, l, false, true); }, pickup(k, c, w, l) { vehicle(k, c, w, l, false, false, true); },
+  car(k, c, w, l, h) { vehicle(k, c, w, l, h); }, van(k, c, w, l, h) { vehicle(k, c, w, l, h, true); }, estate(k, c, w, l, h) { vehicle(k, c, w, l, h, false, true); }, pickup(k, c, w, l, h) { vehicle(k, c, w, l, h, false, false, true); }, swat(k, c, w, l, h) { vehicle(k, c, w, l, h, true, false, false, true); },
   cannon(k, c, w, l) {   // old gun on a ship's carriage, muzzle at the top
     const r = w * 0.27, y = 0.3 + r, wood = new THREE.Color(0x5b4a35), P = [[0, 0.02], [0.35, 0.09], [0.72, 0.05], [1, 0], [1, 0.05], [0.93, 0.07], [0.9, 0.33], [1.06, 0.34], [1.06, 0.37], [0.86, 0.38], [0.8, 0.62], [0.92, 0.63], [0.92, 0.66], [0.76, 0.67], [0.66, 0.93], [0.84, 0.96], [0.84, 1], [0.4, 1], [0.38, 0.9], [0, 0.9]];
     k.raw(new THREE.LatheGeometry(P.map(([a, t]) => new THREE.Vector2(a * r, t * l)), 14).rotateX(-Math.PI / 2).translate(0, y, l / 2), c);
@@ -892,7 +1191,12 @@ const BUILD = {
   box(k, c, w, d, h = 0.9) { k.box(c.clone().multiplyScalar(0.85), 0, 0, 0, w, h, d, true); },
   tall(k, c, w, d, h = 1.9) {   // fridge, wardrobe, vending machine: door line and handle on the front (+d side)
     const dk = c.clone().multiplyScalar(0.45);
-    k.box(c, 0, 0, 0, w, h, d, true); k.box(dk, 0, h * 0.38, 0, w + 0.01, 0.02, d + 0.01); k.box(PALE, w * 0.36, h * 0.45, d / 2 + 0.015, 0.03, h * 0.25, 0.03);
+    k.box(c, 0, 0, 0, w, h, d, true); 
+    if (w > 0.85) {      // two doors
+      k.box(dk, 0, 0.06, d / 2, 0.015, h - 0.12, 0.012); for (const s of [-1, 1]) k.box(PALE, s * 0.05, h * 0.46, d / 2 + 0.012, 0.018, 0.16, 0.025);
+      k.box(dk, 0, 0, 0, w + 0.01, 0.06, d + 0.01); return;
+    }
+    k.box(dk, 0, h * 0.38, 0, w + 0.01, 0.02, d + 0.01); k.box(PALE, w * 0.36, h * 0.45, d / 2 + 0.015, 0.03, h * 0.25, 0.03);
   },
   bed(k, c, w, d) {   // headboard at the back
     const wood = new THREE.Color(0x5f4a38);
@@ -901,33 +1205,88 @@ const BUILD = {
   },
   bench(k, c, w, d) { k.box(c, 0, 0.4, 0, w, 0.06, d, true); legs(k, DARK, w - 0.06, d - 0.04, 0.4, 0.06); },
   pooltable(k, c, w, d) {
-    const wood = new THREE.Color(0x553522);
+    const wood = k.plain ? c : new THREE.Color(0x553522); k.plain = false;
     k.shade(w, d); k.box(wood, 0, 0.55, 0, w, 0.28, d, true); legs(k, wood, w - 0.1, d - 0.1, 0.55, 0.14);
     for (const s of [-1, 1]) { k.box(wood, s * (w / 2 - 0.05), 0.83, 0, 0.1, 0.05, d); k.box(wood, 0, 0.83, s * (d / 2 - 0.05), w, 0.05, 0.1); }
   },
   piano(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0.3, 0, w, 0.7, d, true); legs(k, DARK, w - 0.1, d - 0.1, 0.3, 0.1); k.box(PALE, 0, 0.7, d / 2 + 0.08, w * 0.86, 0.05, 0.16); },
   pot(k, c, w, d, h = w * 1.1) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.62, r * 0.95, h * 0.86, 16); k.cyl(c, 0, h * 0.84, 0, r, r, h * 0.16, 16); k.cyl(new THREE.Color(0x3a2a1e), 0, h * 0.99, 0, r * 0.84, r * 0.84, 0.012, 16); },   // clay pot with earth in it
+  half(k, c, w, d, h) {   // half-round, its straight side at the back: a table against the wall; with a height of its own a solid counter or basin
+    const o = new THREE.Shape(Array.from({ length: 25 }, (_, i) => { const t = i / 24 * Math.PI; return new THREE.Vector2(Math.cos(t) * w / 2, d / 2 - Math.sin(t) * d); }));
+    const y = h ? 0 : 0.7, t = h || 0.05, solid = (sh, y0, up, col) => k.raw(new THREE.ExtrudeGeometry(sh, { depth: up, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, y0, 0), col);
+    solid(o, y, t, c); k.top(new THREE.ShapeGeometry(o), 0, y + t, 0);
+    if (!h) for (const [x, z] of [[-w / 2 + 0.05, -d / 2 + 0.04], [w / 2 - 0.05, -d / 2 + 0.04], [0, d / 2 - 0.06]]) k.box(DARK, x, 0, z, 0.05, 0.7, 0.05);
+  },
+  urn(k, c, w, d) {   // a big urn that lies on its side: its mouth at the back, its foot at the front
+    const r = w * 0.31, turn = (p, col) => k.raw(new THREE.LatheGeometry(p.map(q => new THREE.Vector2(q[0], q[1] * d - d / 2)), 22).rotateX(-Math.PI / 2 + 0.12).translate(0, r, 0), col);
+    turn([[0.001, 0], [w / 2, 0], [w / 2, 0.05], [r * 0.4, 0.09], [r * 0.45, 0.22], [r * 0.8, 0.5], [r, 0.8], [r * 1.05, 0.96], [r * 0.95, 1], [r * 0.8, 0.9]], c); turn([[r * 0.8, 0.9], [r * 0.5, 0.5], [0.001, 0.4]], c.clone().multiplyScalar(0.4));
+  },
+  bin(k, c, w, d, h = w < 0.36 ? 0.36 : 0.62) {   // open waste bin or bucket: one turned shape, up the outside and down into it
+    const r = w / 2, turn = (p, col) => k.raw(new THREE.LatheGeometry(p.map(q => new THREE.Vector2(q[0], q[1])), 20), col);
+    turn([[0.001, 0], [r * 0.78, 0], [r * 0.95, h * 0.95], [r, h * 0.95], [r, h], [r * 0.9, h]], c); turn([[r * 0.9, h], [r * 0.74, h * 0.25], [0.001, h * 0.25]], c.clone().multiplyScalar(0.45));
+  },
   barrel(k, c, w) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.88, r, 0.45); k.cyl(c, 0, 0.45, 0, r, r * 0.88, 0.45, 14, true); for (const y of [0.18, 0.68]) k.cyl(DARK, 0, y, 0, r * 0.98, r * 0.98, 0.05); },
   toilet(k, c, w, d) { k.box(PALE, 0, 0.35, -d / 2 + 0.09, w, 0.45, 0.18); k.cyl(PALE, 0, 0, d * 0.1, w * 0.3, w * 0.45, 0.42, 14, true); },
   sink(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.04, 0.78, d - 0.04); k.box(PALE, 0, 0.78, 0, w, 0.08, d, true); k.box(DARK, 0, 0.86, -d / 2 + 0.05, 0.04, 0.16, 0.04); },
-  bath(k, c, w, d) { k.box(PALE, 0, 0, 0, w, 0.55, d, true); },
+  bath(k, c, w, d, h = 0.55) {   // hollow: a rim, and the bottom lower down
+    const t = Math.min(0.09, Math.min(w, d) * 0.12), P = k.plain ? c : PALE;
+    k.box(P, 0, 0, 0, w, h * 0.35, d, true);
+    for (const e of [-1, 1]) { k.box(P, e * (w - t) / 2, 0, 0, t, h, d, true); k.box(P, 0, 0, e * (d - t) / 2, w - 2 * t, h, t, true); }
+  },
   monitor(k, c, w) { k.box(DARK, 0, 0.78, 0, w, 0.38, 0.05); k.box(new THREE.Color(0x4d6f8f), 0, 0.81, 0.03, w - 0.05, 0.31, 0.01); k.box(DARK, 0, 0.74, 0, 0.12, 0.06, 0.12); },
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
   bush(k, c, w, d, h = 0.3 + 0.55 * Math.min(1, Math.min(w, d) / 0.7)) {
-    foliageOn(k, c, Math.min(1100, Math.max(70, w * d * 330)), () => {
-      const a = rnd() * 6.283, q = Math.sqrt(rnd()), t = Math.sqrt(1 - q * q * 0.94), e = 0.86 + 0.2 * Math.sin(a * 3 + w * 9) * q + rnd() * 0.08;
-      return [Math.cos(a) * q * w / 2 * e, 0.03 + h * t * (q > 0.72 ? 1.04 * rnd() : 0.8 + rnd() * 0.24), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * t + 0.3, Math.sin(a) * q / d];
+    if (k.lift > 1.5 && w < 1.1 && d < 1.1 && Math.max(w, d) < 1.7 * Math.min(w, d)) {   // hanging basket: a bowl with leaves over its rim
+      const H = Math.min(h, 0.55);
+      foliageOn(k, c, Math.max(90, w * d * 420), () => {
+        const a = rnd() * 6.283, t = rnd() * 1.75 - 0.55, q = Math.cos(t) * (0.8 + 0.25 * rnd());
+        return [Math.cos(a) * q * w / 2, 0.24 + Math.sin(t) * H * 0.62, Math.sin(a) * q * d / 2, Math.cos(a) * q, Math.sin(t) + 0.35, Math.sin(a) * q];
+      });
+      k.raw(new THREE.CylinderGeometry(w * 0.3, w * 0.2, 0.2, 12).scale(1, 1, d / w).translate(0, 0.1, 0), new THREE.Color(0x3d2f26), k.soft);
+      k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.34, H * 0.5, d * 0.34).translate(0, 0.19, 0), c.clone().multiplyScalar(0.45), k.soft);
+      return;
+    }
+    foliageOn(k, c, Math.min(1500, Math.max(210, w * d * 520)), () => {   // all over the mound, its flanks as well as its top
+      const a = rnd() * 6.283, v = rnd() ** 0.8, q = Math.sqrt(1 - v * v * 0.96), e = 0.84 + 0.12 * Math.sin(a * 3 + w * 9) * q + rnd() * 0.1;
+      return [Math.cos(a) * q * w / 2 * e, 0.05 + h * v * (0.84 + rnd() * 0.2), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * v + 0.25, Math.sin(a) * q / d];
     });
-    k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.37, h * 0.8, d * 0.37), c.clone().multiplyScalar(0.45), k.soft);
+    const r = 0.8 + 0.4 * rnd(), g = new THREE.IcosahedronGeometry(1, Math.max(w, d) > 1.2 ? 2 : 1).rotateY(r * 6).scale(w * 0.36, h * 0.74, d * 0.36), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, Math.max(0, p.getY(i)));   // its lower half lies on the ground
+    core(k, g, c.clone().multiplyScalar(0.6));
+  },
+  potted(k, c, w, d, h = 0.5 + 0.7 * Math.min(1, Math.min(w, d) / 0.8)) {   // house plant: a clay pot, bent stems, leaves in a loose crown over it
+    const r = Math.min(0.2, Math.min(w, d) * 0.28), H = Math.min(0.4, h * 0.36), clay = new THREE.Color(0x8a5a3e), n = 7, dark = c.clone().multiplyScalar(0.5);
+    k.cyl(clay, 0, 0, 0, r * 0.68, r * 0.94, H * 0.88, 16); k.cyl(clay, 0, H * 0.86, 0, r, r, H * 0.14, 16); k.cyl(new THREE.Color(0x33261b), 0, H, 0, r * 0.85, r * 0.85, 0.01, 16);
+    for (let i = 0; i < n; i++) {
+      const a = (i + rnd() * 0.6) / n * 6.283, q = 0.25 + 0.3 * rnd(), l = h - H - 0.12;
+      k.raw(new THREE.CylinderGeometry(0.006, 0.011, l, 5).translate(0, l / 2, 0).rotateZ(-Math.atan(q * w / l)).rotateY(a).translate(0, H, 0), dark, k.soft);
+    }
+    leavesOn(k, c, Math.max(110, Math.min(420, w * d * 520)), () => {
+      const a = rnd() * 6.283, t = Math.pow(rnd(), 0.8), q = Math.sin(0.35 + t * 2.45) * (0.45 + 0.55 * Math.sqrt(rnd()));
+      return [Math.cos(a) * q * w / 2, H + 0.05 + (h - H - 0.05) * t, Math.sin(a) * q * d / 2, Math.cos(a), 0.5 + t, Math.sin(a)];
+    }, 1.1);
+  },
+  vine(k, c, w, d) {   // climber lying on a pergola or a roof edge, a few shoots hanging down
+    foliageOn(k, c, Math.min(1500, w * d * 260), () => { const x = (rnd() - 0.5) * w, z = (rnd() - 0.5) * d, hang = rnd() < 0.12; return [x, hang ? -rnd() * 0.35 : rnd() * 0.16, z, (rnd() - 0.5) * 0.7, 1, (rnd() - 0.5) * 0.7]; }, 1.1);
   },
   ivy(k, c, w, d, h = 2.6) {   // wall grown over with plants, its back to the wall
     k.box(c.clone().multiplyScalar(0.35), 0, 0, -d * 0.2, w, h, d * 0.6);
     foliageOn(k, c, Math.min(1600, w * h * 210), () => [(rnd() - 0.5) * w * 1.02, rnd() * h, d * (0.12 + rnd() * 0.42), (rnd() - 0.5) * 0.6, 0.35, 1], 1.15);
   },
   bike(k, c, w, l) {   // motorbike, front at the top
-    for (const s of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 18).rotateZ(Math.PI / 2).translate(0, 0.31, s * (l / 2 - 0.31)), TYRE);
-    k.box(DARK, 0, 0.28, 0, 0.26, 0.34, l * 0.4); k.box(c, 0, 0.62, -l * 0.08, 0.3, 0.24, l * 0.28); k.box(TYRE, 0, 0.66, l * 0.2, 0.28, 0.1, l * 0.32);
-    k.box(DARK, 0, 0.98, -l * 0.26, Math.max(w, 0.6), 0.05, 0.05); for (const s of [-1, 1]) k.raw(new THREE.BoxGeometry(0.05, 0.75, 0.05).rotateX(0.35).translate(s * 0.1, 0.65, -l * 0.33), PALE);
+    const R = 0.31, zf = -l / 2 + R, zr = l / 2 - R, steel = new THREE.Color(0x9aa0a5), ball = (r, x, y, z, col, sx, sy, sz) => k.raw(new THREE.SphereGeometry(r, 14, 10).scale(sx, sy, sz).translate(x, y, z), col);
+    const rod = (r, a, b, col) => { const v = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = v.length(); k.raw(new THREE.CylinderGeometry(r, r, n, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize())).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), col); };
+    for (const z of [zf, zr]) {
+      k.raw(new THREE.TorusGeometry(R - 0.07, 0.07, 8, 20).rotateY(Math.PI / 2).translate(0, R, z), TYRE);
+      k.raw(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 10).rotateZ(Math.PI / 2).translate(0, R, z), steel);
+      for (let i = 0; i < 5; i++) k.raw(new THREE.BoxGeometry(0.02, 0.36, 0.025).rotateX(i * Math.PI / 5).translate(0, R, z), steel);
+      k.raw(new THREE.TorusGeometry(R + 0.04, 0.05, 6, 12, z < 0 ? 1.7 : 2.2).scale(1, 1, 1.7).rotateY(Math.PI / 2).rotateX(z < 0 ? 0.5 : 0.8).translate(0, R, z), c);
+    }
+    for (const x of [-0.1, 0.1]) { rod(0.025, [x, R, zf], [x, 0.98, zf + 0.34], steel); rod(0.028, [x * 1.7, 0.3, -0.1], [x * 1.7, 0.34, zr + 0.12], steel); rod(0.02, [x, 0.36, 0.1], [x, R, zr], DARK); }
+    k.box(DARK, 0, 0.22, 0.02, 0.26, 0.2, 0.5); for (const t of [-0.42, 0.42]) k.raw(new THREE.CylinderGeometry(0.075, 0.085, 0.3, 10).rotateX(t).translate(0, 0.54, t * 0.3), steel);
+    rod(0.03, [0, 0.4, zf + 0.62], [0, 0.95, zf + 0.36], DARK); rod(0.03, [0, 0.7, 0.35], [0, 0.88, zf + 0.42], DARK);
+    ball(0.3, 0, 0.82, -l * 0.09, c, 0.5, 0.42, 1); ball(0.3, 0, 0.72, l * 0.14, TYRE, 0.55, 0.28, 1.05); ball(0.09, 0, 0.9, zf + 0.24, steel, 1, 1, 0.9);
+    const y = 1.06, h = Math.max(w, 0.62) / 2; for (const x of [-1, 1]) { rod(0.016, [x * 0.08, 0.98, zf + 0.34], [x * h, y, zf + 0.5], steel); rod(0.024, [x * h * 0.72, y - 0.02, zf + 0.45], [x * h, y, zf + 0.5], TYRE); }
   },
   truck(k, c, w, l, h = 2.9) {   // cab at the top, cargo box behind
     const cab = l * 0.24, r = 0.45, z = -l / 2 + cab / 2;
@@ -937,11 +1296,47 @@ const BUILD = {
     for (const a of [-1, 1]) for (const b of [-0.37, 0.24, 0.38]) k.raw(new THREE.CylinderGeometry(r, r, 0.28, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.16), r, b * l), TYRE);
   },
 };
-const PROP = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+const PROP = worn(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([LEAF, LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
+const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
+  for (let i = 0; i < 26; i++) {
+    const a = i * 2.4, d = i ? 12 + (i % 5) * 6 : 0, r = i ? 20 + (i % 4) * 5 : 46, X = w / 2 + Math.cos(a) * d, Y = w / 2 + Math.sin(a) * d, v = 205 + (Y < w / 2 ? 45 : -5) * (i ? 1 : 0.4), f = x.createRadialGradient(X, Y, 0, X, Y, r);
+    f.addColorStop(0, `rgba(${v},${v},${v},0.3)`); f.addColorStop(1, `rgba(${v},${v},${v},0)`); x.fillStyle = f; x.fillRect(0, 0, w, w);
+  }
+}, 1, 1);
+// neighbouring houses: the ones between the camera and what it looks at fade away
+const houses = [], shownHouses = { value: new Float32Array(64).fill(1) };
+function fading(o) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, ...o });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.shownHouses = shownHouses;
+    sh.vertexShader = 'attribute float house; varying float vShown; uniform float shownHouses[64];\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vShown = shownHouses[int(house + 0.5)];');
+    sh.fragmentShader = 'varying float vShown;\n' + sh.fragmentShader.replace('#include <map_fragment>', 'if (vShown < 0.99 && fract(52.98 * fract(dot(floor(gl_FragCoord.xy), vec2(0.0671, 0.00584)))) >= vShown) discard;\n#include <map_fragment>');
+  };
+  m.customProgramCacheKey = () => 'fading';
+  return m;
+}
+function fadeHouses(dt) {
+  const a = camera.position, t = controls.target;
+  houses.forEach((o, i) => {
+    let to = 1;
+    if (!free.on && !o.slim) for (const [ax, az] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const by = Math.min(12, o.hi * 0.5), dx = ax * by, dz = az * by;
+      if (a.y > o.hi && encloses(o.ring, t.x + dx, -t.z - dz)) continue;      // it is what is being looked at
+      // does the line of sight pass through it?
+      let u = 0, v = 1; const clip = (p, d) => { if (Math.abs(d) < 1e-9) { if (p > 0) u = 2; return; } const k = -p / d; if (d > 0) v = Math.min(v, k); else u = Math.max(u, k); };    // p + d k <= 0 inside
+      const D = [t.x + dx - a.x, t.y - a.y, t.z + dz - a.z], n = o.ring.length;
+      clip(a.y - o.hi, D[1]); clip(o.lo - a.y, -D[1]);
+      for (let k = 0; k < n; k++) { const p = o.ring[k], q = o.ring[(k + 1) % n], nx = p[1] - q[1], ny = q[0] - p[0]; clip(-((a.x - p[0]) * nx + (-a.z - p[1]) * ny), -(D[0] * nx - D[2] * ny)); }
+      if (u < v) { to = 0; break; }
+    }
+    if (o.on === to) return;
+    o.on = to > o.on ? Math.min(to, o.on + dt * 4) : Math.max(to, o.on - dt * 4); shownHouses.value[i] = o.on; redraw();
+  });
+}
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
   const add = (list, m, shadow) => { if (!list.length) return null; const o = new THREE.Mesh(mergeGeometries(list), m); o.castShadow = shadow; o.receiveShadow = m !== UNDER; g.add(o); return o; };
@@ -950,7 +1345,19 @@ function finishKit(k, photoMat) {
   add(k.soft, PROP, true);
   if (photoMat) add(k.crown, photoMat, true);
   add(k.leafy, leafy, true);
+  add(k.far, aloft, true);
+  add(k.softSpray, LEAF, true);
+  if (k.spray?.length) add(k.spray, leaved(photoMat), true);
+  if (k.leafySpray.length) add(k.leafySpray, leaved(leafy), true);
+  if (k.farSpray.length) add(k.farSpray, leaved(aloft), true);
   if (photoMat) add(k.photo, photoMat, false);
+  add(k.aloft, aloft, false);
+  k.fronts.forEach((l, i) => { const o = l.length && add(l, fading(i === 2 ? { vertexColors: true } : { map: [photoMat, aloft, , leafy][i].map }), false); if (o) o.receiveShadow = i === 2; });
+  if (k.smoke.length) for (let n = 0; n < 3; n++) {        // puffs in three sizes, always facing the camera
+    const l = k.smoke.filter(q => Math.min(2, Math.floor(q[3] * 3)) === n), o = new THREE.BufferGeometry();
+    o.setAttribute('position', new THREE.Float32BufferAttribute(l.flatMap(q => q.slice(0, 3)), 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(l.flatMap(q => [q[4], q[4], q[4] * 0.98]), 3));
+    const m = new THREE.Points(o, new THREE.PointsMaterial({ map: PUFF(), vertexColors: true, transparent: true, depthWrite: false, opacity: 0.62 - n * 0.14, size: 2.1 + n * 1.6 })); m.renderOrder = 3; g.add(m);
+  }
   add(k.under, UNDER, false);
   add(k.glass, GLASS_TOP, false);
   return g;
@@ -969,6 +1376,10 @@ function strip(p) {
 // girder: a beam, pole, cable or arch through points [x, y, height of its middle], w wide and h thick
 function girder(k, { pts, w, h, color }) {
   const c = sRGB(color), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), m = new THREE.Matrix4(), over = pts.length > 2 ? (h || 0.2) * 0.35 : 0;
+  if (h === 0) {      // a hose or round pipe, bent smoothly at its points
+    const way = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0], p[2], -p[1])), false, 'catmullrom', 0.25);
+    return k.raw(new THREE.TubeGeometry(way, pts.length > 2 ? (pts.length - 1) * 5 : 1, w / 2, w > 0.12 ? 10 : 6), c, k.soft);
+  }
   for (let i = 1; i < pts.length; i++) {
     a.set(pts[i - 1][0], pts[i - 1][2], -pts[i - 1][1]); b.set(pts[i][0], pts[i][2], -pts[i][1]);
     if (Math.hypot(b.x - a.x, b.z - a.z) < 0.02) b.x += 0.02;
@@ -976,21 +1387,21 @@ function girder(k, { pts, w, h, color }) {
     k.raw(new THREE.BoxGeometry(w, h || 0.2, a.distanceTo(b) + over).applyMatrix4(m), c);
   }
 }
-function pergola(k, { pts, w }) {
-  const wood = new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
+function pergola(k, { pts, w, h, color }) {      // h = 90: slats from west to east
+  const wood = h === 90 ? sRGB(color) : new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
   const edge = x => {   // lowest outline point at this x
     let y = top;
     pts.forEach((a, i) => { const b = pts[(i + 1) % pts.length]; if (Math.min(a[0], b[0]) <= x && Math.max(a[0], b[0]) >= x && a[0] !== b[0]) y = Math.min(y, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])); });
     return y;
   };
-  for (let x = Math.min(...xs) + w / 2; x < Math.max(...xs); x += w) { const y = edge(x); k.box(wood, x, H, -(top + y) / 2, 0.07, 0.12, top - y); }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...pts.map(p => p[1]));
+  if (h === 90) for (let y = y0 + w / 2; y < Math.max(...pts.map(p => p[1])); y += w) k.box(wood, (x0 + x1) / 2, H, -y, x1 - x0, 0.08, w * 0.72);
+  else for (let x = x0 + w / 2; x < x1; x += w) { const y = edge(x); k.box(wood, x, H, -(top + y) / 2, 0.07, 0.12, top - y); }
   for (let i = 2; i < pts.length - 1; i++) {
     const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = Math.hypot(bx - ax, by - ay);
     k.raw(new THREE.BoxGeometry(L, 0.16, 0.1).rotateY(Math.atan2(by - ay, bx - ax)).translate((ax + bx) / 2, H - 0.06, -(ay + by) / 2), wood);
     for (const [px, py] of [[ax, ay], [bx, by]]) k.box(wood, px, 0, -py, 0.1, H, 0.1);
   }
-  const x1 = Math.max(...xs);   // climbing plants over the outer half
-  for (let i = 0; i < 90; i++) { const x = x1 - Math.pow(rnd(), 0.8) * 2.5, y = top - rnd() * (top - edge(x)); k.raw(tuft(0.14 + rnd() * 0.16, x, H + 0.14 + rnd() * 0.08, -y, H - 0.6), new THREE.Color().setHSL(0.15 + rnd() * 0.05, 0.4, 0.13 + rnd() * 0.11), k.soft); }
 }
 const ROPE = new THREE.Color(0x8f7a5c);
 // an awning: its outline runs from the north-west corner clockwise with a point half way along each side
@@ -1013,22 +1424,96 @@ function awning(k, { pts, uv, h, sag, ropes }) {
     k.raw(new THREE.CylinderGeometry(0.018, 0.018, v.length(), 5).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize())).translate(a.x + v.x / 2, a.y + v.y / 2, a.z + v.z / 2), ROPE);
   }
 }
+// a stretch of wood as seen from above: crowns side by side under the picture of the ground
+function woods(ring, y0, h) {
+  const S = 0.6, X = ring.map(p => p[0]), Y = ring.map(p => p[1]), x0 = Math.min(...X), y1 = Math.min(...Y), nx = Math.ceil((Math.max(...X) - x0) / S) + 1, ny = Math.ceil((Math.max(...Y) - y1) / S) + 1;
+  const crowns = [], P = [], U = [], I = [], at = [], C = 3.4;
+  for (let x = x0; x < x0 + nx * S + C; x += C) for (let y = y1; y < y1 + ny * S + C; y += C) crowns.push([x + rnd() * 2.2, y + rnd() * 2.2, 2.1 + rnd() * 1.1, 0.72 + rnd() * 0.28]);
+  const edge = (x, y) => { let d = 9; ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], u = b[0] - a[0], v = b[1] - a[1], t = THREE.MathUtils.clamp(((x - a[0]) * u + (y - a[1]) * v) / (u * u + v * v || 1), 0, 1); d = Math.min(d, Math.hypot(x - a[0] - t * u, y - a[1] - t * v)); }); return d; };
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const x = x0 + i * S, y = y1 + j * S; let top = 0;
+    if (encloses(ring, x, y)) {
+      for (const [a, b, r, k] of crowns) { const q = ((x - a) ** 2 + (y - b) ** 2) / r / r; if (q < 1.6) top = Math.max(top, h * k - (1 - Math.sqrt(Math.max(0, 1 - q * 0.62))) * h * 0.75); }
+      top = Math.max(top, h * 0.3) * (0.35 + 0.65 * Math.min(1, edge(x, y) / 1.4)) + (rnd() - 0.5) * 0.35;
+    }
+    at.push(top); P.push(x + (rnd() - 0.5) * 0.25, y0 + top, -y + (rnd() - 0.5) * 0.25); U.push(x, y);
+  }
+  for (let i = 0; i + 1 < nx; i++) for (let j = 0; j + 1 < ny; j++) {
+    const a = i * ny + j, b = a + ny; if (at[a] || at[b] || at[a + 1] || at[b + 1]) I.push(a, b, b + 1, a, b + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals();
+  return g.toNonIndexed();
+}
+// a row of vines or a rough hedge along a line, under its picture
+function vines(p, y0, h) {
+  const P = [], U = [], I = [], N = 6; let n = 0;
+  p.pts.forEach(([x0, y1], i) => {
+    const [x2, y2] = p.pts[i + 1] || [x0, y1], [a, b] = p.pts[i ? i - 1 : 0], q = i + 1 < p.pts.length ? [x2 - x0, y2 - y1] : [x0 - a, y1 - b], L = Math.hypot(...q) || 1, m = i + 1 < p.pts.length ? Math.max(1, Math.round(L / 0.5)) : 1;
+    for (let j = 0; j < m; j++, n++) {
+      const x = x0 + q[0] * j / m, y = y1 + q[1] * j / m, H = h * (0.72 + rnd() * 0.45), w = p.w * (0.8 + rnd() * 0.4) * ((!i && !j) || i + 1 === p.pts.length ? 0.2 : 1), end = (!i && !j) || i + 1 === p.pts.length;
+      for (const [o, up] of [[-0.3, 0], [-0.55 - rnd() * 0.25, 0.4 + rnd() * 0.2], [-0.28 - rnd() * 0.2, 0.85 + rnd() * 0.15], [0.28 + rnd() * 0.2, 0.85 + rnd() * 0.15], [0.55 + rnd() * 0.25, 0.4 + rnd() * 0.2], [0.3, 0]]) { const X = x - q[1] / L * o * w, Y = y + q[0] / L * o * w; P.push(X, y0 + up * H * (end ? 0.6 : 1), -Y); U.push(x + (X - x) * 0.35, y + (Y - y) * 0.35); }
+      if (n) for (let k = 0; k + 1 < N; k++) { const e = n * N + k, d = e - N; I.push(d, e, e + 1, d, e + 1, d + 1); }
+    }
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals();
+  return g.toNonIndexed();
+}
+// a house further out: walls round an outline and a roof wearing its picture, flat or with a ridge from the middle of
+// the first side to the middle of the third. With a camera (street.camera) the walls it sees wear the picture too
+function roofed(ring, y0, h, rise) {
+  const area = ring.reduce((s, a, i) => { const b = ring[(i + 1) % ring.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
+  if (area < 0) ring = rise ? [ring[1], ring[0], ring[3], ring[2]] : [...ring].reverse();
+  const W = [], R = [], U = [], eaves = y0 + h, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tri = (l, ...pts) => { for (const [p, y] of pts) { l.push(p[0], y, -p[1]); if (l === R) { const q = eye ? eye[2] / (eye[2] - y) - 1 : 0; U.push(p[0] + (p[0] - (eye?.[0] || 0)) * q, p[1] + (p[1] - (eye?.[1] || 0)) * q); } } };
+  ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], n = eye && (eye[0] - a[0]) * (b[1] - a[1]) - (eye[1] - a[1]) * (b[0] - a[0]) > 0 ? 8 : 1, l = n > 1 ? R : W;
+    for (let k = 0; k < n; k++) { const lo = y0 + h * k / n, hi = y0 + h * (k + 1) / n; tri(l, [a, lo], [b, lo], [b, hi]); tri(l, [a, lo], [b, hi], [a, hi]); }
+  });
+  if (rise) {
+    const [a, b, c, d] = ring, m = mid(a, b), n = mid(c, d), top = eaves + rise;
+    tri(W, [a, eaves], [b, eaves], [m, top]); tri(W, [c, eaves], [d, eaves], [n, top]);
+    tri(R, [b, eaves], [c, eaves], [n, top]); tri(R, [b, eaves], [n, top], [m, top]); tri(R, [d, eaves], [a, eaves], [m, top]); tri(R, [d, eaves], [m, top], [n, top]);
+  } else for (const t of THREE.ShapeUtils.triangulateShape(ring.map(p => new THREE.Vector2(...p)), [])) tri(R, ...t.map(i => [ring[i], eaves]));
+  return [W, R].map((p, i) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(i ? U : new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals(); return g; });
+}
+// barbed wire in coils along a line; p.w: its diameter, p.h: height of its middle, p.rise: length of the brackets that hold it
+function coil(k, p) {
+  const c = new THREE.Color(0x8d8a84), R = p.w / 2, P = [], TURN = 0.24, T = 0.011;
+  for (let i = 1; i < p.pts.length; i++) {
+    const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), u = [(bx - ax) / L, (by - ay) / L], n = Math.round(L / TURN) * 7, y = (p.z || 0) + (p.h || 0.3);
+    const at = (j, r) => { const a = j / 7 * 6.283, q = L * j / n, o = Math.cos(a) * r; return [ax + u[0] * q - u[1] * o, y + Math.sin(a) * r, -(ay + u[1] * q + u[0] * o)]; };
+    let last = at(0, R);
+    for (let j = 1; j <= n; j++) { const e = at(j, R * (0.88 + rnd() * 0.24)); const [x0, y0, z0] = last, [x1, y1, z1] = e; P.push(x0 - u[0] * T, y0 - T, z0 + u[1] * T, x1 - u[0] * T, y1 - T, z1 + u[1] * T, x1 + u[0] * T, y1 + T, z1 - u[1] * T, x0 - u[0] * T, y0 - T, z0 + u[1] * T, x1 + u[0] * T, y1 + T, z1 - u[1] * T, x0 + u[0] * T, y0 + T, z0 - u[1] * T); last = e; }
+    if (p.rise) for (let j = 0, m = Math.max(1, Math.round(L / 3.2)); j <= m; j++) k.box(c, ax + (bx - ax) * j / m, y - p.rise, -(ay + (by - ay) * j / m), 0.05, p.rise + R, 0.05);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); k.raw(g, c, k.soft);
+}
 function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where trees grow from the ground
   const k = new Kit(z, wild);
-  if (!photoMat) k.crown = k.soft;
+  if (!photoMat) { k.crown = k.soft; k.spray = null; }
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'bars')) for (let i = 1; i < p.pts.length; i++) {
-    const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / 0.16)), H = p.h || 2.4, c = sRGB(p.color);
+    const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / 0.16)), H = p.h || 2.4, c = sRGB(p.color), o = p.z || 0;
     k.at([0, 0, 0, 0, 0, 0]);
-    for (let j = 0; j <= n; j++) k.box(c, ax + (bx - ax) * j / n, 0, -(ay + (by - ay) * j / n), 0.03, H, 0.03);
-    for (const y of [0.05, H / 2, H]) girder(k, { pts: [[ax, ay, y], [bx, by, y]], w: 0.05, h: 0.05, color: p.color });
+    for (let j = 0; j <= n; j++) k.box(c, ax + (bx - ax) * j / n, o, -(ay + (by - ay) * j / n), 0.03, H, 0.03);
+    for (const y of [0.05, H / 2, H]) girder(k, { pts: [[ax, ay, o + y], [bx, by, o + y]], w: 0.05, h: 0.05, color: p.color });
   }
+  for (const p of (f.props?.paths || []).filter(p => p.type === 'wire')) coil(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'girder')) girder(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
-  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars'].includes(p.type))) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([p.type === 'platform' ? [p.pts] : strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
+  const farOut = p => aloft && near && p.pts.some(([x, y]) => x < near[0] || x > near[0] + near[2] || y < near[1] || y > near[1] + near[3]);
+  const earth = c => sides['e' + c.getHex()] ??= new THREE.MeshStandardMaterial({ map: ROCK(), color: c, roughness: 1 });   // solid ground between walls
+  const own = {}, body = (g, m) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = true; return o; };
+  for (const p of (f.props?.paths || []).filter(p => ['woods', 'roofed', 'vines'].includes(p.type))) {
+    const y = z + (p.z || 0), m = farOut(p) || p.type === 'woods' ? aloft : photoMat, c = sRGB(p.color);
+    if (p.type === 'woods') { g.add(body(woods(p.pts, y, p.h || 5), m)); continue; }
+    if (p.type === 'vines') { g.add(body(vines(p, y, p.h || 1.1), m)); continue; }
+    const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0), wall = own[c.getHex()] ??= mat(c);
+    g.add(body(walls, wall), body(roof, m));
+  }
+  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side]);
+    if (wild && !p.plain && p.type === 'platform') seenLow(m.geometry);
     g.add(m, outline(m));
   }
   return join(g);
@@ -1080,8 +1565,19 @@ function buildStairs(f, z, photoMat, out) {   // out: those that the street's pi
       const at = (r, t) => [r * Math.cos(THREE.MathUtils.degToRad(A(t))), y + 0.006, r * Math.sin(THREE.MathUtils.degToRad(A(t)))], q = [at(s.r0, t0), at(s.r0, t1), at(s.r1, t1), at(s.r1, t0)];
       if (s.a1 < s.a0) q.reverse();
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(2), 3));
-      g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); tread(g);
-      for (const [r0, r1] of [[s.r0 - 0.16, s.r0], [s.r1, s.r1 + 0.16]]) wedge(r0, r1, A(t0), A(t1), low(t0), low(t1), Y(t0) + 1, Y(t1) + 1, STONE_C);
+      g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); if (!s.color) tread(g);      // with a colour of its own: carpet all over
+    }
+    const W = 0.31, wood = new THREE.Color(0x6b4426), under = t => Math.max(0, Y(t) - 0.38), on = (r, t, y) => new THREE.Vector3(r * Math.cos(THREE.MathUtils.degToRad(A(t))), y, r * Math.sin(THREE.MathUtils.degToRad(A(t))));
+    for (const [r0, r1, rr] of [[s.r0 - W, s.r0, s.r0 - W + 0.05], [s.r1, s.r1 + W, s.r1 + W - 0.05]]) {
+      const N = 28, g = new THREE.BoxGeometry(1, 1, 1, 1, 1, N).toNonIndexed(), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const t = p.getZ(i) + 0.5, q = on(p.getX(i) < 0 ? r0 : r1, t, p.getY(i) < 0 ? under(t) : Y(t) + 0.2); p.setXYZ(i, q.x, q.y, q.z); }
+      if (s.a1 < s.a0) for (let i = 0; i < p.count; i += 3) { const o = [p.getX(i), p.getY(i), p.getZ(i)]; p.setXYZ(i, p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)); p.setXYZ(i + 1, ...o); }
+      g.computeVertexNormals(); k.raw(g, STONE_C);
+      const line = new THREE.CatmullRomCurve3(Array.from({ length: 15 }, (_, i) => on(rr, i / 14, Y(i / 14) + 1)));
+      k.raw(new THREE.TubeGeometry(line, 40, 0.035, 6), wood, k.soft);
+      const m = Math.round(Math.abs(s.a1 - s.a0) * Math.PI / 180 * rr / 0.3);
+      for (let i = 1; i <= m; i++) { const q = on(rr, i / m, Y(i / m) + 0.2); k.cyl(DARK, q.x, q.y, q.z, 0.014, 0.014, 0.8, 5); }
+      const q = on(rr, 0, 0); k.cyl(wood, q.x, 0, q.z, 0.09, 0.075, 1.02, 14); k.raw(new THREE.SphereGeometry(0.17, 18, 12).translate(q.x, 1.13, q.z), wood, k.soft);
     }
   }
   return finishKit(k, photoMat);
@@ -1109,10 +1605,22 @@ function opening(ring) {
   const u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
   return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0 };
 }
+const framed = o => o.l >= 0.5 && o.t <= 1.2 && o.l >= o.t;
+// one sheet of glass in the middle of each window, with a mullion about every 1.2 m
+function panes(polys, z) {
+  const list = [];
+  for (const p of polys) {
+    const o = opening(p[0]); if (!framed(o)) continue;
+    const g = new THREE.PlaneGeometry(o.l, WIN_TOP - SILL), n = Math.max(1, Math.round(o.l / 1.2)), uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * n * 1.2, uv.getY(i) * 1.5);
+    g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + (SILL + WIN_TOP) / 2, -o.y); list.push(g);
+  }
+  return list.length ? new THREE.Mesh(mergeGeometries(list), GLASS) : null;
+}
 function frames(polys, z, parts, m) {
   const list = [];
   for (const p of polys) {
-    const o = opening(p[0]); if (o.l < 0.5 || o.t > 1.2 || o.l < o.t) continue;
+    const o = opening(p[0]); if (!framed(o)) continue;
     for (const [along, y, len, high, extra] of parts(o)) {
       const g = new THREE.BoxGeometry(len, high, o.t + extra); g.translate(along, 0, 0);
       g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + y + high / 2, -o.y); list.push(g);
@@ -1126,10 +1634,11 @@ const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP -
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
+const lows = [], patches = [];
 let ground = null, far = null, street = null, skyline = null, upper = null, choices = [];
 const spawns = [];
 // part of a floor that lies lower or higher: its picture there, and the sides down or up to it
-function level({ r, z: dz, c }, z, top) {
+function level({ r, z: dz, c, foot, ledge }, z, top) {
   const g = new THREE.ShapeGeometry(shapes(r)).rotateX(-Math.PI / 2).translate(0, z + dz, 0), out = [new THREE.Mesh(g, top)];
   const lo = Math.min(dz, 0), hi = dz > 0 ? dz : -SLAB, p = [];           // within the slab its own edge is the side
   if (hi - lo > 0.01 && (dz > 0 || dz < -SLAB)) for (const ring of r.flat()) ring.forEach((a, i) => {
@@ -1140,29 +1649,76 @@ function level({ r, z: dz, c }, z, top) {
     const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); s.computeVertexNormals();
     out.push(new THREE.Mesh(s, new THREE.MeshStandardMaterial({ color: c || '#55524c', roughness: 0.9, side: THREE.DoubleSide })));
   }
+  if (ledge?.length) out.push(new THREE.Mesh(new THREE.ShapeGeometry(shapes(ledge)).rotateX(-Math.PI / 2).translate(0, z - SLAB + 0.008, 0), top));
+  const [edge, inner, hue] = foot || [];
+  for (const [r, m] of [[edge, FACADE_SIDE], [inner, hue ? new THREE.MeshStandardMaterial({ color: hue, roughness: 0.9 }) : WALL_SIDE]]) { const q = r && prism(r, z + dz - SLAB, z, [WALL_TOP, m], true); if (q) out.push(q); }
   for (const m of out) m.receiveShadow = true;
   return out;
 }
+// the sides of a higher part of a floor, seen from the lower one beside it
+function ledges(sides, z) {
+  const p = [];
+  for (const [line, h] of sides) line.slice(1).forEach((b, i) => {
+    const a = line[i], y0 = z, y1 = z + h - SLAB + 0.01;
+    p.push(a[0], y0, -a[1], b[0], y0, -b[1], b[0], y1, -b[1], a[0], y0, -a[1], b[0], y1, -b[1], a[0], y1, -a[1]);
+  });
+  if (!p.length) return [];
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, LEDGE); m.receiveShadow = true;
+  return [m];
+}
+// clean floor under things that stand on legs, over the floor's picture, which shows them from above
+function underlay(f, z) {
+  const p = [], uv = [], ix = [];
+  for (const [x, y, w, d, deg, u0, v0, u1, v1, up = 0] of f.clean.q) {
+    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), n = p.length / 3;
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      p.push(x + (c * w * i - s * d * j) / 2, z + up + 0.004, -y + (s * w * i + c * d * j) / 2); uv.push(i < 0 ? u0 : u1, 1 - (j < 0 ? v0 : v1));
+    }
+    ix.push(n, n + 2, n + 1, n, n + 3, n + 2);
+  }
+  const g = new THREE.BufferGeometry(), t = tex(f.clean.texture, [0, 0, 1, 1]);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: t, roughness: 1, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  m.receiveShadow = true; m.renderOrder = 1;
+  return m;
+}
 function buildFloors() {
 for (const f of M.floors) {
-  const z = elev(f.n), isRoof = f.name === 'Roof';
+  const isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
+  const walls = new THREE.Group();
+  let props, lids, softfloor = null;
+  // a floor, and the parts of it that lie lower: these have their own height, walls and picture
+  const lay = (f, z, part) => {
   const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
   const slab = prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]);
-  if (slab) { slab.castShadow = !isRoof; group.add(slab); }
+  if (slab) {
+    const n = slab.geometry.groups.filter(g => g.materialIndex === 0);          // from below a slab is plain, not the floor's picture mirrored
+    for (const g of n) { slab.geometry.addGroup(g.start, g.count / 2, 1); g.start += g.count / 2; g.count /= 2; }
+    slab.castShadow = !isRoof; group.add(slab);
+  }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
-  const walls = new THREE.Group();
+  if (f.clean) group.add(underlay(f, z));
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
-  const props = buildProps(f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
-  group.add(props, buildStairs(f, z, topMat), buildFixtures(f, z));
-  if (lids) group.add(lids);
-  let softfloor = null;
+  // roofs a storey lower, beside the top floor: they show with that floor, too
+  const deep = i => isRoof && M.ground && i[9] < -2.5, low = (f.props?.items || []).filter(deep);
+  if (low.length) lows.push(buildProps({ props: { items: low } }, z, topMat));
+  const own = buildProps(low.length ? { ...f, props: { ...f.props, items: f.props.items.filter(i => !deep(i)) } } : f, z, topMat), lid = prism(f.hatch || [], z + (isRoof ? 0.24 : -0.12), z + (isRoof ? 0.3 : 0.03), [topMat, METAL]);
+  group.add(buildStairs(f, z, topMat), buildFixtures(f, z));
+  if (part) props.add(own); else group.add(props = own);
+  if (lid) { if (lids) lids.add(lid); else group.add(lids = lid); }
   if ((f.softfloor || []).length) {
     const g = new THREE.ShapeGeometry(shapes(f.softfloor)); g.rotateX(-Math.PI / 2); g.translate(0, z + 0.03, 0);
-    softfloor = new THREE.Mesh(g, SOFTFLOOR); softfloor.renderOrder = 2; group.add(softfloor);
+    const m = new THREE.Mesh(g, SOFTFLOOR); m.renderOrder = 2;
+    if (softfloor) softfloor.add(m); else group.add(softfloor = m);
   }
   const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) walls.add(outline(m)); };
+  if (part) {                                 // below the thresholds of doors that lead up, and below the higher floor's edge
+    add(prism(f.under || [], z, z - part.dz - SLAB, [WALL_TOP, WALL_SIDE], true), false);
+    for (const m of ledges(f.sides || [], z)) group.add(m);
+  }
   if (!isRoof) {
     add(prism(f.plug || [], z - SLAB, z, PLUG), false);
     const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
@@ -1179,16 +1735,18 @@ for (const f of M.floors) {
       add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     }
+    add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
-    const glass = prism(f.windows, z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS]);
-    if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
+    for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
     for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
   } else {
     if (f.raise) add(prism(f.raised, z, z + f.raise, [topMat, FACADE_SIDE], true));   // a higher part of the roof
+    const kerb = prism(f.hatch_rim || [], z - SLAB, z + 0.28, [METAL, METAL]);
+    if (kerb) group.add(kerb);
     for (const [up, y] of [['', z], ['_up', z + (f.raise || 0)]]) {
       add(prism(f['parapet' + up] || [], y, y + 1.0, [COPING, FACADE_SIDE], true));
       const rim = prism(f['skylight_rim' + up] || [], y, y + 0.35, [METAL, METAL]);
@@ -1197,19 +1755,29 @@ for (const f of M.floors) {
       if (glass) { glass.castShadow = false; group.add(glass); }
     }
   }
+  };
+  const z = elev(f.n);
+  lay(f, z);
+  for (const p of f.parts || []) {
+    const was = [FH, WALL];
+    FH = p.storey; WALL = FH - SLAB;
+    lay(p, z + p.dz, p);
+    [FH, WALL] = was;
+  }
   const caps = walls.children.filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
   group.add(join(walls));
   const labels = [], spots = [];
-  for (const l of f.labels || []) {
+  const low = (x, y) => (f.parts || []).reduce((t, p) => p.slab.some(r => encloses(r[0], x, y)) ? Math.min(t, p.dz) : t, 0);
+  for (const l of [f, ...f.parts || []].flatMap(p => p.labels || [])) {
     const d = document.createElement('div');
     d.className = 'lbl' + (l.room ? '' : ' spot'); d.textContent = l.name;
-    const o = new CSS2DObject(d); o.position.set(l.x, z + 1.6, -l.y);
+    const o = new CSS2DObject(d); o.position.set(l.x, z + low(l.x, l.y) + 1.6, -l.y);
     (l.room ? labels : spots).push(o); group.add(o);
   }
   const marks = [];
-  const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + h, -y); group.add(o); marks.push(o); };
+  const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + low(x, y) + h, -y); group.add(o); marks.push(o); };
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
-  for (const [x, y, , below] of f.marks?.cameras || []) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
+  for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
   scene.add(group);
   floors.push({ marks, caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
@@ -1219,25 +1787,34 @@ if (M.ground) {
   // leave the building's footprint open, so stairwells and hatches see the basement
   const holes = (f => f?.outer || (f?.slab || []).map(p => p[0]))(M.floors.find(f => f.n === 1));
   const hl = M.ground.hills;
-  const g = hl ? hillside(hl, r) : new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes, ...M.ground.open || []]]));
+  const seen = hl?.far && M.ground.camera, g = hl ? hillside(hl, r, seen) : new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes, ...M.ground.open || []]]));
   ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex(M.ground.texture, r), roughness: 1 }));
-  if (M.ground.far) melt(ground.material, r, M.ground.far.rect);
+  land(ground.material);
   if (!hl) ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
-  for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE], [2, TERRACE_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
+  if (hl?.decks) { const d = new THREE.Mesh(new THREE.ShapeGeometry(shapes(hl.decks)), ground.material); d.rotation.x = -Math.PI / 2; d.receiveShadow = true; ground.add(d); }
+  for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE], [2, TERRACE_SIDE], [3, DECK_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
   if (M.ground.far) {                       // the rest of the world, coarser, melting into the haze
     const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
-    const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q), roughness: 1 });
-    melt(m, q, q);
-    far = new THREE.Mesh(new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
-    far.rotation.x = -Math.PI / 2; far.position.y = (hl?.rest || 0) - 0.09; far.receiveShadow = true;
+    const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q, THREE.MirroredRepeatWrapping), roughness: 1 });
+    land(m);
+    aloft = new THREE.MeshStandardMaterial({ map: m.map, roughness: 1 }); clean = M.ground.cleaned || []; eye = M.ground.camera; near = M.ground.rect;
+    far = new THREE.Mesh(hl?.far ? hillside(hl.far, q, seen) : new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
+    if (!hl?.far) far.rotation.x = -Math.PI / 2;
+    far.position.y = (hl?.far ? 0 : hl?.rest || 0) - 0.09; far.receiveShadow = true;
     scene.add(far);
+  }
+  // ground that a leaning house covers in the picture: a piece from beside it
+  for (const [m, y] of [[ground.material, -0.036], [far?.material, -0.085]]) {
+    const list = (M.ground.patches || []).filter(([r, [dx, dy]]) => (m !== ground.material) !== (!!near && r.every(([x, y]) => x + dx > near[0] && x + dx < near[0] + near[2] && y + dy > near[1] && y + dy < near[1] + near[3])))
+      .map(([r, [dx, dy]]) => { const g = new THREE.ShapeGeometry(shapes([[r]])), t = g.attributes.uv; for (let i = 0; i < t.count; i++) t.setXY(i, t.getX(i) + dx, t.getY(i) + dy); return g; });
+    if (list.length && m) { const o = new THREE.Mesh(mergeGeometries(list), m); o.rotation.x = -Math.PI / 2; o.position.y = y; o.receiveShadow = true; scene.add(o); patches.push(o); }
   }
   if (M.street?.crowns) leafy = mat(0xffffff, { map: tex(M.street.crowns, [0, 0, 1, 1]), roughness: 1 });
   // around the building; what is taller than a van would stand in the way of a single floor
-  const all = M.street?.items || [], soft = ['tree', 'pine', 'palm', 'bush', 'car', 'estate', 'van', 'truck', 'bike', 'rubble'];
+  const all = M.street?.items || [], soft = ['tree', 'bare', 'pine', 'palm', 'bush', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'rubble'];
   const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) - Math.max(i[10] || 0, 0) > 2.6);
   // walls go with the roof that stands on them
   const under = i => !soft.includes(i[0]) && (i[7] || 0) > 1.4 && high.some(h => {
@@ -1245,14 +1822,12 @@ if (M.ground) {
     return Math.abs(x * Math.cos(a) - y * Math.sin(a)) < h[3] / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) < h[4] / 2;
   });
   // and what stands over an opening in the ground hides the room below
-  const inOpen = (x, y) => (M.ground.open || []).some(r => {
-    let odd = false;
-    for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd;
-    return odd;
-  });
+  const inOpen = (x, y) => (M.ground.open || []).some(r => encloses(r, x, y));
   const over = i => (i[9] || 0) > 0.9 && inOpen(i[1], i[2]), mean = (p, k) => p.pts.reduce((a, q) => a + q[k], 0) / p.pts.length;
-  const tall = i => high.includes(i) || under(i) || over(i);
-  const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? 0 : p.z || 0)) > 2.6;
+  // a crown over an upper floor's rooms goes with the roofs too
+  const roomy = i => ['tree', 'palm'].includes(i[0]) && M.floors.some(f => f.n > 1 && f.name !== 'Roof' && f.slab?.some(s => encloses(s[0], i[1], i[2])));
+  const tall = i => high.includes(i) || under(i) || over(i) || roomy(i);
+  const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? Math.min(0, p.z || 0) : p.z || 0)) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   // ground a storey up: what stands on it would hide 1F
   const raised = z => (z || 0) > 1.7;
@@ -1266,18 +1841,40 @@ if (M.ground) {
   }
   skyline = buildProps({ props: { items: all.filter(tall), paths: paths.filter(up) } }, -0.04, ground.material, true);
   for (const c of M.ground.caves || []) skyline.add(...cave(c, ground.material));
-  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), ground.material, true));
+  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), clean.length ? aloft : ground.material, true));
+  if (lows.length) upper.add(...lows);
   scene.add(street, skyline, upper);
 }
 }
 
 // ground with heights (hills.py): a grid of them in centimetres, less the cells the building stands on
-function hillside({ nx, ny, z, full, cut }, r) {
+function hillside({ nx, ny, z, full, cut }, r, eye) {
   const dx = r[2] / nx, dy = r[3] / ny, pos = [], nor = [], uv = [], idx = [];
+  // land far below 1F lies in the picture where the camera saw it; what a deck hides from the camera takes the nearest that it doesn't
+  const decks = [...M.ground.hills.over || [], ...(f => f?.outer ? f.outer.map(r => [r]) : (f?.slab || []).map(p => [p[0]]))(M.floors.find(f => f.n === 1))], hidden = (x, y) => decks.some(([o, ...inner]) => encloses(o, x, y) && !inner.some(r => encloses(r, x, y)));
+  const seenAt = (x, y, y3) => {
+    const t = eye[2] / (eye[2] - y3) - 1;
+    for (let k = 1; k > 0; k -= 0.1) { const u = x + (x - eye[0]) * t * k, v = y + (y - eye[1]) * t * k; if (!hidden(u, v)) return [u, v]; }
+    for (const r of [0, 0.4, 0.8, 1.3]) for (let a = 0; a < 6.2; a += 0.785) if (!hidden(x + r * Math.cos(a), y + r * Math.sin(a))) return [x + r * Math.cos(a), y + r * Math.sin(a)];
+    return [x, y];
+  };
+  // land under a deck was never seen: it wears clean pieces of the ground beside it, turned over and over
+  const below = M.ground.hills.below, fold = (v, a, b) => a + Math.abs(((v - a) % (2 * (b - a)) + 2 * (b - a)) % (2 * (b - a)) - (b - a)), dark = new Map();
+  const unseen = k => {
+    if (!dark.has(k)) {
+      const [x, y3, y] = [pos[3 * k], pos[3 * k + 1], -pos[3 * k + 2]], b = below[y3 < M.ground.hills.rest + 0.4 ? 1 : 0];
+      pos.push(x, y3, -y); nor.push(0, -1, 0); uv.push(fold(x, b[0], b[2]), fold(y, b[1], b[3])); dark.set(k, pos.length / 3 - 1);
+    }
+    return dark.get(k);
+  };
   const h = (i, j) => z[Math.min(Math.max(j, 0), ny) * (nx + 1) + Math.min(Math.max(i, 0), nx)] / 100;
-  const vert = (x, y, y3, sx, sy) => { const l = Math.hypot(sx, sy, 1); pos.push(x, y3, -y); nor.push(-sx / l, 1 / l, sy / l); uv.push(x, y); return pos.length / 3 - 1; };
+  const vert = (x, y, y3, sx, sy) => { const l = Math.hypot(sx, sy, 1); pos.push(x, y3, -y); nor.push(-sx / l, 1 / l, sy / l); uv.push(...(eye && y3 < -0.2 ? seenAt(x, y, y3) : [x, y])); return pos.length / 3 - 1; };
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) vert(r[0] + i * dx, r[1] + j * dy, h(i, j), (h(i + 1, j) - h(i - 1, j)) / 2 / dx, (h(i, j + 1) - h(i, j - 1)) / 2 / dy);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (full[j * nx + i] === '1') { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, a + 1, b + 1, a, b + 1, b); }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (full[j * nx + i] === '1') {
+    let q = [j * (nx + 1) + i]; q.push(q[0] + 1, q[0] + nx + 2, q[0] + nx + 1);
+    if (below && q.some(k => pos[3 * k + 1] < -0.2 && hidden(uv[2 * k], uv[2 * k + 1]))) q = q.map(unseen);
+    idx.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+  }
   for (const p of cut) {
     const [s] = shapes([p]), { shape, holes } = s.extractPoints(1), mid = shape.reduce((a, q) => [a[0] + q.x / shape.length, a[1] + q.y / shape.length], [0, 0]);
     const i = Math.min(Math.floor((mid[0] - r[0]) / dx), nx - 1), j = Math.min(Math.floor((mid[1] - r[1]) / dy), ny - 1);
@@ -1294,7 +1891,7 @@ function hillside({ nx, ny, z, full, cut }, r) {
   return g;
 }
 // rock over a yard or passage (hills.py): v points, t triangles, foot: how far down its edge hangs, point by point
-function cave({ v, t, foot }, top) {
+function cave({ v, t, foot, edge }, top) {
   const pos = [], uv = [];
   for (let i = 0; i < v.length; i += 3) { pos.push(v[i], v[i + 2], -v[i + 1]); uv.push(v[i], v[i + 1]); }
   let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(t); g.computeVertexNormals();
@@ -1305,7 +1902,7 @@ function cave({ v, t, foot }, top) {
     l = m;
   }
   const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); e.setAttribute('uv', new THREE.Float32BufferAttribute(q, 2)); e.computeVertexNormals();
-  const rock = new THREE.MeshStandardMaterial({ map: ROCK(), color: TERRACE_SIDE.color, roughness: 1, side: THREE.DoubleSide }), under = rock.clone(); under.side = THREE.BackSide;
+  const rock = new THREE.MeshStandardMaterial({ map: edge ? STONE : ROCK(), color: edge || TERRACE_SIDE.color, roughness: 1, side: THREE.DoubleSide }), under = rock.clone(); under.side = THREE.BackSide;
   const out = [new THREE.Mesh(g, top), new THREE.Mesh(g.clone(), under), new THREE.Mesh(e, rock)];
   for (const m of out) m.castShadow = m.receiveShadow = true;
   return out;
@@ -1325,16 +1922,24 @@ function baseWalls(list, side) {
   return m;
 }
 
-// ground picture on rect r: fades into the haze over the last metres before the edge of the world, q
-function melt(m, r, q) {
-  const n = v => v.toFixed(4);
+// the ground's own material
+function land(m, steep = !!(M.ground.hills || M.ground.caves)) {
   m.onBeforeCompile = sh => {
-    sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', `#include <fog_fragment>
-      vec2 at = vMapUv * vec2(${n(r[2])}, ${n(r[3])}) + vec2(${n(r[0] - q[0])}, ${n(r[1] - q[1])});
-      vec2 rim = min(at, vec2(${n(q[2])}, ${n(q[3])}) - at) / 22.0;
-      gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(rim.x, rim.y)));`);
+    // land deep below the house shows the shadows of its picture only: the sun's own would lie beside them
+    sh.vertexShader = 'varying vec3 vLand, vUp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLand = (modelMatrix * vec4(position, 1.0)).xyz; vUp = mat3(modelMatrix) * objectNormal;');
+    sh.fragmentShader = 'varying vec3 vLand, vUp;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('receiveShadow )', 'receiveShadow && vLand.y > -4.5 )'));
+    // the picture was taken from above and has little to say about a rock face: it gets the grain of rock
+    if (steep) {
+      sh.uniforms.rockMap = { value: ROCK() };
+      sh.fragmentShader = 'uniform sampler2D rockMap;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 face = normalize(vUp); float sheer = face.y < -0.9 ? 0.0 : smoothstep(0.25, 0.75, 1.0 - face.y);
+        vec2 side = abs(face.xz) / (abs(face.x) + abs(face.z) + 1e-4);
+        #define grain(k) (texture2D(rockMap, vLand.zy * k).g * side.x + texture2D(rockMap, vLand.xy * k).g * side.y)
+        float g = grain(0.23) * 0.5 + grain(0.071) * 0.5;
+        diffuseColor.rgb = face.y < -0.9 ? mix(diffuseColor.rgb, vec3(0.13, 0.115, 0.09), 0.7) * 5.5 : diffuseColor.rgb * mix(1.0, 0.55 + 3.4 * (g - 0.45), sheer);   // ground under a deck: lit from around only`);
+    }
   };
-  m.customProgramCacheKey = () => [...r, ...q].join();
+  m.customProgramCacheKey = () => 'land' + steep;
 }
 function buildSpawns() {
   for (const [name, letter, x, y, z = 0] of M.spawns || []) {
@@ -1497,7 +2102,7 @@ function setWalk(on) {
 
 // ---------- free camera ----------
 const free = { on: false, yaw: 0, pitch: -0.5, speed: 8, drag: null };
-const keys = new Set();
+const keys = new Map(), pressed = new Map();   // key: since when it is down; and how long it was held since the last picture, so that a slow computer loses no short press
 const modeEl = document.getElementById('mode');
 function setFree(on) {
   const walked = free.walk ? free.from : null;
@@ -1544,7 +2149,7 @@ renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
-  keys.add(k);
+  if (!keys.has(k)) keys.set(k, performance.now());
   if (k === 'f') setFree(free.walk || !free.on);
   else if (k === 't') { setFree(false); overhead(); }
   else if (k === 'y') { setFree(false); angled(); }
@@ -1559,8 +2164,15 @@ addEventListener('keydown', e => {
   else if (/^[1-9]$/.test(k) && choices[+k - 1]) setFloor(choices[+k - 1].id);
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
 });
-addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
-addEventListener('blur', () => keys.clear());
+const letGo = k => { if (keys.has(k)) pressed.set(k, (pressed.get(k) || 0) + performance.now() - keys.get(k)); keys.delete(k); };
+addEventListener('keyup', e => letGo(e.key.toLowerCase()));
+addEventListener('blur', () => { keys.clear(); pressed.clear(); });
+function heldKeys() {   // seconds each key was down since the last picture
+  const now = performance.now();
+  for (const k of [...keys.keys()]) { letGo(k); keys.set(k, now); }
+  const r = new Map([...pressed].map(([k, ms]) => [k, Math.min(ms / 1000, 1)]));
+  pressed.clear(); return r;
+}
 document.getElementById('bTop').onclick = () => { setFree(false); overhead(); };
 document.getElementById('bTilt').onclick = () => { setFree(false); angled(); };
 document.getElementById('bMore').onclick = e => e.currentTarget.setAttribute('aria-expanded', String(document.getElementById('top').classList.toggle('more')));
@@ -1571,8 +2183,7 @@ document.getElementById('bWalk').onclick = () => setWalk(!free.walk);
 const clock = new THREE.Clock();
 const v = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function tick() {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const has = k => keys.has(k);
+  const dt = Math.min(clock.getDelta(), 0.05), held = heldKeys(), has = k => held.has(k), on = Math.max(0, ...['w', 'a', 's', 'd', 'q', 'e', 'c', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].map(k => held.get(k) || 0));   // on: how long a moving key was down
   const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
   if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
   if (free.walk) {
@@ -1584,9 +2195,13 @@ function tick() {
     if (has('a') || has('arrowleft')) v.sub(right);
     if (v.lengthSq()) {
       if (!grid) walkGrid();
-      v.normalize().multiplyScalar((has('shift') ? 5.5 : 3.2) * dt);
-      const p = step(free.at, v.x, v.z) || step(free.at, v.x, 0) || step(free.at, 0, v.z);   // slide along what is in the way
-      if (p) { free.at = p; modeEl.textContent = whereAmI(); }
+      v.normalize().multiplyScalar(has('shift') ? 5.5 : 3.2);
+      for (let left = on; left > 0; left -= 0.05) {   // small steps because of the walls
+        const t = Math.min(left, 0.05), x = v.x * t, z = v.z * t, p = step(free.at, x, z) || step(free.at, x, 0) || step(free.at, 0, z);   // slide along what is in the way
+        if (!p) break;
+        free.at = p;
+      }
+      modeEl.textContent = whereAmI();
     }
     const y = free.at.y + EYE, dy = y - camera.position.y;       // steps are smoothed, a drop is a fall
     camera.position.set(free.at.x, Math.abs(dy) < 0.002 ? y : camera.position.y + (dy < -1 ? Math.max(dy, -9 * dt) : dy * Math.min(1, dt * 14)), free.at.z);
@@ -1600,7 +2215,7 @@ function tick() {
     if (has('a') || has('arrowleft')) v.sub(right);
     if (has(' ') || has('e')) v.y += 1;
     if (has('c') || has('q')) v.y -= 1;
-    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * dt);
+    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * on);
   } else {
     // keyboard panning / turning in overhead mode
     const d = camera.position.distanceTo(controls.target);
@@ -1613,22 +2228,47 @@ function tick() {
     if (has('d') || has('arrowright')) v.add(right);
     if (has('a') || has('arrowleft')) v.sub(right);
     if (v.lengthSq()) {
-      v.normalize().multiplyScalar(d * 0.9 * dt * (has('shift') ? 2.5 : 1));
+      v.normalize().multiplyScalar(d * 0.9 * on * (has('shift') ? 2.5 : 1));
       camera.position.add(v); controls.target.add(v);
     }
     const turn = (has('q') ? 1 : 0) - (has('e') ? 1 : 0);
     if (turn) {
-      const off = camera.position.clone().sub(controls.target).applyAxisAngle(camera.up, turn * 1.6 * dt);
+      const off = camera.position.clone().sub(controls.target).applyAxisAngle(camera.up, turn * 1.6 * on);
       camera.position.copy(controls.target).add(off);
     }
     controls.update();
   }
   for (const f of floors) for (const [list, on] of [[f.labels, state.labels], [f.spots, state.spots]])
     if (f.n === state.floor && on) for (const o of list) o.visible = !free.on || o.position.distanceTo(camera.position) < 11;
+  if (houses.length && skyline?.visible) fadeHouses(dt);
   camera.updateMatrixWorld();
   if (!seen.equals(camera.matrixWorld)) { seen.copy(camera.matrixWorld); redraw(); }
-  if (dirty > 0) { dirty--; renderer.render(scene, camera); labelR.render(scene, camera); }
+  if (dirty > 0) { dirty--; renderer.render(scene, camera); labelR.render(scene, camera); spread(); }
   requestAnimationFrame(tick);
+}
+// signs never lie on top of each other: they move a line up or down, or go: bomb sites first, then room names, cameras, callouts, and the nearer one of two alike.
+// Seen from inside the building they fade with the distance, so the next rooms' names don't cover the wall in front.
+const RANK = { site: 0, room: 1, cam: 2, spot: 3 }, at2d = new THREE.Vector3();
+function spread() {
+  const shown = [];
+  for (const f of floors) if (f.group.visible) for (const [list, kind] of [[f.labels, 'room'], [f.spots, 'spot'], [f.marks, '']]) for (const o of list) {
+    const e = o.element;
+    if (!o.visible || e.style.display === 'none') continue;
+    if (!o.size) { if (!e.offsetWidth) continue; o.size = [e.offsetWidth / 2 + 2, e.offsetHeight / 2 + 2]; }
+    at2d.setFromMatrixPosition(o.matrixWorld);
+    const far = at2d.distanceTo(camera.position); at2d.project(camera);
+    shown.push({ e, far, w: o.size[0], h: o.size[1], x: (at2d.x + 1) * innerWidth / 2, y: (1 - at2d.y) * innerHeight / 2, rank: RANK[kind || (e.classList.contains('site') ? 'site' : 'cam')] });
+  }
+  shown.sort((a, b) => a.rank - b.rank || a.far - b.far);
+  const kept = [];
+  for (const l of shown) {
+    const fits = y => kept.every(k => Math.abs(k.x - l.x) >= k.w + l.w || Math.abs(k.y - y) >= k.h + l.h);
+    const by = [0, 1, -1, 1.6, -1.6].map(k => k * 2 * l.h).find(dy => fits(l.y + dy));   // a line lower or higher, else not at all
+    if (by !== undefined) kept.push({ ...l, y: l.y + by });
+    const o = by === undefined ? '0' : free.on ? Math.max(.25, Math.min(1, 1.5 - l.far / 16)).toFixed(2) : '', m = by ? Math.round(by) + 'px' : '';
+    if (l.e.style.opacity !== o) l.e.style.opacity = o;
+    if (l.e.style.marginTop !== m) l.e.style.marginTop = m;
+  }
 }
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -1644,13 +2284,13 @@ function clearMap() {
     for (const m of [c.material].flat()) if (m && !SHARED.has(m)) { m.map?.dispose(); m.dispose(); }
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
-  for (const o of [ground, far, street, skyline, upper, ...spawns]) if (o) { scene.remove(o); drop(o); }
-  floors.length = spawns.length = 0; ground = far = street = skyline = upper = null;
+  for (const o of [ground, far, street, skyline, upper, ...patches, ...spawns]) if (o) { scene.remove(o); drop(o); }
+  floors.length = spawns.length = lows.length = patches.length = houses.length = 0; shownHouses.value.fill(1); ground = far = street = skyline = upper = aloft = eye = near = null; clean = [];
 }
 function show(model) {
   clearMap();
   M = model;
-  FH = M.storey || 4.2; WALL = FH - SLAB;
+  FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;
   fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);
@@ -1660,6 +2300,7 @@ function show(model) {
   sun.position.set(cx, 0, cz).addScaledVector(to, 120); sun.target.position.set(cx, 0, cz);
   air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = L.ambient[2];
   haze.set(L.horizon);
+  const q = M.ground?.far?.rect; rim.set(q ? [q[0], q[1], q[0] + q[2], q[1] + q[3], M.ground.rim || RIM] : [-1e4, -1e4, 1e4, 1e4, RIM]);
   const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
   const u = dome.material.uniforms; u.low.value = screen(L.horizon); u.high.value = screen(L.sky); u.glow.value = screen(L.sun[0]).multiplyScalar(L.glow ?? 0.5); u.to.value = to;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });
@@ -1672,7 +2313,7 @@ function show(model) {
   controls.target.set(cx, 0, cz);
   setFloor('all'); overhead();
   document.getElementById('loading').hidden = true;
-  window.__view = { scene, camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH };
+  window.__view = { scene, camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH, elev };
   window.__ready = true;
 }
 const maps = read('maps'), pick = document.getElementById('pick'), loading = document.getElementById('loading');
