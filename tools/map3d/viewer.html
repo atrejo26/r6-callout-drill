@@ -1001,9 +1001,9 @@ const BUILD = {
     for (const s of [-1, 1]) x ? k.box(d2, s * (w / 2 - 0.04), 0, 0, 0.05, 0.71, d - 0.08) : k.box(d2, 0, 0, s * (d / 2 - 0.04), w - 0.08, 0.71, 0.05);
     if (Math.max(w, d) > 1.2) x ? k.box(d2, w / 2 - 0.28, 0.12, 0, 0.42, 0.58, d - 0.12) : k.box(d2, 0, 0.12, d / 2 - 0.28, w - 0.12, 0.58, 0.42);
   },
-  table(k, c, w, d) {
-    k.shade(w, d); k.box(c, 0, 0.7, 0, w, 0.06, d, true);
-    k.box(c.clone().multiplyScalar(0.7), 0, 0.62, 0, w - 0.16, 0.08, d - 0.16); legs(k, DARK, w - 0.08, d - 0.08, 0.7, 0.07);
+  table(k, c, w, d, h = 0.76) {
+    k.shade(w, d); k.box(c, 0, h - 0.06, 0, w, 0.06, d, true);
+    k.box(c.clone().multiplyScalar(0.7), 0, h - 0.14, 0, w - 0.16, 0.08, d - 0.16); legs(k, DARK, w - 0.08, d - 0.08, h - 0.06, 0.07);
   },
   round(k, c, w) { k.shade(w * 0.8, w * 0.8); k.cyl(c, 0, 0.7, 0, w / 2, w / 2, 0.05, 24, true); k.cyl(DARK, 0, 0, 0, 0.05, 0.05, 0.7, 8); k.cyl(DARK, 0, 0, 0, w * 0.28, w * 0.24, 0.04); },
   sofa: seat, armchair: seat,
@@ -1018,27 +1018,27 @@ const BUILD = {
     k.raw(new THREE.ExtrudeGeometry(o, { depth: 0.36, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, 0.44, 0), c);
     k.cyl(c, 0, 0.4, 0.01, a * 0.9, a * 0.93, 0.07, 20, true); legs(k, DARK, w * 0.72, d * 0.72, 0.4, 0.035);
   },
-  stool(k, c, w, d) { k.box(c, 0, 0.08, 0, w, 0.36, d, true); legs(k, DARK, w, d, 0.08, 0.06); },
-  cabinet(k, c, w, d) {
+  stool(k, c, w, d, h = 0.44) { k.box(c, 0, 0.08, 0, w, h - 0.08, d, true); legs(k, DARK, w, d, 0.08, 0.06); },
+  cabinet(k, c, w, d, h = 0.9) {
     const side = c.clone().multiplyScalar(0.8), dk = c.clone().multiplyScalar(0.4), x = w >= d, L = Math.max(w, d), n = Math.max(1, Math.round(L / 0.7));
-    k.box(dk, 0, 0, 0, w - 0.06, 0.08, d - 0.06); k.box(side, 0, 0.08, 0, w, 0.78, d); k.box(c, 0, 0.86, 0, w + 0.03, 0.04, d + 0.03, true);
-    for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, 0.7, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, 0.7, 0.02); }
-    for (let i = 0; i < n; i++) { const p = -L / 2 + L * (i + (i % 2 ? 0.14 : n > 1 ? 0.86 : 0.8)) / n; x ? k.box(METAL_GREY, p, 0.6, 0, 0.018, 0.13, d + 0.05) : k.box(METAL_GREY, 0, 0.6, p, w + 0.05, 0.13, 0.018); }   // handles
+    k.box(dk, 0, 0, 0, w - 0.06, 0.08, d - 0.06); k.box(side, 0, 0.08, 0, w, h - 0.12, d); k.box(c, 0, h - 0.04, 0, w + 0.03, 0.04, d + 0.03, true);
+    for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, h - 0.2, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, h - 0.2, 0.02); }
+    for (let i = 0; i < n; i++) { const p = -L / 2 + L * (i + (i % 2 ? 0.14 : n > 1 ? 0.86 : 0.8)) / n; x ? k.box(METAL_GREY, p, h - 0.3, 0, 0.018, 0.13, d + 0.05) : k.box(METAL_GREY, 0, h - 0.3, p, w + 0.05, 0.13, 0.018); }   // handles
   },
   counter(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.06, 0.98, d - 0.06); k.box(c, 0, 0.98, 0, w, 0.06, d, true); },
-  shelf(k, c, w, d) {
-    const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), f = c.clone().multiplyScalar(0.75), n = Math.max(1, Math.round(L / 1.1));
+  shelf(k, c, w, d, H = 1.99) {
+    const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), f = c.clone().multiplyScalar(0.75), n = Math.max(1, Math.round(L / 1.1)), m = Math.max(2, Math.round((H - 0.07) / 0.48)), e = (H - 0.07) / m;
     const b = (col, along, y, len, h, dep) => x ? k.box(col, along, y, 0, len, h, dep) : k.box(col, 0, y, along, dep, h, len);
-    for (let i = 0; i <= n; i++) b(f, -L / 2 + 0.02 + (L - 0.04) * i / n, 0, 0.04, 1.95, D);
-    for (let s = 0; s < 4; s++) {
-      b(f, 0, 0.1 + s * 0.48, L, 0.035, D);
+    for (let i = 0; i <= n; i++) b(f, -L / 2 + 0.02 + (L - 0.04) * i / n, 0, 0.04, H - 0.04, D);
+    for (let s = 0; s < m; s++) {
+      b(f, 0, 0.1 + s * e, L, 0.035, D);
       for (let p = -L / 2 + 0.08; p < L / 2 - 0.25;) {
         const len = 0.16 + rnd() * 0.3, h = 0.16 + rnd() * 0.22;
-        if (rnd() > 0.22 && p + len < L / 2 - 0.05) b(c.clone().offsetHSL((rnd() - 0.5) * 0.05, 0, (rnd() - 0.4) * 0.16), p + len / 2, 0.135 + s * 0.48, len, h, D * 0.8);
+        if (rnd() > 0.22 && p + len < L / 2 - 0.05) b(c.clone().offsetHSL((rnd() - 0.5) * 0.05, 0, (rnd() - 0.4) * 0.16), p + len / 2, 0.135 + s * e, len, h, D * 0.8);
         p += len + 0.03;
       }
     }
-    x ? k.box(c, 0, 1.95, 0, L, 0.04, D, true) : k.box(c, 0, 1.95, 0, D, 0.04, L, true);
+    x ? k.box(c, 0, H - 0.04, 0, L, 0.04, D, true) : k.box(c, 0, H - 0.04, 0, D, 0.04, L, true);
   },
   rack(k, c, w, d) {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(1, Math.round(L / 0.75)), a = new THREE.Color(0x3f8fd8), g = new THREE.Color(0x3fbf6a);
@@ -1054,15 +1054,15 @@ const BUILD = {
     k.box(c, 0, 0, 0, w, 1.9, d, true);
     for (let i = 0; i < n; i++) { const p = -w / 2 + w * (i + 0.5) / n; k.box(dk, p + w / n / 2, 0.05, 0, 0.015, 1.8, d + 0.015); for (let v = 0; v < 3; v++) k.box(dk, p, 1.55 + v * 0.07, 0, w / n * 0.5, 0.02, d + 0.015); }
   },
-  crate(k, c, w, d) { k.box(c, 0, 0, 0, w, 0.55, d, true); const e = c.clone().multiplyScalar(0.6); for (const y of [0, 0.49]) k.box(e, 0, y, 0, w + 0.025, 0.05, d + 0.025); },
+  crate(k, c, w, d, h = 0.55) { k.box(c, 0, 0, 0, w, h, d, true); const e = c.clone().multiplyScalar(0.6); for (const y of h > 0.8 ? [0, h / 2 - 0.025, h - 0.06] : [0, h - 0.06]) k.box(e, 0, y, 0, w + 0.025, 0.05, d + 0.025); },
   pallet(k, c, w, d) { for (let i = 0; i < 5; i++) k.box(c, 0, 0.1, -d / 2 + d * (i + 0.5) / 5, w, 0.03, d / 5 - 0.04, true); for (const s of [-1, 0, 1]) k.box(c.clone().multiplyScalar(0.6), s * (w / 2 - 0.05), 0, 0, 0.08, 0.1, d); },
-  partition(k, c, w, d) { const own = k.plain; k.box(own ? c : new THREE.Color(0x6f767c), 0, 0, 0, w, 1.35, d); k.box(own ? c : DARK, 0, 1.35, 0, w + 0.02, 0.03, d + 0.02); },
-  plant(k, c, w, d) {
+  partition(k, c, w, d, h = 1.38) { const own = k.plain; k.box(own ? c : new THREE.Color(0x6f767c), 0, 0, 0, w, h - 0.03, d); k.box(own ? c : DARK, 0, h - 0.03, 0, w + 0.02, 0.03, d + 0.02); },
+  plant(k, c, w, d, tall) {   // `tall`: with its leaves
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(2, Math.round(L / (D * 0.32)));
-    k.box(new THREE.Color(0x6b6459).lerp(c, 0.6).multiplyScalar(0.85), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
-    const h = Math.min(0.62, D * 0.7);
+    const h = tall ? Math.min(0.62, tall * 0.55) : Math.min(0.62, D * 0.7), box = tall ? tall - h : 0.42;
+    k.box(new THREE.Color(0x6b6459).lerp(c, 0.6).multiplyScalar(0.85), 0, 0, 0, w, box, d); k.box(new THREE.Color(0x2c241b), 0, box, 0, w - 0.08, 0.01, d - 0.08);
     foliageOn(k, c, Math.min(900, Math.max(80, w * d * 360)), () => {
-      const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = 0.4 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
+      const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = box - 0.02 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
       return [x ? u * L : v * D, y, x ? v * D : u * L, x ? 0 : v * 2, 0.8, x ? v * 2 : 0];
     }, Math.min(1, 0.4 + D * 0.7));
     k.box(c.clone().multiplyScalar(0.33), 0, 0.42, 0, x ? L * 0.94 : D * 0.74, h * 0.55, x ? D * 0.74 : L * 0.94);
@@ -1130,11 +1130,11 @@ const BUILD = {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals(); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
     k.raw(g, bark, k.softSpray); g.attributes.color.array.set(C);
   },
-  rubble(k, c, w, d) {   // tumbled chunks, thickest in the middle
-    const n = Math.min(60, Math.max(7, Math.round(w * d * 16)));
+  rubble(k, c, w, d, top = 0.12) {   // tumbled chunks, thickest in the middle
+    const n = Math.min(110, Math.max(7, Math.round(w * d * 16 * (1 + top))));
     for (let i = 0; i < n; i++) {
       const a = rnd() * 6.283, q = Math.pow(rnd(), 0.7), e = 0.07 + rnd() * 0.17, h = e * (0.35 + rnd() * 0.4);
-      const g = new THREE.BoxGeometry(e * (0.8 + rnd() * 0.7), h, e).rotateZ((rnd() - 0.5) * 0.7).rotateY(rnd() * 3.14).translate(Math.cos(a) * q * w * 0.46, h / 2 + (1 - q) * 0.12 * rnd(), Math.sin(a) * q * d * 0.46);
+      const g = new THREE.BoxGeometry(e * (0.8 + rnd() * 0.7), h, e).rotateZ((rnd() - 0.5) * 0.7).rotateY(rnd() * 3.14).translate(Math.cos(a) * q * w * 0.46, h / 2 + (1 - q) * top * rnd(), Math.sin(a) * q * d * 0.46);
       k.raw(g, c.clone().multiplyScalar(0.72 + rnd() * 0.45));
     }
   },
@@ -1224,7 +1224,11 @@ const BUILD = {
   barrel(k, c, w) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.88, r, 0.45); k.cyl(c, 0, 0.45, 0, r, r * 0.88, 0.45, 14, true); for (const y of [0.18, 0.68]) k.cyl(DARK, 0, y, 0, r * 0.98, r * 0.98, 0.05); },
   toilet(k, c, w, d) { k.box(PALE, 0, 0.35, -d / 2 + 0.09, w, 0.45, 0.18); k.cyl(PALE, 0, 0, d * 0.1, w * 0.3, w * 0.45, 0.42, 14, true); },
   sink(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.04, 0.78, d - 0.04); k.box(PALE, 0, 0.78, 0, w, 0.08, d, true); k.box(DARK, 0, 0.86, -d / 2 + 0.05, 0.04, 0.16, 0.04); },
-  bath(k, c, w, d) { k.box(PALE, 0, 0, 0, w, 0.55, d, true); },
+  bath(k, c, w, d, h = 0.55) {   // hollow: a rim, and the bottom lower down
+    const t = Math.min(0.09, Math.min(w, d) * 0.12), P = k.plain ? c : PALE;
+    k.box(P, 0, 0, 0, w, h * 0.35, d, true);
+    for (const e of [-1, 1]) { k.box(P, e * (w - t) / 2, 0, 0, t, h, d, true); k.box(P, 0, 0, e * (d - t) / 2, w - 2 * t, h, t, true); }
+  },
   monitor(k, c, w) { k.box(DARK, 0, 0.78, 0, w, 0.38, 0.05); k.box(new THREE.Color(0x4d6f8f), 0, 0.81, 0.03, w - 0.05, 0.31, 0.01); k.box(DARK, 0, 0.74, 0, 0.12, 0.06, 0.12); },
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
   bush(k, c, w, d, h = 0.3 + 0.55 * Math.min(1, Math.min(w, d) / 0.7)) {
