@@ -1061,11 +1061,14 @@ const BUILD = {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(2, Math.round(L / (D * 0.32)));
     const h = tall ? Math.min(0.62, tall * 0.55) : Math.min(0.62, D * 0.7), box = tall ? tall - h : 0.42;
     k.box(new THREE.Color(0x6b6459).lerp(c, 0.6).multiplyScalar(0.85), 0, 0, 0, w, box, d); k.box(new THREE.Color(0x2c241b), 0, box, 0, w - 0.08, 0.01, d - 0.08);
-    foliageOn(k, c, Math.min(900, Math.max(80, w * d * 360)), () => {
+    foliageOn(k, c, Math.min(1000, Math.max(150, w * d * 460)), () => {
       const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = box - 0.02 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
       return [x ? u * L : v * D, y, x ? v * D : u * L, x ? 0 : v * 2, 0.8, x ? v * 2 : 0];
     }, Math.min(1, 0.4 + D * 0.7));
-    k.box(c.clone().multiplyScalar(0.33), 0, 0.42, 0, x ? L * 0.94 : D * 0.74, h * 0.55, x ? D * 0.74 : L * 0.94);
+    for (let i = 0, m = Math.max(1, Math.round(L / D)), e = L / m; i < m; i++) {   // the thick of the leaves: low mounds, not a block
+      const o = (i + 0.5) * e - L / 2, g = new THREE.IcosahedronGeometry(1, 1).scale(x ? e * 0.55 : D * 0.44, h * (0.5 + rnd() * 0.14), x ? D * 0.44 : e * 0.55).translate(x ? o : 0, box + h * 0.04, x ? 0 : o);
+      core(k, g, c.clone().multiplyScalar(0.6));
+    }
   },
   tree(k, c, w, d, h = Math.min(5, Math.max(3.4, w * 0.85))) {
     const R = Math.max(w, d) / 2, Y = Math.min(R, h * 0.34), bark = new THREE.Color(0x5b4632);
