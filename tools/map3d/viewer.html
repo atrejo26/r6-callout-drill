@@ -963,13 +963,13 @@ const BUILD = {
     k.cyl(bark, 0, 0, 0, 0.09 + R * 0.05, 0.06 + R * 0.03, h - Y, 9);
     if (!k.wild) k.cyl(new THREE.Color(0x6b6459), 0, 0, 0, 0.55, 0.6, 0.45, 18);
     for (let i = 0; i < 4; i++) { const a = i * 1.57 + rnd(), g = new THREE.CylinderGeometry(0.02 + R * 0.01, 0.04 + R * 0.02, R, 6).translate(0, R / 2, 0).rotateZ(-0.8).rotateY(a).translate(0, h - Y * 1.9, 0); k.raw(g, bark, k.soft); }
-    const balls = [];
-    for (let i = 0; i < 34; i++) {
-      const a = i * 2.4 + rnd() * 0.6, u = 1 - 1.75 * (i + 0.5) / 34, q = Math.sqrt(1 - u * u) * (0.62 + rnd() * 0.2), r = R * (0.27 + rnd() * 0.15);
+    const balls = [], away = beyond(k), n = away ? 13 : 34;       // far out: fewer and larger
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.4 + rnd() * 0.6, u = 1 - 1.75 * (i + 0.5) / n, q = Math.sqrt(1 - u * u) * (0.62 + rnd() * 0.2), r = R * (0.27 + rnd() * 0.15) * (away ? 1.4 : 1);
       const x = Math.cos(a) * q * w / 2, y = h - Y + u * Y * 0.8, z = Math.sin(a) * q * d / 2;
       clump(k, tuft(r * 0.94, x, y, z, h - Y * 1.3), c, 0.8); balls.push([x, y, z, r]);
     }
-    foliageOn(k, c, Math.min(1700, (k.plain ? 800 : 420) * R), () => {      // leaves all over the clumps, so that the crown has no hard edge
+    foliageOn(k, c, away ? 70 * R : Math.min(1700, (k.plain ? 800 : 420) * R), () => {      // leaves all over the clumps, so that the crown has no hard edge
       const [x, y, z, r] = balls[Math.floor(rnd() * balls.length)], u = rnd() * 1.7 - 0.7, a = rnd() * 6.283, q = Math.sqrt(Math.max(0, 1 - u * u)), t = r * (0.92 + rnd() * 0.3);
       return [x + Math.cos(a) * q * t, y + u * t * 0.78, z + Math.sin(a) * q * t, Math.cos(a) * q, u + 0.25, Math.sin(a) * q];
     }, 0.9 + R * 0.35);
@@ -1259,12 +1259,14 @@ function woods(ring, y0, h) {
   return g.toNonIndexed();
 }
 // a house further out: walls round an outline and a roof wearing its picture, flat or with a ridge from the middle of
-// the first side to the middle of the third
+// the first side to the middle of the third. With a camera (street.camera) the walls it sees wear the picture too
 function roofed(ring, y0, h, rise) {
   const area = ring.reduce((s, a, i) => { const b = ring[(i + 1) % ring.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
   if (area < 0) ring = rise ? [ring[1], ring[0], ring[3], ring[2]] : [...ring].reverse();
-  const W = [], R = [], U = [], eaves = y0 + h, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tri = (l, ...pts) => { for (const [p, y] of pts) { l.push(p[0], y, -p[1]); if (l === R) U.push(p[0], p[1]); } };
-  ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length]; tri(W, [a, y0], [b, y0], [b, eaves]); tri(W, [a, y0], [b, eaves], [a, eaves]); });
+  const W = [], R = [], U = [], eaves = y0 + h, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tri = (l, ...pts) => { for (const [p, y] of pts) { l.push(p[0], y, -p[1]); if (l === R) { const q = eye ? eye[2] / (eye[2] - y) - 1 : 0; U.push(p[0] + (p[0] - (eye?.[0] || 0)) * q, p[1] + (p[1] - (eye?.[1] || 0)) * q); } } };
+  ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], n = eye && (eye[0] - a[0]) * (b[1] - a[1]) - (eye[1] - a[1]) * (b[0] - a[0]) > 0 ? 8 : 1, l = n > 1 ? R : W;
+    for (let k = 0; k < n; k++) { const lo = y0 + h * k / n, hi = y0 + h * (k + 1) / n; tri(l, [a, lo], [b, lo], [b, hi]); tri(l, [a, lo], [b, hi], [a, hi]); }
+  });
   if (rise) {
     const [a, b, c, d] = ring, m = mid(a, b), n = mid(c, d), top = eaves + rise;
     tri(W, [a, eaves], [b, eaves], [m, top]); tri(W, [c, eaves], [d, eaves], [n, top]);
