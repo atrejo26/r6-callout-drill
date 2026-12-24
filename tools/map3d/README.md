@@ -103,16 +103,21 @@ Trees and rocks wear the picture seen from above unless given a colour.
 from. A `house` in `items` stands on its true foot and wears roof AND fronts as that camera saw them. Its foot is
 camera + (drawn roof edge - camera) * (1 - its height / the camera's). The seam lines of the drawn fronts all point at (x, y): measure a few
 and take the point nearest to all. A house painted from elsewhere takes its own `[x, y, height]` as a last entry, after the lift (Kafe).
+With a fourth figure, `[x, y, height, 1]`, it keeps a picture of its own in `crowns.webp`, and foot, walls and roof as painted go off the
+ground: for tall things that lean far over land that is seen (Fortress' towers). A tower's height is camera * (1 - 1 / ratio), ratio = drawn
+roof edge / foot, both measured from the camera's point.
 Without a colour its hidden sides borrow the picture of a side that is seen well (`houses.py`); with one they are plain in it (a mural must
 not show twice). A lifted `house` (or `hip` with the camera as its last entry) on another's roof is a cornice, a ventilator or a hoarding. The camera's
 height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away.
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
-and trees included, fades into the haze like the ground: things may stand right up to it.
+and trees included, fades into the haze like the ground: things may stand right up to it. `street.rim`: over how many metres (16).
 Two kinds of `paths` are for the far surroundings: `["roofed", 0, outline, eaves height, "#walls", lift, rise]` is a house whose roof wears its
 picture, flat, or with a rise and four corners a ridge from the middle of the first side to the middle of the third; `["woods", 0, outline, height]`
-is a stretch of wood, crowns side by side under the picture.
+is a stretch of wood, crowns side by side under the picture. With `street.camera`, given on its true foot, a `roofed` house also wears its
+picture on the walls that camera sees; the camera's height counts from the ground at 0, so do not use it for houses down in a valley.
+Neither is cut up on sloping land. Trees and palms beyond the near picture are built with far fewer leaves.
 
 `street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely
 mistakes in a built model (blocked doorways, items in walls, bare rooms).
@@ -211,7 +216,8 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts. `co
   floor, `lowwall`s with a lift (`[type, width, points, height, colour, lift]`). What stands over the opening shows only in
   the whole map.
 - Street trees and palms (`tree`, `palm`, without a colour of their own): their painted crowns are taken off the ground, so fit
-  x, y, w, d to the crown as painted. A tree's crown is kept in `crowns.webp` and worn by the model; palms have fronds of their own.
+  x, y, w, d to the crown as painted. A tree's crown is kept in `crowns.webp` and worn by the model; palms have fronds of their own, in the colour the
+  crown is painted (`palm_tints`) unless the item has one.
   Where the art shows a tree's trunk leaning away, x, y is its foot and a tenth value holds the middle of the painted crown:
   `["tree", x, y, w, d, 0, height, null, 0, [x, y]]`.
 - `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` (boxes, or `[width, [[x,y],...]]` for a band along a line) paints out things that

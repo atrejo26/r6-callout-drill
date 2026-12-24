@@ -155,11 +155,11 @@ const DIM = new THREE.Color(0x1a1d22), haze = new THREE.Color(0x1a1d22);   // be
 scene.background = haze;
 scene.fog = new THREE.Fog(haze, 180, 420);
 // everything fades into the haze over the last metres before the edge of the painted world: x0, y0, x1, y1
-const rim = new Float32Array(4), RIM = 16;
+const rim = new Float32Array(5), RIM = 16;
 for (const k in THREE.ShaderLib) THREE.ShaderLib[k].uniforms.rim = { value: rim };
 Object.entries({
-  fog_pars_vertex: 'varying vec3 vRim;', fog_vertex: 'vRim = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;', fog_pars_fragment: 'varying vec3 vRim; uniform float rim[4];',
-  fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / ${RIM.toFixed(1)}; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y)));`,
+  fog_pars_vertex: 'varying vec3 vRim;', fog_vertex: 'vRim = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;', fog_pars_fragment: 'varying vec3 vRim; uniform float rim[5];',
+  fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / rim[4]; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y)));`,
 }).forEach(([k, v]) => { THREE.ShaderChunk[k] += `\n#ifdef USE_FOG\n${v}\n#endif\n`; });
 // sky: a dome that follows the camera, from the haze at the horizon up to the colour overhead
 const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
@@ -488,7 +488,7 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.glass = []; this.fronts = [[], [], []]; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.glass = []; this.fronts = [[], [], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.size = [it[3], it[4]]; return this; }
@@ -529,20 +529,21 @@ class Kit {
   // a block w x d from y0 up to y0 + h, seen by the camera the street was drawn from (its x, y and height): the roof and the
   // sides that face it wear what the picture shows of them, the others are plain
   // Without a colour of its own a house wears the picture of its front on the back as well.
-  seen(col, w, d, y0, h, [X, Y, H]) {
+  seen(col, w, d, y0, h, [X, Y, H, ...own]) {     // own: its part of the sheet of crowns, and what that shows of the ground
     const s = Math.sin(this.rot), c = Math.cos(this.rot), at = (x, z) => [this.x + x * c + z * s, this.y + x * s - z * c];
-    const shot = ([x, y], up) => { const q = H / (H - up); return [X + (x - X) * q, Y + (y - Y) * q]; }, P = [], U = [], Q = [], base = this.up + y0;
+    const low = own.length && this.up - this.lift < -8 ? this.up - this.lift : 0;      // down in a valley: the picture lies there
+    const shot = ([x, y], up) => { const q = (H - low) / (H - up), a = X + (x - X) * q, b = Y + (y - Y) * q; return own.length ? [own[0] + own[2] * Math.min(1, Math.max(0, (a - own[4]) / own[6])), own[1] + own[3] * Math.min(1, Math.max(0, (b - own[5]) / own[7]))] : [a, b]; }, P = [], U = [], Q = [], base = this.up + y0;
     const quad = (list, pts, from = pts) => { for (const i of [0, 1, 2, 0, 2, 3]) { const [p, up] = pts[i]; list.push(p[0], this.z + up, -p[1]); if (list === P) U.push(...shot(from[i][0], from[i][1])); } };
     const C = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, b]) => at(a * w / 2, b * d / 2)), shown = C.map((a, i) => { const b = C[(i + 1) % 4]; return (X - a[0]) * (b[1] - a[1]) - (Y - a[1]) * (b[0] - a[0]) > 0; });
     const roof = C.map(p => [p, base + h]), [fx, fy, fw, fh] = M.ground.far?.rect || [-1e9, -1e9, 2e9, 2e9], [u, v] = shot([this.x, this.y], base + h);
-    quad(u > fx && u < fx + fw && v > fy && v < fy + fh ? P : Q, roof);
+    quad(own.length || u > fx && u < fx + fw && v > fy && v < fy + fh ? P : Q, roof);
     C.forEach((a, i) => {
       const b = C[(i + 1) % 4], j = this.sides ? this.sides[i] : shown[i] ? i : -1, n = j < 0 ? 1 : 10, a1 = C[j], b1 = C[(j + 1) % 4];
       for (let k = 0; k < n; k++) { const lo = base + h * k / n, hi = base + h * (k + 1) / n; quad(j < 0 ? Q : P, [[a, lo], [b, lo], [b, hi], [a, hi]], j < 0 ? undefined : [[a1, lo], [b1, lo], [b1, hi], [a1, hi]]); }
     });
     const mesh = (p, uv) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g; };
     if (this.up <= 1) houses.push({ ring: C, lo: base, hi: base + h, on: 1 });
-    if (P.length) this.front(mesh(P, U));
+    if (P.length) this.front(mesh(P, U), own.length);
     if (Q.length) { const g = this.own(mesh(Q)), a = new Float32Array(Q.length); for (let i = 0; i < Q.length / 3; i++) col.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.fronts[2].push(g); }
   }
   // the house it belongs to: what stands on a roof goes with the one below
@@ -551,10 +552,10 @@ class Kit {
     if (id < 0 && this.up > 1) id = houses.reduce((b, o, i) => { const l = Math.hypot((o.ring[0][0] + o.ring[2][0]) / 2 - this.x, (o.ring[0][1] + o.ring[2][1]) / 2 - this.y); return l < b[0] ? [l, i] : b; }, [1e9, 0])[1];
     g.setAttribute('house', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); return g;
   }
-  front(g) {
+  front(g, own) {
     const U = g.attributes.uv.array, far = !near || U.some((v, i) => i % 2 ? v < near[1] || v > near[1] + near[3] : v < near[0] || v > near[0] + near[2]), n = g.attributes.normal;
     for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);      // its light is painted: lit like the ground beside it
-    this.fronts[far || cleaned(this.x, this.y) ? 1 : 0].push(this.own(g));
+    this.fronts[own ? 3 : far || cleaned(this.x, this.y) ? 1 : 0].push(this.own(g));
   }
   wear(g) {
     const p = g.attributes.position, t = g.attributes.uv, [X, Y, H] = this.pic;
@@ -997,20 +998,20 @@ const BUILD = {
     }
   },
   palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
-    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, n = 13, R = Math.min(w, d) / 2;
+    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, away = beyond(k), n = away ? 9 : 13, R = Math.min(w, d) / 2;
     const leaf = k.plain ? c.getHSL({}) : { h: 0.225, s: 0.34, l: 0.283 };
     for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
     for (let i = 0; i < n; i++) {      // each frond: a drooping rib with a row of leaflets on both sides, yellower to the tip
-      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.4, W = 0.22 + R * 0.13, N = 11, tone = rnd() * 0.07;
+      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.4, W = 0.22 + R * 0.13, N = away ? 5 : 11, E = away ? 0.13 : 0.055, tone = rnd() * 0.07;
       const at = (t, o, dy = 0) => [Math.cos(a) * r * t - Math.sin(a) * o + lean, h + up * Math.sin(t * 2.6) - t * t * R * 0.55 + dy, Math.sin(a) * r * t + Math.cos(a) * o];
       for (let part = 0; part < 3; part++) {
         const p = [];
         for (let j = 0; j < N; j++) if (Math.floor(j * 3 / N) === part) for (const s of [-1, 1]) {
           const t = (j + 0.4) / N, l = W * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.2)) * (0.85 + rnd() * 0.3);
-          p.push(...at(t - 0.055, 0), ...at(t + 0.055, 0), ...at(Math.min(1.08, t + 0.13), s * l, -l * 0.42));
+          p.push(...at(t - E, 0), ...at(t + E, 0), ...at(Math.min(1.08, t + 0.13), s * l, -l * 0.42));
         }
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
-        k.raw(g, new THREE.Color().setHSL(leaf.h - part * 0.02 + tone * 0.4, leaf.s + part * 0.05, leaf.l * 0.6 + part * 0.06 + tone), k.soft);
+        k.raw(g, k.plain ? new THREE.Color().setHSL(leaf.h - 0.01 - part * 0.01 + tone * 0.2, leaf.s * 1.25, leaf.l * (0.95 + part * 0.3 + tone * 4)) : new THREE.Color().setHSL(leaf.h - part * 0.02 + tone * 0.4, leaf.s + part * 0.05, leaf.l * 0.6 + part * 0.06 + tone), k.soft);
       }
     }
   },
@@ -1171,7 +1172,7 @@ function finishKit(k, photoMat) {
   add(k.far, aloft, true);
   if (photoMat) add(k.photo, photoMat, false);
   add(k.aloft, aloft, false);
-  k.fronts.forEach((l, i) => { const o = l.length && add(l, fading(i < 2 ? { map: (i ? aloft : photoMat).map } : { vertexColors: true }), false); if (o) o.receiveShadow = i === 2; });
+  k.fronts.forEach((l, i) => { const o = l.length && add(l, fading(i === 2 ? { vertexColors: true } : { map: [photoMat, aloft, , leafy][i].map }), false); if (o) o.receiveShadow = i === 2; });
   if (k.smoke.length) for (let n = 0; n < 3; n++) {        // puffs in three sizes, always facing the camera
     const l = k.smoke.filter(q => Math.min(2, Math.floor(q[3] * 3)) === n), o = new THREE.BufferGeometry();
     o.setAttribute('position', new THREE.Float32BufferAttribute(l.flatMap(q => q.slice(0, 3)), 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(l.flatMap(q => [q[4], q[4], q[4] * 0.98]), 3));
@@ -2024,7 +2025,7 @@ function show(model) {
   sun.position.set(cx, 0, cz).addScaledVector(to, 120); sun.target.position.set(cx, 0, cz);
   air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = L.ambient[2];
   haze.set(L.horizon);
-  const q = M.ground?.far?.rect; rim.set(q ? [q[0], q[1], q[0] + q[2], q[1] + q[3]] : [-1e4, -1e4, 1e4, 1e4]);
+  const q = M.ground?.far?.rect; rim.set(q ? [q[0], q[1], q[0] + q[2], q[1] + q[3], M.ground.rim || RIM] : [-1e4, -1e4, 1e4, 1e4, RIM]);
   const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
   const u = dome.material.uniforms; u.low.value = screen(L.horizon); u.high.value = screen(L.sky); u.glow.value = screen(L.sun[0]).multiplyScalar(L.glow ?? 0.5); u.to.value = to;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });
