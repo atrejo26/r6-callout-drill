@@ -76,6 +76,7 @@ Per floor, all optional:
 | `hatches` | `[x,y]` hatch centres by hand, all of them, where a wall hides part of a symbol |
 | `not_wall` | `[x,y]` on a white object wrongly read as wall |
 | `levels` | `[{"pts": outline, "z": -0.7, "side": "#rrggbb", "items": true}, ...]`: parts of the floor that lie lower (or higher) than the rest: water basins, a pit, a sunken room. With `items` whatever stands there moves along; without, give things there their own lift (Lair's boats) |
+| `split` | `[{"pts": outline, "z": -0.85, "reach": 0.5}, ...]`: rooms of this floor that lie lower than the rest (Clubhouse's 1F). Each part is built as a floor of its own, with its own perspective, wall height, picture and doors, and joined to this one. Draw the outline along the middle of the walls, by their feet, and along the foot of open edges. Walls within `reach` metres of a part's room stand on its floor, a door on the higher of its two sides. Everything standing in the outline moves along; the steps up (`flight`, `to` = rise / (storey - z)) belong to the lower part, and so does the wall below their top |
 | `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
 | `pillars` | `[x,y,r]` round pillar the build missed |
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
@@ -137,6 +138,9 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts. `co
 - A strip that crosses over a counter, or joins another at a post, hangs overhead: a `beam`, not a `lowwall`.
 - Ground heights: count the treads of outdoor steps (0.19 m each); a Basement door or garage that opens outdoors, or
   a ladder that starts on the Basement's drawing, puts the ground there a storey down; ground a floor's picture lights is level with it.
+- Low steps indoors on a floor with `lean`: measure the wall faces on both sides of them. Where one side's walls reach farther in
+  by the same share all along, that side's floor is really lower: use `split`. The Basement below it goes down by the whole-map key
+  `"sunk"`, and the ground outside its doors by `street.hills`.
 - White, flat, sharp-edged shapes are walls or pillars. Soft-edged white is light: not a wall.
 - A ladder symbol stands beside the ladder, not on it, on every floor that sees it: the ladder runs from the
   lowest floor with an up arrow to the lowest with a down arrow. Look for its rails at the roof edge near by.

@@ -29,9 +29,9 @@ const { chromium } = require('playwright'); const fs = require('fs'), path = req
       }
     }
     const miss = [], all = [];
-    for (const f of M.floors) for (const l of f.labels || []) {
+    for (const f of M.floors.flatMap(f => [f, ...(f.parts || []).map(p => ({ ...p, n: f.n }))])) for (const l of f.labels || []) {
       if (!l.room) continue;
-      const y = (f.n - 1) * FH, ok = got.some(g => Math.abs(g.y - y) < 1.9 && Math.hypot(g.x - l.x, g.z + l.y) < 1.6);
+      const y = (w.elev?.(f.n) ?? (f.n - 1) * FH) + (f.dz || 0), ok = got.some(g => Math.abs(g.y - y) < 1.9 && Math.hypot(g.x - l.x, g.z + l.y) < 1.6);
       all.push(l.name); if (!ok) miss.push(`${f.name} ${l.name} (${Math.round(l.x / M.metres_per_px)},${Math.round((M.size[1] - l.y) / M.metres_per_px)})`);
     }
     return { rooms: all.length, miss, steps, spots: got.map(g => [Math.round(g.x / M.metres_per_px), Math.round((M.size[1] + g.z) / M.metres_per_px), +g.y.toFixed(2)]), starts: M.spawns.map(s => w.standNear(s[2], 0, -s[3])), ms: Math.round(performance.now() - t0), left: todo.length };

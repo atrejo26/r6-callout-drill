@@ -131,7 +131,8 @@ let FH = 4.2;            // floor to floor, metres; set per map
 const SLAB = 0.35;       // floor thickness
 let WALL = FH - SLAB;    // wall height
 const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5;
-const elev = n => (n - 1) * FH;   // 1F at ground level
+const elev = n => (n - 1) * FH - (n < 1 ? sunk : 0);   // 1F at ground level
+let sunk = 0;            // a Basement that lies deeper than a storey
 
 
 // ---------- renderer / scene ----------
@@ -408,6 +409,7 @@ const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, 
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), COPING = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
 const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true });
+const LEDGE = mat(0x55524c, { side: THREE.DoubleSide });
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -985,7 +987,7 @@ const BUILD = {
 const PROP = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
   for (let i = 0; i < 26; i++) {
@@ -1212,29 +1214,49 @@ function level({ r, z: dz, c }, z, top) {
   for (const m of out) m.receiveShadow = true;
   return out;
 }
+// the sides of a higher part of a floor, seen from the lower one beside it
+function ledges(sides, z) {
+  const p = [];
+  for (const [line, h] of sides) line.slice(1).forEach((b, i) => {
+    const a = line[i], y0 = z, y1 = z + h - SLAB + 0.01;
+    p.push(a[0], y0, -a[1], b[0], y0, -b[1], b[0], y1, -b[1], a[0], y0, -a[1], b[0], y1, -b[1], a[0], y1, -a[1]);
+  });
+  if (!p.length) return [];
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, LEDGE); m.receiveShadow = true;
+  return [m];
+}
 function buildFloors() {
 for (const f of M.floors) {
-  const z = elev(f.n), isRoof = f.name === 'Roof';
+  const isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
+  const walls = new THREE.Group();
+  let props, lids, softfloor = null;
+  // a floor, and the parts of it that lie lower: these have their own height, walls and picture
+  const lay = (f, z, part) => {
   const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
   const slab = prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]);
   if (slab) { slab.castShadow = !isRoof; group.add(slab); }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
-  const walls = new THREE.Group();
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
   // roofs a storey lower, beside the top floor: they show with that floor, too
   const deep = i => isRoof && M.ground && i[9] < -2.5, low = (f.props?.items || []).filter(deep);
   if (low.length) lows.push(buildProps({ props: { items: low } }, z, topMat));
-  const props = buildProps(low.length ? { ...f, props: { ...f.props, items: f.props.items.filter(i => !deep(i)) } } : f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
-  group.add(props, buildStairs(f, z, topMat), buildFixtures(f, z));
-  if (lids) group.add(lids);
-  let softfloor = null;
+  const own = buildProps(low.length ? { ...f, props: { ...f.props, items: f.props.items.filter(i => !deep(i)) } } : f, z, topMat), lid = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
+  group.add(buildStairs(f, z, topMat), buildFixtures(f, z));
+  if (part) props.add(own); else group.add(props = own);
+  if (lid) { if (lids) lids.add(lid); else group.add(lids = lid); }
   if ((f.softfloor || []).length) {
     const g = new THREE.ShapeGeometry(shapes(f.softfloor)); g.rotateX(-Math.PI / 2); g.translate(0, z + 0.03, 0);
-    softfloor = new THREE.Mesh(g, SOFTFLOOR); softfloor.renderOrder = 2; group.add(softfloor);
+    const m = new THREE.Mesh(g, SOFTFLOOR); m.renderOrder = 2;
+    if (softfloor) softfloor.add(m); else group.add(softfloor = m);
   }
   const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) walls.add(outline(m)); };
+  if (part) {                                 // below the thresholds of doors that lead up, and below the higher floor's edge
+    add(prism(f.under || [], z, z - part.dz - SLAB, [WALL_TOP, WALL_SIDE], true), false);
+    for (const m of ledges(f.sides || [], z)) group.add(m);
+  }
   if (!isRoof) {
     add(prism(f.plug || [], z - SLAB, z, PLUG), false);
     const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
@@ -1269,19 +1291,29 @@ for (const f of M.floors) {
       if (glass) { glass.castShadow = false; group.add(glass); }
     }
   }
+  };
+  const z = elev(f.n);
+  lay(f, z);
+  for (const p of f.parts || []) {
+    const was = [FH, WALL];
+    FH = p.storey; WALL = FH - SLAB;
+    lay(p, z + p.dz, p);
+    [FH, WALL] = was;
+  }
   const caps = walls.children.filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
   group.add(join(walls));
   const labels = [], spots = [];
-  for (const l of f.labels || []) {
+  const low = (x, y) => (f.parts || []).reduce((t, p) => p.slab.some(r => encloses(r[0], x, y)) ? Math.min(t, p.dz) : t, 0);
+  for (const l of [f, ...f.parts || []].flatMap(p => p.labels || [])) {
     const d = document.createElement('div');
     d.className = 'lbl' + (l.room ? '' : ' spot'); d.textContent = l.name;
-    const o = new CSS2DObject(d); o.position.set(l.x, z + 1.6, -l.y);
+    const o = new CSS2DObject(d); o.position.set(l.x, z + low(l.x, l.y) + 1.6, -l.y);
     (l.room ? labels : spots).push(o); group.add(o);
   }
   const marks = [];
-  const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + h, -y); group.add(o); marks.push(o); };
+  const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + low(x, y) + h, -y); group.add(o); marks.push(o); };
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
-  for (const [x, y, , below] of f.marks?.cameras || []) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
+  for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
   scene.add(group);
   floors.push({ marks, caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
@@ -1722,7 +1754,7 @@ function clearMap() {
 function show(model) {
   clearMap();
   M = model;
-  FH = M.storey || 4.2; WALL = FH - SLAB;
+  FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;
   fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);
@@ -1744,7 +1776,7 @@ function show(model) {
   controls.target.set(cx, 0, cz);
   setFloor('all'); overhead();
   document.getElementById('loading').hidden = true;
-  window.__view = { scene, camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH };
+  window.__view = { scene, camera, controls, setFree, setWalk, setFloor, walkGrid, standNear, step, floorAt, floors, free, renderer, redraw, M, FH, elev };
   window.__ready = true;
 }
 const maps = read('maps'), pick = document.getElementById('pick'), loading = document.getElementById('loading');

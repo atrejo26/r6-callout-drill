@@ -21,7 +21,7 @@ const { chromium } = require('playwright'); const fs = require('fs'), path = req
       const w = window.__view, btn = [...document.querySelectorAll('#floors button')].find(x => x.textContent === floor);
       if (!btn) throw new Error('no floor button ' + floor);
       btn.click();
-      const f = w.M.floors.find(x => x.name === floor), el = f ? (f.n - 1) * w.FH : 0, m = w.M.metres_per_px;
+      const f = w.M.floors.find(x => x.name === floor), el = f ? w.elev(f.n) : 0, m = w.M.metres_per_px;
       const [k, dx, dy] = f?.fit || [1, 0, 0];     // coordinates are the floor's own picture's
       const at = q => { let [x, y, h] = q.split(',').map(Number); x = x * k + dx; y = y * k + dy; return [x * m, h + el, y * m - w.M.size[1]]; };
       w.controls.enableDamping = false; w.controls.maxPolarAngle = 3; w.controls.minDistance = 0.1;

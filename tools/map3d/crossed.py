@@ -22,9 +22,9 @@ def main(folders):
     for folder in folders:
         m = json.load(open(os.path.join(folder, 'model.json')))
         M, H = m['metres_per_px'], m['size'][1]
-        for f in m['floors']:
+        for f in (g for h in m['floors'] for g in (h, *h.get('parts', []))):
             for key, polys in f.items():
-                for i, p in enumerate(polys if is_polys(polys) else []):
+                for i, p in enumerate(polys if key != 'sides' and is_polys(polys) else []):
                     edges = [(r[j], r[(j + 1) % len(r)]) for r in p for j in range(len(r))]
                     for x, e in enumerate(edges):
                         if any(cross(*e, *o) for o in edges[x + 1:]):

@@ -61,11 +61,13 @@ class Hills:
         return ''.join(full), cut
 
 
-def base_walls(hills, rings, storey, doors, soft, above):
+def base_walls(hills, rings, storey, doors, soft, above, parts=()):
     """Where the ground lies below the building's edge: outer wall pieces [x1, y1, x2, y2, bottom1, bottom2,
-    1 under the house or 0 under a terrace], seen from outside only. Left open at the Basement's doors and breakable walls."""
+    1 under the house or 0 under a terrace], seen from outside only. Left open at the Basement's doors and breakable walls.
+    parts: lower parts of 1F, whose own walls go down to their floor."""
     shape = lambda ps: [Polygon(p[0]).buffer(0) for p in ps if len(p[0]) > 2]
     ways, gates, house, out = STRtree(shape(doors)), STRtree(shape(soft)), STRtree(shape(above)), []
+    deep = [(p['dz'], STRtree(shape(p['slab']))) for p in parts]
     for ring in rings:
         P = np.asarray(ring, float)
         if Polygon(P).exterior.is_ccw is False:
@@ -87,7 +89,8 @@ def base_walls(hills, rings, storey, doors, soft, above):
                 za, zb = (hills.at(*(v + nv * 0.15)) - 0.15 for v in (a, b))
                 if kind == 1:
                     za, zb = max(za, DOOR_TOP - storey), max(zb, DOOR_TOP - storey)
-                if kind == 2 or min(za, zb) > -SLAB:
+                floor = min((z for z, t in deep if t.query(Point(mid), 'dwithin', 0.25).size), default=0)
+                if kind == 2 or min(za, zb) > floor - SLAB:
                     run = None
                     continue
                 if run and run[0] == (kind, held) and k % 6:
@@ -208,13 +211,13 @@ def apply(model, spec, to_m):
     points = [[*to_m(x, y), h] for x, y, h in spec['points']]
     ground, first = model['ground'], next(f for f in model['floors'] if f['n'] == 1)
     hills = Hills(points, spec.get('rest', 0), ground['rect'])
-    rings = [p[0] for p in first['slab']]
+    rings, parts = first.get('outer') or [p[0] for p in first['slab']], first.get('parts', [])
     pits = [[to_m(*q) for q in r] for r in spec.get('open', [])]
     full, cut = hills.cells(unary_union([Polygon(r).buffer(0) for r in rings + pits]))
     below = next((f for f in model['floors'] if f['n'] == 0), {})
     ground['hills'] = dict(nx=hills.nx, ny=hills.ny, rest=hills.rest, z=[int(v) for v in np.round(hills.z * 100).ravel()], full=full, cut=cut,
                            base=base_walls(hills, rings, model['storey'], below.get('doors', []), below.get('soft', []),
-                                           [p for k in ('walls', 'soft', 'windows', 'doors') for p in first[k]]))
+                                           [p for f in (first, *parts) for k in ('walls', 'soft', 'windows', 'doors') for p in f[k]], parts))
     rim = rims(hills, rings)
     if rim:
         ground['hills']['base'] += rim
