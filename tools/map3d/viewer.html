@@ -1990,7 +1990,7 @@ function setWalk(on) {
 
 // ---------- free camera ----------
 const free = { on: false, yaw: 0, pitch: -0.5, speed: 8, drag: null };
-const keys = new Set();
+const keys = new Map(), pressed = new Map();   // key: since when it is down; and how long it was held since the last picture, so that a slow computer loses no short press
 const modeEl = document.getElementById('mode');
 function setFree(on) {
   const walked = free.walk ? free.from : null;
@@ -2037,7 +2037,7 @@ renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
-  keys.add(k);
+  if (!keys.has(k)) keys.set(k, performance.now());
   if (k === 'f') setFree(free.walk || !free.on);
   else if (k === 't') { setFree(false); overhead(); }
   else if (k === 'y') { setFree(false); angled(); }
@@ -2052,8 +2052,15 @@ addEventListener('keydown', e => {
   else if (/^[1-9]$/.test(k) && choices[+k - 1]) setFloor(choices[+k - 1].id);
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
 });
-addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
-addEventListener('blur', () => keys.clear());
+const letGo = k => { if (keys.has(k)) pressed.set(k, (pressed.get(k) || 0) + performance.now() - keys.get(k)); keys.delete(k); };
+addEventListener('keyup', e => letGo(e.key.toLowerCase()));
+addEventListener('blur', () => { keys.clear(); pressed.clear(); });
+function heldKeys() {   // seconds each key was down since the last picture
+  const now = performance.now();
+  for (const k of [...keys.keys()]) { letGo(k); keys.set(k, now); }
+  const r = new Map([...pressed].map(([k, ms]) => [k, Math.min(ms / 1000, 1)]));
+  pressed.clear(); return r;
+}
 document.getElementById('bTop').onclick = () => { setFree(false); overhead(); };
 document.getElementById('bTilt').onclick = () => { setFree(false); angled(); };
 document.getElementById('bMore').onclick = e => e.currentTarget.setAttribute('aria-expanded', String(document.getElementById('top').classList.toggle('more')));
@@ -2064,8 +2071,7 @@ document.getElementById('bWalk').onclick = () => setWalk(!free.walk);
 const clock = new THREE.Clock();
 const v = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function tick() {
-  const gone = clock.getDelta(), dt = Math.min(gone, 0.05);   // walking goes in small steps because of the walls; flying keeps its speed on a slow computer
-  const has = k => keys.has(k);
+  const dt = Math.min(clock.getDelta(), 0.05), held = heldKeys(), has = k => held.has(k), on = Math.max(0, ...['w', 'a', 's', 'd', 'q', 'e', 'c', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].map(k => held.get(k) || 0));   // on: how long a moving key was down
   const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
   if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
   if (free.walk) {
@@ -2077,9 +2083,13 @@ function tick() {
     if (has('a') || has('arrowleft')) v.sub(right);
     if (v.lengthSq()) {
       if (!grid) walkGrid();
-      v.normalize().multiplyScalar((has('shift') ? 5.5 : 3.2) * dt);
-      const p = step(free.at, v.x, v.z) || step(free.at, v.x, 0) || step(free.at, 0, v.z);   // slide along what is in the way
-      if (p) { free.at = p; modeEl.textContent = whereAmI(); }
+      v.normalize().multiplyScalar(has('shift') ? 5.5 : 3.2);
+      for (let left = on; left > 0; left -= 0.05) {   // small steps because of the walls
+        const t = Math.min(left, 0.05), x = v.x * t, z = v.z * t, p = step(free.at, x, z) || step(free.at, x, 0) || step(free.at, 0, z);   // slide along what is in the way
+        if (!p) break;
+        free.at = p;
+      }
+      modeEl.textContent = whereAmI();
     }
     const y = free.at.y + EYE, dy = y - camera.position.y;       // steps are smoothed, a drop is a fall
     camera.position.set(free.at.x, Math.abs(dy) < 0.002 ? y : camera.position.y + (dy < -1 ? Math.max(dy, -9 * dt) : dy * Math.min(1, dt * 14)), free.at.z);
@@ -2093,7 +2103,7 @@ function tick() {
     if (has('a') || has('arrowleft')) v.sub(right);
     if (has(' ') || has('e')) v.y += 1;
     if (has('c') || has('q')) v.y -= 1;
-    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * Math.min(gone, 0.25));
+    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * on);
   } else {
     // keyboard panning / turning in overhead mode
     const d = camera.position.distanceTo(controls.target);
@@ -2106,12 +2116,12 @@ function tick() {
     if (has('d') || has('arrowright')) v.add(right);
     if (has('a') || has('arrowleft')) v.sub(right);
     if (v.lengthSq()) {
-      v.normalize().multiplyScalar(d * 0.9 * dt * (has('shift') ? 2.5 : 1));
+      v.normalize().multiplyScalar(d * 0.9 * on * (has('shift') ? 2.5 : 1));
       camera.position.add(v); controls.target.add(v);
     }
     const turn = (has('q') ? 1 : 0) - (has('e') ? 1 : 0);
     if (turn) {
-      const off = camera.position.clone().sub(controls.target).applyAxisAngle(camera.up, turn * 1.6 * dt);
+      const off = camera.position.clone().sub(controls.target).applyAxisAngle(camera.up, turn * 1.6 * on);
       camera.position.copy(controls.target).add(off);
     }
     controls.update();
