@@ -496,6 +496,8 @@ def flatten(a, mk, pairs, K=1, lean=None, deck=None, over=((), ())):
         white = np.bincount(lab.ravel(), (tiny[..., :3].min(-1) > 235).ravel(), num)
         ticks = (ticks & (white > .15 * n)[lab]).astype(np.uint8)
     need = grow(ticks, 11) | grow(mk['trim'], 7) | grow(now, 7)      # the walls' white paint reaches past their edges
+    if 'headers' in mk:                                     # the beam over an archway, painted on the floor below it
+        need |= grow(mk['headers'], 9)
     num, lab, st, _ = cv2.connectedComponentsWithStats((tiny[..., :3].min(-1) > 215).astype(np.uint8), connectivity=8)
     by = np.unique(lab[grow(ticks, 25) > 0])                 # bits of a door symbol beside the door as built
     need |= grow(np.isin(lab, [i for i in by if i and st[i, 4] < 260]).astype(np.uint8), 5)

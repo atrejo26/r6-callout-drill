@@ -130,7 +130,7 @@ let M = null;            // the model being shown
 let FH = 4.2;            // floor to floor, metres; set per map
 const SLAB = 0.35;       // floor thickness
 let WALL = FH - SLAB;    // wall height
-const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5;
+const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5, HEADER = 2.5;
 const elev = n => (n - 1) * FH - (n < 1 ? sunk : 0);   // 1F at ground level
 let sunk = 0;            // a Basement that lies deeper than a storey
 
@@ -246,10 +246,16 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow) {
       groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), shade(e, y)]);
     }
   };
+  // the end of a wall, in a doorway: no picture of its own, so it takes the colours at the corner of the face beside it
+  const own = (i, j, n) => skin.strips[skin.at[which][i][j][n]], inside = (i, j, n) => sides[i]?.[j]?.[n] !== '1';
+  const beside = (i, j, n, m) => {
+    const p = (n + m - 1) % m, q = (n + 1) % m, s = inside(i, j, p) && own(i, j, p), t = inside(i, j, q) && own(i, j, q);
+    return s ? [s[0] + s[2] - 1, s[1], 1] : t ? [t[0], t[1], 1] : null;
+  };
   polys.forEach((p, i) => p.forEach((ring, j) => {
     const area = ring.reduce((t, a, n) => { const b = ring[(n + 1) % ring.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0);
     const turn = (area > 0) === (j === 0);      // walk with the solid on the left
-    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = !out && skin && skin.strips[skin.at[which][i][j][n]]; const tint = glow?.[i]?.[j]?.[n]; turn ? quad(a, b, out, strip, false, tint) : quad(b, a, out, strip, true, tint); });
+    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = !out && skin && (own(i, j, n) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.9 && beside(i, j, n, ring.length)); const tint = glow?.[i]?.[j]?.[n]; turn ? quad(a, b, out, strip, false, tint) : quad(b, a, out, strip, true, tint); });
   }));
   for (const [y, up] of [[z1, 1], [z0, -1]]) {
     if (up < 0 && z0 <= floor) continue;        // stands on the floor
@@ -370,6 +376,19 @@ function grain(m, w, h) {
   };
   return m;
 }
+// plain painted things: fine grain, soft stains and faint streaks down their sides, so that large faces do not look like cut card
+function worn(m) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.grainMap = { value: GRAIN };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wAt;').replace('#include <project_vertex>', '#include <project_vertex>\nwAt = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D grainMap; varying vec3 wAt;\nfloat spot(vec2 q) { return texture2D(grainMap, q).g - .5; }')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wN = abs(cross(dFdx(wAt), dFdy(wAt))); bool flat_ = wN.y > max(wN.x, wN.z);
+        vec2 wUv = flat_ ? wAt.xz : wN.x > wN.z ? wAt.zy : wAt.xy;
+        diffuseColor.rgb *= 1. + .32 * spot(wUv * .9) + .4 * spot(wUv * .017) + .6 * spot(wUv * .0027 + .37) + (flat_ ? 0. : .4 * spot(wUv * vec2(.021, .0016)));`);
+  };
+  return m;
+}
 // other outside walls ("style" in a map's props): light grey drawings, tinted with the map's own colour
 const blots = (x, w, h, n, r, a) => { let q = 23; const f = () => (q = (q * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < n; i++) { x.fillStyle = f() < 0.6 ? `rgba(0,0,0,${a * f()})` : `rgba(255,255,255,${a * f()})`; x.beginPath(); x.ellipse(f() * w, f() * h, r * (0.3 + f()), r * (0.2 + f() * 0.6), f() * 3, 0, 7); x.fill(); } };
@@ -408,13 +427,13 @@ const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness:
 const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), COPING = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
-const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true });
+const LINTEL_SIDE = mat(0xb8b2a8), HEADER_TOP = mat(0x77736d), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true });
 const LEDGE = mat(0x55524c, { side: THREE.DoubleSide });
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
-for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE, HEADER_TOP]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 // what hangs over a cleaned part of the street wears the picture as it was
-let aloft = null, clean = [];
+let aloft = null, clean = [], eye = null, near = null;      // eye: where the street picture was taken from
 const encloses = (r, x, y) => { let odd = false; for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd; return odd; };
 const cleaned = (x, y) => aloft && clean.some(r => encloses(r, x, y));
 let leafy = null;                     // tree crowns, with the sheet of their pictures
@@ -493,6 +512,23 @@ class Kit {
     for (let i = 0; i < p.count; i++) uv.setXY(i, this.x + (p.getX(i) - this.x) * near, this.y + (-p.getZ(i) - this.y) * near);
     list.push(g);
   }
+  // a block w x d from y0 up to y0 + h, seen by the camera the street was drawn from (its x, y and height): the roof and the
+  // sides that face it wear what the picture shows of them, the others are plain
+  seen(col, w, d, y0, h, [X, Y, H]) {
+    const s = Math.sin(this.rot), c = Math.cos(this.rot), at = (x, z) => [this.x + x * c + z * s, this.y + x * s - z * c];
+    const shot = ([x, y], up) => { const q = H / (H - up); return [X + (x - X) * q, Y + (y - Y) * q]; }, P = [], U = [], Q = [], base = this.up + y0;
+    const quad = (list, pts) => { for (const i of [0, 1, 2, 0, 2, 3]) { const [p, up] = pts[i]; list.push(p[0], this.z + up, -p[1]); if (list === P) U.push(...shot(p, up)); } };
+    const C = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, b]) => at(a * w / 2, b * d / 2));
+    quad(P, C.map(p => [p, base + h]));
+    C.forEach((a, i) => {
+      const b = C[(i + 1) % 4], face = (X - a[0]) * (b[1] - a[1]) - (Y - a[1]) * (b[0] - a[0]) > 0, n = face ? 6 : 1;
+      for (let j = 0; j < n; j++) { const lo = base + h * j / n, hi = base + h * (j + 1) / n; quad(face ? P : Q, [[a, lo], [b, lo], [b, hi], [a, hi]]); }
+    });
+    const mesh = (p, uv) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g; };
+    const far = !near || U.some((v, i) => i % 2 ? v < near[1] || v > near[1] + near[3] : v < near[0] || v > near[0] + near[2]);
+    (far || cleaned(this.x, this.y) ? this.aloft : this.photo).push(mesh(P, U));
+    if (Q.length) { const g = mesh(Q), a = new Float32Array(Q.length); for (let i = 0; i < Q.length / 3; i++) col.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.solid.push(g); }
+  }
   // roof slopes: polygons of [x, height, z] in the item's own frame, corners counter-clockwise from above
   slopes(col, quads) {
     const p = [];
@@ -566,6 +602,18 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
   }
   k.box(DARK, 0, clear, -l / 2 + 0.02, w * 0.72, 0.16 * s, 0.05); k.box(DARK, 0, clear, l / 2 - 0.02, w * 0.72, 0.14 * s, 0.05);
 }
+// a skin over rings [z, middle y, half width, half height] with rounded corners; a0 to a1: only that part of the way round (0 = right, .25 = top)
+function loft(rings, n = 20, a0 = 0, a1 = 1, r = 1) {
+  const v = [], uv = [], ix = [], m = n + 1;
+  for (const [z, y, w, h] of rings) for (let i = 0; i <= n; i++) {
+    const a = (a0 + (a1 - a0) * i / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), e = 0.8;
+    v.push(Math.sign(c) * Math.abs(c) ** e * w * r, y + Math.sign(s) * Math.abs(s) ** e * h * r, z); uv.push(0, 0);
+  }
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < n; i++) { const q = j * m + i; ix.push(q, q + m, q + 1, q + 1, q + m, q + m + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+  if (a0 === 0 && a1 === 1) { const N = g.attributes.normal; for (let j = 0; j < rings.length; j++) { const p = j * m, q = p + n, t = new THREE.Vector3(N.getX(p) + N.getX(q), N.getY(p) + N.getY(q), N.getZ(p) + N.getZ(q)).normalize(); N.setXYZ(p, t.x, t.y, t.z); N.setXYZ(q, t.x, t.y, t.z); } }
+  return g.toNonIndexed();
+}
 const foliage = c => c.clone().multiplyScalar(0.65 + rnd() * 0.6);
 // a tree's crown: clumps that wear the picture seen from above, or the item's own colour
 const clump = (k, g, c, near) => k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, k.crown, near);
@@ -606,6 +654,7 @@ const EAVE = 0.18;      // roof thickness at the edges
 const roofBase = (k, c, w, d, h) => k.box(c.clone().multiplyScalar(0.8), 0, 0, 0, w, Math.min(EAVE, h), d);
 const BUILD = {
   // roofs, h high at the ridge. gable: ridge along the depth, hip: along the longer side, shed: high at the back
+  house(k, c, w, d, h = 6) { if (k.pic || eye) k.seen(c, w, d, 0, h, k.pic || eye); else k.box(c, 0, 0, 0, w, h, d, true); },
   gable(k, c, w, d, h = w * 0.3) {
     const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
     k.slopes(c, [[[-a, e, -b], [-a, e, b], [0, h, b], [0, h, -b]], [[a, e, b], [a, e, -b], [0, h, -b], [0, h, b]]]);
@@ -620,6 +669,12 @@ const BUILD = {
     const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
     k.slopes(c, [[[-a, e, b], [a, e, b], [a, h, -b], [-a, h, -b]]]);
     const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[a, e, -b], [-a, e, -b], [-a, h, -b], [a, h, -b]], [[-a, e, -b], [-a, e, b], [-a, h, -b]], [[a, e, b], [a, e, -b], [a, h, -b]]]); k.plain = p;
+  },
+  // where two sheds meet at a corner of the house: highest at the bottom right
+  corner(k, c, w, d, h = 1) {
+    const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
+    k.slopes(c, [[[-a, e, -b], [-a, e, b], [a, h, b]], [[-a, e, -b], [a, h, b], [a, e, -b]]]);
+    const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[-a, e, b], [a, e, b], [a, h, b]], [[a, e, b], [a, e, -b], [a, h, b]]]); k.plain = p;
   },
   // roof lantern: a closed box at the back, glass sloping down from it to a kerb (higher on the small ones)
   lantern(k, c, w, d, h = 2) {
@@ -716,6 +771,39 @@ const BUILD = {
       k.raw(new THREE.CylinderGeometry(0.035, 0.035, 2.3 * s, 8).rotateX(Math.PI / 2).translate(a * 0.82 * s, 0.04, -0.3 * s), STEEL);
       for (const b of [-0.85, 0.25]) k.raw(new THREE.BoxGeometry(0.04, Math.hypot(0.6, 0.42) * s, 0.05).rotateZ(a * 0.61).translate(a * 0.62 * s, 0.32 * s, b * s), STEEL);
     }
+  },
+  // aircraft with tilting rotors, in three pieces: its body (nose at the top, w across the cabin), the wing (front edge at the top), an engine pod with the hub on it
+  airframe(k, c, w, l, h = 2) {
+    const R = [[0, .62, .03, .03], [.008, .62, .2, .16], [.025, .6, .32, .27], [.055, .58, .42, .38], [.1, .55, .48, .46], [.16, .52, .5, .5], [.32, .52, .5, .5], [.4, .6, .5, .58], [.52, .62, .5, .56], [.62, .68, .47, .49], [.74, .78, .38, .38], [.86, .9, .28, .28], [.97, .98, .22, .22], [1, 1, .1, .1]].map(([t, y, a, b]) => [(t - .5) * l, y * h, a * w, b * h]);
+    k.raw(loft(R, 24), c);
+    const at = t => { const z = (t - .5) * l, j = Math.max(1, R.findIndex(r => r[0] >= z)), u = (z - R[j - 1][0]) / (R[j][0] - R[j - 1][0]); return R[j].map((v, i) => R[j - 1][i] + (v - R[j - 1][i]) * u); }, pane = k.plain && w > 1.2 ? new THREE.Color(0x5a2a2a) : DARK;
+    for (const [a, b] of [[.13, .235], [.265, .37], [.03, .105], [.395, .47]]) k.raw(loft([.05, .065, .08, .095, .11].map(at), 6, a, b, 1.012), pane);      // cockpit panes
+    for (const a of [-1, 1]) k.raw(loft([[-.02, .3, .02, .03], [.0, .3, .1, .14], [.05, .3, .15, .2], [.13, .3, .15, .2], [.2, .31, .08, .13], [.23, .32, .02, .03]].map(([t, y, p, q]) => [t * l, y * h, p * w, q * h]), 14).translate(a * w * .52, 0, 0), c);
+  },
+  wing(k, c, w, d, h = 0.35) {
+    const g = loft([[-.5, .58, 0], [-.45, .62, 0], [-.12, .94, -.02], [0, 1, -.02], [.12, .94, -.02], [.45, .62, 0], [.5, .58, 0]].map(([t, q]) => [t * w, h / 2, q * d / 2, h / 2]), 16).rotateY(Math.PI / 2);
+    k.raw(g, c); for (const a of [-1, 1]) k.box(c.clone().multiplyScalar(.8), a * w * .27, h * .1, d * .34, w * .3, h * .5, d * .16);     // flaps
+  },
+  pod(k, c, w, d, h = 2.3) { k.raw(new THREE.LatheGeometry([[0, 0], [.55, 0], [.78, .12], [.98, .4], [1, .62], [.9, .82], [.62, .93], [.36, .97], [.34, 1.1], [.2, 1.18], [0, 1.2]].map(([r, y]) => new THREE.Vector2(r * w / 2, y * h)), 20).scale(1, 1, d / w), c); },
+  // shipping container with corrugated steel sides between posts and rails, w x d
+  container(k, c, w, d, h = 2.6) {
+    const dim = c.clone().multiplyScalar(0.72), t = .1, wave = (n, len, up, put) => {     // n folds along len, up high; put(a, depth, b) places a point
+      const P = [], N = 4 * n, D = i => (i % 4 === 1 || i % 4 === 2 ? .045 : 0);
+      for (let i = 0; i < N; i++) { const a = len * ((i + .5 * (i % 2)) / N - .5), b = len * ((i + 1 + .5 * ((i + 1) % 2)) / N - .5), A = D(i), B = D(i + 1); for (const [p, q, y] of [[a, A, 0], [b, B, 0], [b, B, up], [a, A, 0], [b, B, up], [a, A, up]]) P.push(...put(p, q, y)); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.computeVertexNormals(); k.raw(g, c);
+    };
+    const nd = Math.max(3, Math.round(d / .3)), nw = Math.max(3, Math.round(w / .3)), H = h - 2 * t;
+    for (const a of [-1, 1]) {
+      wave(nd, d - 2 * t, H, (p, q, y) => [a * (w / 2 - q), t + y, -a * p]); wave(nw, w - 2 * t, H, (p, q, y) => [a * p, t + y, a * (d / 2 - q)]);
+      for (const b of [-1, 1]) k.box(dim, a * (w - t) / 2, 0, b * (d - t) / 2, t, h, t);
+      for (const y of [0, h - t]) { k.box(dim, a * (w - t) / 2, y, 0, t, t, d); k.box(dim, 0, y, a * (d - t) / 2, w, t, t); }
+    }
+    wave(nd, d - 2 * t, w - 2 * t, (p, q, x) => [x - w / 2 + t, h - .02 - q, p]);
+  },
+  cart(k, c, w, l) {   // hand trolley: a tray on castors, its load on top, a bent tube to push it by at the back
+    k.box(c, 0, 0.16, 0, w, 0.05, l); k.box(c, 0, 0.21, 0, w - 0.08, 0.24, l - 0.08, true);
+    for (const a of [-1, 1]) { k.box(c, a * (w / 2 - 0.02), 0.21, 0, 0.04, 0.3, l); k.box(c, 0, 0.21, a * (l / 2 - 0.02), w, 0.3, 0.04); k.box(STEEL, a * (w / 2 - 0.05), 0.2, -l / 2 - 0.05, 0.035, 0.75, 0.035); for (const b of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 12).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.08), 0.08, b * (l / 2 - 0.12)), TYRE); }
+    k.box(STEEL, 0, 0.93, -l / 2 - 0.05, w - 0.065, 0.035, 0.035);
   },
   trailer(k, c, w, l, h = 0.95) {   // flat cart with boards round it; the drawbar sticks out at the top
     k.box(c, 0, 0.5, 0, w, 0.08, l, true);
@@ -903,9 +991,9 @@ const BUILD = {
     k.cyl(brass, 0, h + w * 0.1, 0, 0.012, 0.012, Math.max(0.1, WALL - h - w * 0.1), 5); ball(0, 0);
     for (let i = 0; i < 6; i++) { const a = i / 6 * 2 * Math.PI; k.raw(new THREE.BoxGeometry(R, 0.02, 0.02).translate(R / 2, h + w * 0.1, 0).rotateY(a), brass); ball(Math.cos(a) * R, Math.sin(a) * R); }
   },
-  globe(k, c, w, d, h = 2.2) {   // round lamp on a bracket, turned with its back to the wall
+  globe(k, c, w, d, h = 2.2) {   // round lamp on a bracket (as long as d), turned with its back to the wall
     k.raw(new THREE.SphereGeometry(w / 2, 14, 10).translate(0, h, 0), k.plain ? c : new THREE.Color(0xfff6e0));
-    k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, 0, 0.09, 0.07, 0.09); k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, -w * 0.45, 0.05, 0.05, w * 0.9);
+    k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, 0, 0.09, 0.07, 0.09); const l = d > w * 1.4 ? d : w * 0.9; k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, -l / 2, 0.05, 0.05, l);
   },
   // round door of a strongroom, standing open: w across, d thick, bolts all round and a wheel on its front
   vault(k, c, w, d) {
@@ -984,10 +1072,10 @@ const BUILD = {
     for (const a of [-1, 1]) for (const b of [-0.37, 0.24, 0.38]) k.raw(new THREE.CylinderGeometry(r, r, 0.28, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.16), r, b * l), TYRE);
   },
 };
-const PROP = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+const PROP = worn(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
   for (let i = 0; i < 26; i++) {
@@ -1200,7 +1288,7 @@ const lows = [];
 let ground = null, far = null, street = null, skyline = null, upper = null, choices = [];
 const spawns = [];
 // part of a floor that lies lower or higher: its picture there, and the sides down or up to it
-function level({ r, z: dz, c }, z, top) {
+function level({ r, z: dz, c, foot, ledge }, z, top) {
   const g = new THREE.ShapeGeometry(shapes(r)).rotateX(-Math.PI / 2).translate(0, z + dz, 0), out = [new THREE.Mesh(g, top)];
   const lo = Math.min(dz, 0), hi = dz > 0 ? dz : -SLAB, p = [];           // within the slab its own edge is the side
   if (hi - lo > 0.01 && (dz > 0 || dz < -SLAB)) for (const ring of r.flat()) ring.forEach((a, i) => {
@@ -1211,6 +1299,9 @@ function level({ r, z: dz, c }, z, top) {
     const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); s.computeVertexNormals();
     out.push(new THREE.Mesh(s, new THREE.MeshStandardMaterial({ color: c || '#55524c', roughness: 0.9, side: THREE.DoubleSide })));
   }
+  if (ledge?.length) out.push(new THREE.Mesh(new THREE.ShapeGeometry(shapes(ledge)).rotateX(-Math.PI / 2).translate(0, z - SLAB + 0.008, 0), top));
+  const [edge, inner, hue] = foot || [];
+  for (const [r, m] of [[edge, FACADE_SIDE], [inner, hue ? new THREE.MeshStandardMaterial({ color: hue, roughness: 0.9 }) : WALL_SIDE]]) { const q = r && prism(r, z + dz - SLAB, z, [WALL_TOP, m], true); if (q) out.push(q); }
   for (const m of out) m.receiveShadow = true;
   return out;
 }
@@ -1243,7 +1334,7 @@ for (const f of M.floors) {
   // roofs a storey lower, beside the top floor: they show with that floor, too
   const deep = i => isRoof && M.ground && i[9] < -2.5, low = (f.props?.items || []).filter(deep);
   if (low.length) lows.push(buildProps({ props: { items: low } }, z, topMat));
-  const own = buildProps(low.length ? { ...f, props: { ...f.props, items: f.props.items.filter(i => !deep(i)) } } : f, z, topMat), lid = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
+  const own = buildProps(low.length ? { ...f, props: { ...f.props, items: f.props.items.filter(i => !deep(i)) } } : f, z, topMat), lid = prism(f.hatch || [], z + (isRoof ? 0.24 : -0.12), z + (isRoof ? 0.3 : 0.03), [topMat, METAL]);
   group.add(buildStairs(f, z, topMat), buildFixtures(f, z));
   if (part) props.add(own); else group.add(props = own);
   if (lid) { if (lids) lids.add(lid); else group.add(lids = lid); }
@@ -1273,6 +1364,7 @@ for (const f of M.floors) {
       add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     }
+    add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
     const glass = prism(f.windows, z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS]);
@@ -1283,6 +1375,8 @@ for (const f of M.floors) {
     if (rim) group.add(rim);
   } else {
     if (f.raise) add(prism(f.raised, z, z + f.raise, [topMat, FACADE_SIDE], true));   // a higher part of the roof
+    const kerb = prism(f.hatch_rim || [], z - SLAB, z + 0.28, [METAL, METAL]);
+    if (kerb) group.add(kerb);
     for (const [up, y] of [['', z], ['_up', z + (f.raise || 0)]]) {
       add(prism(f['parapet' + up] || [], y, y + 1.0, [COPING, FACADE_SIDE], true));
       const rim = prism(f['skylight_rim' + up] || [], y, y + 0.35, [METAL, METAL]);
@@ -1335,7 +1429,7 @@ if (M.ground) {
     const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
     const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q), roughness: 1 });
     melt(m, q, q);
-    aloft = new THREE.MeshStandardMaterial({ map: m.map, roughness: 1 }); clean = M.ground.cleaned || [];
+    aloft = new THREE.MeshStandardMaterial({ map: m.map, roughness: 1 }); clean = M.ground.cleaned || []; eye = M.ground.camera; near = M.ground.rect;
     far = new THREE.Mesh(new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
     far.rotation.x = -Math.PI / 2; far.position.y = (hl?.rest || 0) - 0.09; far.receiveShadow = true;
     scene.add(far);
@@ -1749,7 +1843,7 @@ function clearMap() {
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
   for (const o of [ground, far, street, skyline, upper, ...spawns]) if (o) { scene.remove(o); drop(o); }
-  floors.length = spawns.length = lows.length = 0; ground = far = street = skyline = upper = aloft = null; clean = [];
+  floors.length = spawns.length = lows.length = 0; ground = far = street = skyline = upper = aloft = eye = near = null; clean = [];
 }
 function show(model) {
   clearMap();

@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 PER_M, ROWS, WIDE = 56, 96, 2048          # strip pixels per metre along the wall and from top to foot; picture width
-MIN, THIN = 11, 5                         # strips seen narrower than MIN picture pixels only lend the room their colours, under THIN nothing
+MIN, THIN, CLEAR = 11, 5, 32              # strips seen narrower than MIN picture pixels only lend the room their colours, under THIN nothing; from CLEAR on they are sharp
 
 
 def edges(shapes, sides):
@@ -107,7 +107,7 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         if strip < MIN:
             plain.append((where, room))
         else:
-            seen.append((where, room, im[..., :3], bad))
+            seen.append((where, room, im[..., :3], bad, strip))
         looks.setdefault(room, []).append((im[..., :3], bad))
     colours = {}
     for room, faces in looks.items():
@@ -122,7 +122,7 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         rows = np.stack([np.interp(np.arange(ROWS), np.flatnonzero(ok), rows[ok, c]) for c in range(3)], 1)
         colours[room] = cv2.GaussianBlur(rows.astype(np.float32)[:, None], (1, 5), 0)[:, 0]
     done, index = [], {}
-    for where, room, im, bad in seen:
+    for where, room, im, bad, strip in seen:
         if bad.any():
             # under the wall's own white line: carry the picture on upwards; elsewhere fill in
             first = np.where((~bad).any(0), (~bad).argmax(0), ROWS)
@@ -137,6 +137,12 @@ def straighten(art, K, lean, shapes, sides, mk, m):
             if room in colours:
                 far = np.clip(cv2.distanceTransform(cv2.copyMakeBorder(bad.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_REPLICATE), cv2.DIST_L2, 3)[1:-1, 1:-1] / 14, 0, 1)[..., None]
                 im = (im * (1 - far) + colours[room][:, None] * far).astype(np.uint8)
+        t = np.clip((strip - MIN) / (CLEAR - MIN), 0, 1)                      # a narrow strip stretched to a wall is all streaks: keep its tones only
+        if t < 1:
+            t = t * t * (3 - 2 * t)
+            own = cv2.GaussianBlur(np.median(im, 1).astype(np.float32)[:, None], (1, 9), 0)
+            im = cv2.GaussianBlur(im, (0, 0), sigmaX=1 + PER_M * .45 * (1 - t), sigmaY=1, borderType=cv2.BORDER_REPLICATE).astype(np.float32)
+            im = np.clip(own + (im - own) * (.4 + .6 * t), 0, 255).astype(np.uint8)
         index[where] = len(done)
         done.append(im)
     for room, c in colours.items():

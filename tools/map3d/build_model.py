@@ -511,6 +511,11 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
             cv2.fillPoly(hand, [np.array(poly, np.int32)], 1)
         mk['slab'] = hand
     mk['ticks'] = mk['doors'].copy()                # door symbols, painted on the floor
+    if 'headers' in extra:         # beams over open archways, drawn as an even strip between two wall ends
+        mk['headers'] = np.zeros_like(mk['walls'])
+        for x0, y0, x1, y1 in extra['headers']:
+            mk['headers'][y0:y1, x0:x1] = 1
+        mk['headers'] &= 1 - (mk['walls'] | mk['soft'] | mk['windows'] | mk['doors'])
     along = tilt.stand_walls(mk, lean, 11, 125) if lean else lambda m: m
     s = mk['slab']
     # outside = everything not enclosed by this floor's slab
@@ -546,7 +551,9 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
         mk['parapet'] = s & (1 - cv2.erode(s, k(int(0.35 / M))))
         for x0, y0, x1, y1 in extra.get('norail', []):   # a way onto the roof
             mk['parapet'][y0:y1, x0:x1] = 0
-        mk['slab'] = s & (1 - sky)
+        mk['hatch'] = boxes('fh', 1.45) & s & (1 - sky)      # lids on a kerb
+        mk['hatch_rim'] = ring(mk['hatch'], 7) & s
+        mk['slab'] = s & (1 - sky) & (1 - mk['hatch'])
         mk['walls'] = z
         if 'raise' in extra:           # "raise": [height, polygon]: part of the roof lies higher
             up = z.copy()
@@ -892,7 +899,8 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
             tunnel = ((a[..., 3] > 100) & (a[..., 0] > 70) & (a[..., 2] > 70) & (a[..., 1] < 60)).astype(np.uint8)
             if f['n'] in leans:
                 tunnel = leans[f['n']].warp(tunnel)
-        for x, y, d, w in drone_holes(tunnel, mk['walls'] | mk['soft'] | mk.get('facade', 0)):
+        thick = cv2.dilate(mk['walls'] | mk['soft'] | mk.get('facade', 0), np.ones((5, 5), np.uint8))
+        for x, y, d, w in drone_holes(tunnel, thick):
             if any(np.hypot(x - u, y - v) < 15 for u, v in extras.get(str(f['n']), {}).get('no_drone', [])):
                 continue
             o, n = np.array(m(f['n'], x, y)), np.array([np.sin(np.radians(d)), np.cos(np.radians(d))])
@@ -904,6 +912,8 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
             if len(t):
                 o = o + n * t[np.argmin(np.abs(t))]
                 out.setdefault('drones', []).append([*(round(float(v), 2) for v in o), round(float(d), 1), round(float(np.clip(w * M * fits.get(f['n'], [1])[0], 0.4, 0.7)), 2)])
+        for x, y, d in extras.get(str(f['n']), {}).get('drones', []):      # by hand, in a wall that is only a prop
+            out.setdefault('drones', []).append([*(round(float(v), 2) for v in m(f['n'], x, y)), d, .5])
         sites = {}
         for e in got.get('bmb', []):
             sites.setdefault(e['text'][:1], []).append([*m(f['n'], *px(e)), e['text'][1:]])
@@ -991,26 +1001,39 @@ def share_out(masks, fits, whole, parts):
 
 def edges_open(fl, parts):
     """Where a higher part of a floor ends beside a lower one without a wall: lines for the viewer to close below the slab."""
-    area = lambda ps: unary_union([Polygon(p[0], p[1:]).buffer(0) for p in ps])
     levels = [(0, fl)] + [(p['dz'], p) for p in parts]
-    walls = unary_union([area(f[key]) for _, f in levels for key in ('walls', 'soft', 'windows', 'doors')] + [area(p['under']) for p in parts]).buffer(.04)
+    walls = unary_union([region(f[key]) for _, f in levels for key in ('walls', 'soft', 'windows', 'doors')] + [region(p['under']) for p in parts]).buffer(.04)
     for z, p in levels[1:]:
         for z2, higher in levels:
             if z2 > z:
-                line = area(higher['slab']).boundary.intersection(area(p['slab']).buffer(.12)).difference(walls)
+                line = region(higher['slab']).boundary.intersection(region(p['slab']).buffer(.12)).difference(walls)
                 for g in getattr(line, 'geoms', [line]):
                     if g.geom_type == 'LineString' and g.length > .1:
                         p.setdefault('sides', []).append([[[round(x, 3), round(y, 3)] for x, y in g.simplify(.03).coords], round(z2 - z, 3)])
+
+
+def region(ps):
+    return unary_union([Polygon(p[0], p[1:]).buffer(0) for p in ps])
+
+
+def poly_rings(g):
+    return [[[[round(x, 3), round(y, 3)] for x, y in list(q.coords)[:-1]] for q in (p.exterior, *p.interiors)]
+            for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > 0.02]
 
 
 def sink(fl, lv, ring):
     """A part of a floor that lies lower or higher ("levels"): cut from the slab and kept apart, with its height."""
     whole = unary_union([Polygon(p[0], p[1:]).buffer(0) for p in fl['slab']])
     part = Polygon(ring).buffer(0)
-    rings = lambda g: [[[[round(x, 3), round(y, 3)] for x, y in list(q.coords)[:-1]] for q in (p.exterior, *p.interiors)]
-                       for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > 0.02]
+    rings = poly_rings
     fl.setdefault('outer', [p[0] for p in fl['slab']])         # where the ground outside ends
     fl.setdefault('levels', []).append(dict(r=rings(whole & part), z=lv['z'], **({'c': lv['side']} if lv.get('side') else {})))
+    if lv['z'] < 0:                                            # its walls go down to it: outer faces, inner faces
+        foot = region([p for key in ('walls', 'soft', 'windows', 'facade') for p in fl.get(key, [])]) & part.buffer(.05, join_style=2)
+        edge = foot - unary_union([Polygon(r).buffer(0) for r in fl['outer']]).buffer(-.12, join_style=2)
+        fl['levels'][-1]['foot'] = [rings(edge), rings(foot - edge), lv.get('wall')]
+        inner = [g for g in getattr(whole & part - foot, 'geoms', [whole & part - foot]) if g.area > .3 or not g.intersects(edge)]
+        fl['levels'][-1]['r'] = rings(unary_union([*inner, (foot - edge).buffer(.01)]) & whole)      # no edge of it shows outside
     fl['slab'] = rings(whole - part)
     if lv.get('items'):                                        # what stands there goes along
         for it in fl['props']['items']:
@@ -1045,6 +1068,8 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         core = cv2.boxPoints(((float(X), float(Y)), (W * .8, L * .8), float(r)))
         own = len(h) > 1 and h[1]      # height, colour, lift off the floor
         items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
+        if t == 'house' and len(items[-1]) > 11:       # painted from a place of its own
+            items[-1][11] = [*pt(*items[-1][11][:2]), items[-1][11][2]]
     paths = []
     for t, w, pts, *h in extra.get('paths', []):       # colour from its first point (a platform: from all of it), or its own
         p = dict(type=t, w=round(w * px, 3), pts=[[*pt(*q[:2]), *q[2:]] for q in pts], h=h[0] if h else None,
@@ -1271,6 +1296,10 @@ def main(work, mid, svg=None, hd=False):
         outside = FACES and not is_roof and (base(n) >= 1 or 'hills' in extras.get('street', {}))    # a Basement on a slope shows
         air = open_air(solids, covered(n)) if outside else None
         inner = {}
+        if not is_roof:                      # an outline runs through its outermost pixels: without this every door, window and
+            near = lambda key, r, *into: cv2.dilate(mk[key], np.ones((r, r), np.uint8)) & np.maximum.reduce([mk[q] for q in into if q in mk])   # soft wall
+            mk = {**mk, 'walls': mk['walls'] | near('walls', 5, 'doors', 'windows') | near('walls', 3, 'soft', 'headers', 'walls'),            # leaves a slit
+                  'doors': mk['doors'] | near('doors', 3, 'soft', 'windows'), 'windows': mk['windows'] | near('windows', 3, 'soft')}
         for key, mask in mk.items():
             shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',))
             if outside and key in ('walls', 'windows', 'doors') and shapes:
@@ -1350,6 +1379,9 @@ def main(work, mid, svg=None, hd=False):
                     it += [None] * (11 - len(it)) + [at]
         if extras['street'].get('open'):       # holes in the street: outlines, or circles [x, y, radius]
             model['ground']['open'] = [[[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring(q)] for q in extras['street']['open']]
+        if extras['street'].get('camera'):     # where the street picture was taken from: x, y and height
+            x, y, up = extras['street']['camera']
+            model['ground']['camera'] = [round(x * M, 2), round((H - y) * M, 2), up]
         if extras['street'].get('blank'):      # what hangs over a cleaned place keeps its picture
             bands = [box_(*q) if len(q) == 4 else LineString(q[1]).buffer(q[0] / 2, cap_style=2, join_style=2) for q in extras['street']['blank']]
             model['ground']['cleaned'] = [[[round(x * M, 2), round((H - y) * M, 2)] for x, y in b.exterior.coords[:-1]] for b in bands]
@@ -1360,6 +1392,10 @@ def main(work, mid, svg=None, hd=False):
         k, fx, fy = fits[n]
         for lv in extras.get(str(n), {}).get('levels', []):
             sink(fl, lv, [((x * k + fx) * M, (H - y * k - fy) * M) for x, y in lv['pts']])
+            under = [g for f in model['floors'] if f['n'] == n - 1 for g in (f, *f.get('parts', []))]
+            if lv['z'] < -.35 and under:       # the wall tops of the floor below look out of it: they wear its picture
+                over = unary_union([region(g.get(key, [])) for g in under for key in ('walls', 'soft', 'windows', 'doors')])
+                fl['levels'][-1]['ledge'] = poly_rings(over & region(fl['levels'][-1]['r']) - region(fl['levels'][-1]['foot'][1]))
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 
