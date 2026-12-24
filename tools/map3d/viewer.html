@@ -1245,11 +1245,13 @@ const BUILD = {
       k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.34, H * 0.5, d * 0.34).translate(0, 0.19, 0), c.clone().multiplyScalar(0.45), k.soft);
       return;
     }
-    foliageOn(k, c, Math.min(1100, Math.max(70, w * d * 330)), () => {
-      const a = rnd() * 6.283, q = Math.sqrt(rnd()), t = Math.sqrt(1 - q * q * 0.94), e = 0.86 + 0.2 * Math.sin(a * 3 + w * 9) * q + rnd() * 0.08;
-      return [Math.cos(a) * q * w / 2 * e, 0.03 + h * t * (q > 0.72 ? 1.04 * rnd() : 0.8 + rnd() * 0.24), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * t + 0.3, Math.sin(a) * q / d];
+    foliageOn(k, c, Math.min(1500, Math.max(210, w * d * 520)), () => {   // all over the mound, its flanks as well as its top
+      const a = rnd() * 6.283, v = rnd() ** 0.8, q = Math.sqrt(1 - v * v * 0.96), e = 0.84 + 0.12 * Math.sin(a * 3 + w * 9) * q + rnd() * 0.1;
+      return [Math.cos(a) * q * w / 2 * e, 0.05 + h * v * (0.84 + rnd() * 0.2), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * v + 0.25, Math.sin(a) * q / d];
     });
-    k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.37, h * 0.8, d * 0.37), c.clone().multiplyScalar(0.45), k.soft);
+    const r = 0.8 + 0.4 * rnd(), g = new THREE.IcosahedronGeometry(1, Math.max(w, d) > 1.2 ? 2 : 1).rotateY(r * 6).scale(w * 0.36, h * 0.74, d * 0.36), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setY(i, Math.max(0, p.getY(i)));   // its lower half lies on the ground
+    core(k, g, c.clone().multiplyScalar(0.6));
   },
   potted(k, c, w, d, h = 0.5 + 0.7 * Math.min(1, Math.min(w, d) / 0.8)) {   // house plant: a clay pot, bent stems, leaves in a loose crown over it
     const r = Math.min(0.2, Math.min(w, d) * 0.28), H = Math.min(0.4, h * 0.36), clay = new THREE.Color(0x8a5a3e), n = 7, dark = c.clone().multiplyScalar(0.5);
