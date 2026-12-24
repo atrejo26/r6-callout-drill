@@ -6,7 +6,7 @@ import numpy as np
 
 import lean as tilt
 
-LEGS = {'table', 'desk', 'round', 'bench', 'chair', 'stool', 'pooltable', 'piano'}
+LEGS = {'half', 'potted', 'bin', 'urn', 'table', 'desk', 'round', 'bench', 'chair', 'tub', 'stool', 'pooltable', 'piano'}
 RIM = 4                # layer pixels a patch reaches past the thing
 WIDE = 1024
 

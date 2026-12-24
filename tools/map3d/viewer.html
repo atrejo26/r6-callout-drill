@@ -880,6 +880,15 @@ const BUILD = {
     const g = e => new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w + e, h * 2 + e, d + e);
     k.raw(g(0), c); if (!k.plain) k.skin(g(0.015).toNonIndexed(), k.photo, 0.97);
   },
+  heap(k, c, w, d, h = 0.09) {   // clothes, rags, sheets: a low soft mound under the floor picture, running out to nothing
+    const n = 14, bump = Array.from({ length: 6 }, () => [rnd() * 1.3 - 0.65, rnd() * 1.3 - 0.65, 0.3 + rnd() * 0.3, 0.55 + rnd() * 0.45]);
+    const g = new THREE.PlaneGeometry(w, d, n, n).rotateX(-Math.PI / 2), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i) / w * 2, v = p.getZ(i) / d * 2, e = Math.min(1, Math.hypot(u, v)), m = bump.reduce((q, b) => Math.max(q, b[3] * Math.exp(-((u - b[0]) ** 2 + (v - b[1]) ** 2) / (b[2] * b[2]))), 0);
+      p.setY(i, e >= 1 ? -0.03 : 0.006 + h * Math.min(1, (1 - e) * 1.7) * (0.3 + 0.7 * m) * (0.85 + rnd() * 0.3));
+    }
+    g.computeVertexNormals(); k.plain ? k.raw(g, c, k.soft) : k.skin(g.toNonIndexed(), k.photo);
+  },
   horn(k, c, w, l) {   // loudspeaker lying down, its mouth at the top
     k.raw(new THREE.CylinderGeometry(w / 2, w * 0.17, l * 0.7, 20).rotateX(-Math.PI / 2).translate(0, w / 2, -l * 0.15), c);
     k.raw(new THREE.CylinderGeometry(w * 0.24, w * 0.24, l * 0.3, 16).rotateX(Math.PI / 2).translate(0, w / 2, l * 0.35), c);
@@ -910,6 +919,14 @@ const BUILD = {
   sofa: seat, armchair: seat,
   chair(k, c, w, d) {
     k.box(c, 0, 0.42, 0, w, 0.07, d); k.box(c, 0, 0.49, -d / 2 + 0.03, w, 0.42, 0.06); legs(k, DARK, w, d, 0.42, 0.04);
+  },
+  tub(k, c, w, d) {   // chair with a round seat and a curved back
+    const a = Math.min(w, d) / 2, o = new THREE.Shape(), at = (r, t) => [Math.cos(t) * r * w / 2 / a, Math.sin(t) * r * d / 2 / a], ring = [];
+    for (let i = 0; i <= 12; i++) ring.push(at(a, 0.1 + i / 12 * (Math.PI - 0.2)));
+    for (let i = 12; i >= 0; i--) ring.push(at(a - 0.035, 0.1 + i / 12 * (Math.PI - 0.2)));
+    ring.forEach((q, i) => i ? o.lineTo(...q) : o.moveTo(...q));
+    k.raw(new THREE.ExtrudeGeometry(o, { depth: 0.36, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, 0.44, 0), c);
+    k.cyl(c, 0, 0.4, 0.01, a * 0.9, a * 0.93, 0.07, 20, true); legs(k, DARK, w * 0.72, d * 0.72, 0.4, 0.035);
   },
   stool(k, c, w, d) { k.box(c, 0, 0.08, 0, w, 0.36, d, true); legs(k, DARK, w, d, 0.08, 0.06); },
   cabinet(k, c, w, d) {
@@ -949,7 +966,7 @@ const BUILD = {
   },
   crate(k, c, w, d) { k.box(c, 0, 0, 0, w, 0.55, d, true); const e = c.clone().multiplyScalar(0.6); for (const y of [0, 0.49]) k.box(e, 0, y, 0, w + 0.025, 0.05, d + 0.025); },
   pallet(k, c, w, d) { for (let i = 0; i < 5; i++) k.box(c, 0, 0.1, -d / 2 + d * (i + 0.5) / 5, w, 0.03, d / 5 - 0.04, true); for (const s of [-1, 0, 1]) k.box(c.clone().multiplyScalar(0.6), s * (w / 2 - 0.05), 0, 0, 0.08, 0.1, d); },
-  partition(k, c, w, d) { k.box(new THREE.Color(0x6f767c), 0, 0, 0, w, 1.35, d); k.box(DARK, 0, 1.35, 0, w + 0.02, 0.03, d + 0.02); },
+  partition(k, c, w, d) { const own = k.plain; k.box(own ? c : new THREE.Color(0x6f767c), 0, 0, 0, w, 1.35, d); k.box(own ? c : DARK, 0, 1.35, 0, w + 0.02, 0.03, d + 0.02); },
   plant(k, c, w, d) {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(2, Math.round(L / (D * 0.32)));
     k.box(new THREE.Color(0x6b6459).lerp(c, 0.6).multiplyScalar(0.85), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
@@ -1093,6 +1110,20 @@ const BUILD = {
   },
   piano(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0.3, 0, w, 0.7, d, true); legs(k, DARK, w - 0.1, d - 0.1, 0.3, 0.1); k.box(PALE, 0, 0.7, d / 2 + 0.08, w * 0.86, 0.05, 0.16); },
   pot(k, c, w, d, h = w * 1.1) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.62, r * 0.95, h * 0.86, 16); k.cyl(c, 0, h * 0.84, 0, r, r, h * 0.16, 16); k.cyl(new THREE.Color(0x3a2a1e), 0, h * 0.99, 0, r * 0.84, r * 0.84, 0.012, 16); },   // clay pot with earth in it
+  half(k, c, w, d, h) {   // half-round, its straight side at the back: a table against the wall; with a height of its own a solid counter or basin
+    const o = new THREE.Shape(Array.from({ length: 25 }, (_, i) => { const t = i / 24 * Math.PI; return new THREE.Vector2(Math.cos(t) * w / 2, d / 2 - Math.sin(t) * d); }));
+    const y = h ? 0 : 0.7, t = h || 0.05, solid = (sh, y0, up, col) => k.raw(new THREE.ExtrudeGeometry(sh, { depth: up, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, y0, 0), col);
+    solid(o, y, t, c); k.top(new THREE.ShapeGeometry(o), 0, y + t, 0);
+    if (!h) for (const [x, z] of [[-w / 2 + 0.05, -d / 2 + 0.04], [w / 2 - 0.05, -d / 2 + 0.04], [0, d / 2 - 0.06]]) k.box(DARK, x, 0, z, 0.05, 0.7, 0.05);
+  },
+  urn(k, c, w, d) {   // a big urn that lies on its side: its mouth at the back, its foot at the front
+    const r = w * 0.31, turn = (p, col) => k.raw(new THREE.LatheGeometry(p.map(q => new THREE.Vector2(q[0], q[1] * d - d / 2)), 22).rotateX(-Math.PI / 2 + 0.12).translate(0, r, 0), col);
+    turn([[0.001, 0], [w / 2, 0], [w / 2, 0.05], [r * 0.4, 0.09], [r * 0.45, 0.22], [r * 0.8, 0.5], [r, 0.8], [r * 1.05, 0.96], [r * 0.95, 1], [r * 0.8, 0.9]], c); turn([[r * 0.8, 0.9], [r * 0.5, 0.5], [0.001, 0.4]], c.clone().multiplyScalar(0.4));
+  },
+  bin(k, c, w, d, h = w < 0.36 ? 0.36 : 0.62) {   // open waste bin or bucket: one turned shape, up the outside and down into it
+    const r = w / 2, turn = (p, col) => k.raw(new THREE.LatheGeometry(p.map(q => new THREE.Vector2(q[0], q[1])), 20), col);
+    turn([[0.001, 0], [r * 0.78, 0], [r * 0.95, h * 0.95], [r, h * 0.95], [r, h], [r * 0.9, h]], c); turn([[r * 0.9, h], [r * 0.74, h * 0.25], [0.001, h * 0.25]], c.clone().multiplyScalar(0.45));
+  },
   barrel(k, c, w) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.88, r, 0.45); k.cyl(c, 0, 0.45, 0, r, r * 0.88, 0.45, 14, true); for (const y of [0.18, 0.68]) k.cyl(DARK, 0, y, 0, r * 0.98, r * 0.98, 0.05); },
   toilet(k, c, w, d) { k.box(PALE, 0, 0.35, -d / 2 + 0.09, w, 0.45, 0.18); k.cyl(PALE, 0, 0, d * 0.1, w * 0.3, w * 0.45, 0.42, 14, true); },
   sink(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.04, 0.78, d - 0.04); k.box(PALE, 0, 0.78, 0, w, 0.08, d, true); k.box(DARK, 0, 0.86, -d / 2 + 0.05, 0.04, 0.16, 0.04); },
@@ -1115,6 +1146,18 @@ const BUILD = {
       return [Math.cos(a) * q * w / 2 * e, 0.03 + h * t * (q > 0.72 ? 1.04 * rnd() : 0.8 + rnd() * 0.24), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * t + 0.3, Math.sin(a) * q / d];
     });
     k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.37, h * 0.8, d * 0.37), c.clone().multiplyScalar(0.45), k.soft);
+  },
+  potted(k, c, w, d, h = 0.5 + 0.7 * Math.min(1, Math.min(w, d) / 0.8)) {   // house plant: a clay pot, bent stems, leaves in a loose crown over it
+    const r = Math.min(0.2, Math.min(w, d) * 0.28), H = Math.min(0.4, h * 0.36), clay = new THREE.Color(0x8a5a3e), n = 7, dark = c.clone().multiplyScalar(0.5);
+    k.cyl(clay, 0, 0, 0, r * 0.68, r * 0.94, H * 0.88, 16); k.cyl(clay, 0, H * 0.86, 0, r, r, H * 0.14, 16); k.cyl(new THREE.Color(0x33261b), 0, H, 0, r * 0.85, r * 0.85, 0.01, 16);
+    for (let i = 0; i < n; i++) {
+      const a = (i + rnd() * 0.6) / n * 6.283, q = 0.25 + 0.3 * rnd(), l = h - H - 0.12;
+      k.raw(new THREE.CylinderGeometry(0.006, 0.011, l, 5).translate(0, l / 2, 0).rotateZ(-Math.atan(q * w / l)).rotateY(a).translate(0, H, 0), dark, k.soft);
+    }
+    foliageOn(k, c, Math.max(110, Math.min(420, w * d * 520)), () => {
+      const a = rnd() * 6.283, t = Math.pow(rnd(), 0.8), q = Math.sin(0.35 + t * 2.45) * (0.45 + 0.55 * Math.sqrt(rnd()));
+      return [Math.cos(a) * q * w / 2, H + 0.05 + (h - H - 0.05) * t, Math.sin(a) * q * d / 2, Math.cos(a), 0.5 + t, Math.sin(a)];
+    }, 1.1);
   },
   vine(k, c, w, d) {   // climber lying on a pergola or a roof edge, a few shoots hanging down
     foliageOn(k, c, Math.min(1500, w * d * 260), () => { const x = (rnd() - 0.5) * w, z = (rnd() - 0.5) * d, hang = rnd() < 0.12; return [x, hang ? -rnd() * 0.35 : rnd() * 0.16, z, (rnd() - 0.5) * 0.7, 1, (rnd() - 0.5) * 0.7]; }, 1.1);
@@ -2021,7 +2064,7 @@ document.getElementById('bWalk').onclick = () => setWalk(!free.walk);
 const clock = new THREE.Clock();
 const v = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function tick() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const gone = clock.getDelta(), dt = Math.min(gone, 0.05);   // walking goes in small steps because of the walls; flying keeps its speed on a slow computer
   const has = k => keys.has(k);
   const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
   if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
@@ -2050,7 +2093,7 @@ function tick() {
     if (has('a') || has('arrowleft')) v.sub(right);
     if (has(' ') || has('e')) v.y += 1;
     if (has('c') || has('q')) v.y -= 1;
-    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * dt);
+    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * Math.min(gone, 0.25));
   } else {
     // keyboard panning / turning in overhead mode
     const d = camera.position.distanceTo(controls.target);

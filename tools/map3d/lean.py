@@ -22,13 +22,13 @@ LAMP = 'lamp'    # a wide chandelier: only its bulbs, arms and hub hide the floo
 BARE = ()        # in place of "round" in a pair: a path in its own colour, which does not wear its picture
 SOLID = ('walls', 'soft', 'windows', 'doors')
 # height of what is seen of each kind of item from above, as viewer.html builds it (metres)
-TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, stool=.44, bed=.54,
+TOPS = dict(half=.75, desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, tub=.8, stool=.44, bed=.54,
             pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, globe=2.3, globes=2.3, pendant=2.2, vault=1.8, barrel=.9, pot=.5,
             partition=1.38, box=.9, toilet=.5, sink=.86, bath=.55, monitor=1.1, screen=1.7, plant=.8, bush=.5, tree=3, pine=2.5,
             palm=4, car=1.1, estate=1.5, pickup=1.4, van=1.8, swat=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, helicopter=1.6, trailer=.9, bicycle=.9, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
-ROUND = {'chandelier', 'folded', 'globe', 'globes', 'pendant', 'round', 'barrel', 'pot', 'drum', 'dome', 'parasol', 'tree', 'bare', 'pine', 'palm', 'stool'}
-OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
+ROUND = {'bin', 'chandelier', 'folded', 'globe', 'globes', 'pendant', 'round', 'barrel', 'pot', 'drum', 'dome', 'parasol', 'tree', 'bare', 'pine', 'palm', 'stool'}
+OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush', 'potted', 'heap', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
 OFF = {'chandelier', 'folded', 'globe', 'globes', 'leaves', 'palm', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
