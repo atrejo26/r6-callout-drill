@@ -330,8 +330,11 @@ def stand(extra, lean, mk, storey, ground=False):
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):
-        if t == 'girder':                                   # points with heights
+        if t in ('girder', 'garland'):                      # points with heights
             paths.append([t, w, [[*(round(float(v), 2) for v in (own.foot(p[:2], p[2]) if own else p[:2])), p[2]] for p in pts], *r])
+            for p, q in zip(pts, pts[1:]) if t == 'garland' else ():      # it hangs clear of the floor: is only taken out of its picture
+                box = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, w + 4, float(np.hypot(q[0] - p[0], q[1] - p[1])) + 4, float(np.degrees(np.arctan2(q[1] - p[1], q[0] - p[0]))) - 90]
+                pairs.append((box, box, 3, None))
             continue
         if t == 'board':                                    # closes a window: given on the wall as drawn, and stays in it
             paths.append([t, w, [[round(float(a), 2) for a in (lean.foot(p) if lean else p)] for p in pts], *r])

@@ -1426,6 +1426,20 @@ function girder(k, { pts, w, h, color }) {
     k.raw(new THREE.BoxGeometry(w, h || 0.2, a.distanceTo(b) + over).applyMatrix4(m), c);
   }
 }
+// garland: fir twigs with small coloured lights along points [x, y, height], w thick; hangs through a little between its hooks
+function garland(k, { pts, w, color }) {
+  const c = sRGB(color), P = [], was = k.plain;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = [pts[i - 1], pts[i]], n = Math.max(2, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.3));
+    for (let j = i > 1 ? 1 : 0; j <= n; j++) { const t = j / n, u = () => (rnd() - 0.5) * 0.07, m = q => a[q] + (b[q] - a[q]) * t; P.push(new THREE.Vector3(m(0) + u(), m(2) - 0.05 * Math.abs(Math.sin(j * Math.PI / 4)) + u() / 2, -m(1) + u())); }
+  }
+  const way = new THREE.CatmullRomCurve3(P), L = way.getLength(), v = new THREE.Vector3(), turn = () => { const t = rnd() * 6.283; return [Math.cos(t), Math.sin(t)]; };
+  k.raw(new THREE.TubeGeometry(way, P.length * 2, w * 0.13, 5), c.clone().multiplyScalar(0.6), k.soft);
+  k.plain = true;      // its own green, not the floor's picture
+  sprays(k, c, L * 60, () => { way.getPoint(rnd(), v); const [s, t] = turn(); return [v.x + s * w * 0.22, v.y + t * w * 0.22, v.z + s * w * 0.22, s, t + 0.4, s]; }, w * 0.95);
+  k.plain = was;
+  for (let i = 0, n = Math.round(L / 0.16); i < n; i++) { way.getPointAt((i + 0.5) / n, v); const [s, t] = turn(); k.raw(new THREE.OctahedronGeometry(0.022).translate(v.x + s * w * 0.42, v.y + t * w * 0.42, v.z + s * w * 0.42), sRGB([[255, 214, 120], [214, 40, 34], [70, 110, 230], [255, 214, 120], [60, 190, 90]][i % 5])); }
+}
 function pergola(k, { pts, w, h, color }) {      // h = 90: slats from west to east
   const wood = h === 90 ? sRGB(color) : new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
   const edge = x => {   // lowest outline point at this x
@@ -1543,6 +1557,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   }
   for (const p of (f.props?.paths || []).filter(p => p.type === 'wire')) coil(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'girder')) girder(k.at([0, 0, 0, 0, 0, 0]), p);
+  for (const p of (f.props?.paths || []).filter(p => p.type === 'garland')) garland(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
   const farOut = p => aloft && near && p.pts.some(([x, y]) => x < near[0] || x > near[0] + near[2] || y < near[1] || y > near[1] + near[3]);
@@ -1555,7 +1570,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
     const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0), wall = own[c.getHex()] ??= worn(mat(c, { vertexColors: true }));
     g.add(body(walls, wall), body(roof, m));
   }
-  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
+  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'garland', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
     const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= worn(mat(c, { vertexColors: true })), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side], p.type !== 'earth');
     if (wild && !p.plain && p.type === 'platform') seenLow(m.geometry);
     g.add(m, outline(m));
