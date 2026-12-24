@@ -117,7 +117,8 @@ height comes from storeys: 3 to 4 m each. In the round view the houses that stan
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
-and trees included, fades into the haze like the ground: things may stand right up to it. `street.rim`: over how many metres (16).
+and trees included, fades into the haze like the ground: things may stand right up to it. `street.lens` `[how fully 0-1, at most]`: how much of the art's
+darkening towards its edges is lifted, `[0.5, 1.7]` if not given. `street.rim`: over how many metres (16).
 Some kinds of `paths` are for the far surroundings: `["roofed", 0, outline, eaves height, "#walls", lift, rise]` is a house whose roof wears its
 picture, flat, or with a rise and four corners a ridge from the middle of the first side to the middle of the third; `["woods", 0, outline, height]`
 is a stretch of wood, crowns side by side under the picture; `["vines", width, points, height]` a row of vines or a rough hedge (Villa). With `street.camera`, given on its true foot, a `roofed` house also wears its

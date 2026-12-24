@@ -139,7 +139,7 @@ def blackout(img, house, core, m):
     return cv2.resize(hole.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
 
-def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=(), clone=(), shots=()):
+def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=(), clone=(), shots=(), lens=(0.5, 1.7)):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
     the ground around it. Returns the picture and its box in drawing units, and the whole art,
@@ -153,7 +153,7 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     off the ground as well."""
     img = np.asarray(Image.open(art)).astype(np.float32)
     s = img.shape[1] / rect[2]                                       # picture pixels per drawing unit
-    # the art darkens towards its edges, as seen through a lens: lift that, gently
+    # the art darkens towards its edges, as seen through a lens: lift that, gently (lens: how fully, and the most)
     t = 1 / 8
     tiny = cv2.resize(img.max(-1), None, fx=t, fy=t, interpolation=cv2.INTER_AREA)
     kt = s * t * box[2] / mk['slab'].shape[1]
@@ -163,7 +163,7 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     wide = tiny.shape[1] * 0.11
     level = cv2.GaussianBlur(tiny * free, (0, 0), wide) / np.maximum(cv2.GaussianBlur(free, (0, 0), wide), 0.02)
     aim = np.percentile(level, 85)
-    lift = np.clip((aim / np.maximum(level, 1)) ** 0.5, 1, 1.7)
+    lift = np.clip((aim / np.maximum(level, 1)) ** lens[0], 1, lens[1])
     img = img * cv2.resize(lift, img.shape[1::-1], interpolation=cv2.INTER_LINEAR)[..., None]
     for ring_, (dx, dy) in clone:
         f = s * box[2] / mk['slab'].shape[1]
@@ -1499,7 +1499,7 @@ def main(work, mid, svg=None, hd=False):
         if t[0] == 'house' and len(t) > 9 and t[9] and len(t[9]) > 3 and t[9].pop():
             foot, eye = cv2.boxPoints(((float(t[1]), float(t[2])), (float(t[3]), float(t[4])), float(t[5] or 0))), np.array(t[9][:2], float)
             kept.append(i); shots.append((foot, eye + (foot - eye) * t[9][2] / (t[9][2] - t[6] - (t[8] if len(t) > 8 and t[8] else 0))))
-    bg, bg_box, far, (sheet, crowns, frames, tints) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, len(t) > 6 and t[6]) for t in around if t[0] in ('car', 'estate', 'pickup', 'van', 'swat')], extras.get('street', {}).get('clone', []), shots)
+    bg, bg_box, far, (sheet, crowns, frames, tints) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, len(t) > 6 and t[6]) for t in around if t[0] in ('car', 'estate', 'pickup', 'van', 'swat')], extras.get('street', {}).get('clone', []), shots, extras.get('street', {}).get('lens', (0.5, 1.7)))
     for t, tint in zip((around[i] for i in trees if around[i][0] == 'palm'), tints):      # palms in the colour they are painted
         if tint and not (len(t) > 7 and t[7]):
             t += [0, None, None][len(t) - 5:]; t[7:8] = [tint]

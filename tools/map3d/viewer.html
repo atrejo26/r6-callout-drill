@@ -159,7 +159,8 @@ const rim = new Float32Array(5), RIM = 16;
 for (const k in THREE.ShaderLib) THREE.ShaderLib[k].uniforms.rim = { value: rim };
 Object.entries({
   fog_pars_vertex: 'varying vec3 vRim;', fog_vertex: 'vRim = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;', fog_pars_fragment: 'varying vec3 vRim; uniform float rim[5];',
-  fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / rim[4]; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y)));`,
+  fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / rim[4]; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y) - 0.45 * clamp(vRim.y / 8.0, 0.0, 1.0)));`,   // what is tall goes before the ground under it does, or its top would float
+
 }).forEach(([k, v]) => { THREE.ShaderChunk[k] += `\n#ifdef USE_FOG\n${v}\n#endif\n`; });
 // sky: a dome that follows the camera, from the haze at the horizon up to the colour overhead
 const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
@@ -168,7 +169,7 @@ const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.Sha
   vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `varying vec3 d; uniform vec3 low, high, glow, to;
     void main() { vec3 n = normalize(d); float h = clamp(n.y, 0.0, 1.0), s = max(dot(n, to), 0.0);
-      gl_FragColor = vec4(mix(low, high, 1.0 - pow(1.0 - h, 2.2)) + glow * (pow(s, 6.0) * 0.35 + pow(s, 90.0) * 0.5) * step(0.0, n.y), 1.0); }`,
+      gl_FragColor = vec4(mix(low, high, 1.0 - pow(1.0 - h, 2.2)) + glow * (pow(s, 6.0) * 0.35 + pow(s, 90.0) * 0.5) * smoothstep(0.0, 0.14, n.y), 1.0); }`,
 }));
 dome.renderOrder = -10; dome.frustumCulled = false;
 dome.onBeforeRender = (r, sc, cam) => { dome.position.copy(cam.position); dome.updateMatrixWorld(); dome.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, dome.matrixWorld); };
