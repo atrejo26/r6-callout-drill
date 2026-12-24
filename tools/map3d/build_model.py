@@ -1176,7 +1176,7 @@ def hold(fl):
     foot = lambda i: rotate(box_(i[1] - i[3] / 2, i[2] - i[4] / 2, i[1] + i[3] / 2, i[2] + i[4] / 2), -(i[5] or 0))
     for i in items:
         low = i[9] if len(i) > 9 and i[9] else 0
-        if i[0] not in ('box', 'ball', 'drum', 'bush') or low < 1.8:
+        if i[0] not in ('box', 'ball', 'drum', 'bush', 'lampion') or low < 1.8:
             continue
         me, top = foot(i), low + (i[7] if len(i) > 7 and i[7] else min(i[3:5]) if i[0] == 'ball' else .4)
         gap = me.distance(solid)
@@ -1213,7 +1213,8 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         c = np.median(px, axis=0) if len(px) else np.array([128.] * 3)
         top = max(c.max(), 1)
         c = c.mean() + (c - c.mean()) * (1.1 if not FACES or top > 70 else 0.5 + 0.6 * top / 70)   # near-black has no true hue
-        return [int(v) for v in np.clip(c * min(max(top, 95), 215) / top, 0, 255)]
+        c = np.clip(c * min(max(top, 95), 215) / top, 0, 255)
+        return [int(v) for v in (c if c.max() > 44 else (42, 42, 45))]          # drawn pure black: dark, but not a hole
     hexed = lambda s: [int(s[i:i + 2], 16) for i in (1, 3, 5)]
     px = M * k     # metres per pixel on this floor
     def pt(x, y):
