@@ -102,6 +102,10 @@ Trees and rocks wear the picture seen from above unless given a colour.
 from. A `house` in `items` stands on its true foot and wears roof AND fronts as that camera saw them. Its foot is
 camera + (drawn roof edge - camera) * (1 - its height / the camera's). The seam lines of the drawn fronts all point at (x, y): measure a few
 and take the point nearest to all. A house painted from elsewhere takes its own `[x, y, height]` as a last entry, after the lift (Kafe).
+Without a colour its hidden sides borrow the picture of a side that is seen well (`houses.py`); with one they are plain in it (a mural must
+not show twice). A lifted `house` (or `hip` with the camera as its last entry) on another's roof is a cornice, a ventilator or a hoarding. The camera's
+height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away.
+`street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
 
 `street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely
 mistakes in a built model (blocked doorways, items in walls, bare rooms).

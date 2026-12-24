@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import r6calls  # noqa: E402
 sys.path.insert(0, HERE)
 import hills  # noqa: E402
+import houses  # noqa: E402
 import lean as tilt  # noqa: E402
 import skins  # noqa: E402
 
@@ -1074,7 +1075,7 @@ def sink(fl, lv, ring):
                 it[9] = round((it[9] or 0) + lv['z'], 3)
 
 
-def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None):
+def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None, wide=None):
     """Items from props/<map>.json -> metres, each tinted with the colour the
     floor photo shows inside its footprint (lifted, as the photos are dark), or with
     a colour of its own. on_pic takes layer pixels to the photo's; drawn: the boxes the
@@ -1083,6 +1084,10 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         m = np.zeros(pic.shape[:2], np.uint8)
         cv2.fillPoly(m, [np.round(on_pic(np.asarray(box))).astype(np.int32)], 1)
         px = pic[m > 0].astype(float)
+        if not len(px) and wide:                               # further out: from the coarse picture
+            m = np.zeros(wide[0].shape[:2], np.uint8)
+            cv2.fillPoly(m, [np.round(wide[1](np.asarray(box))).astype(np.int32)], 1)
+            px = wide[0][m > 0].astype(float)
         c = np.median(px, axis=0) if len(px) else np.array([128.] * 3)
         top = max(c.max(), 1)
         c = c.mean() + (c - c.mean()) * (1.1 if not FACES or top > 70 else 0.5 + 0.6 * top / 70)   # near-black has no true hue
@@ -1099,8 +1104,9 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         core = cv2.boxPoints(((float(X), float(Y)), (W * .8, L * .8), float(r)))
         own = len(h) > 1 and h[1]      # height, colour, lift off the floor
         items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
-        if t == 'house' and len(items[-1]) > 11:       # painted from a place of its own
-            items[-1][11] = [*pt(*items[-1][11][:2]), items[-1][11][2]]
+        if t in ('house', 'hip') and len(items[-1]) > 10:       # painted from a place of its own
+            x, y, up = items[-1].pop()
+            items[-1] += [None, [*pt(x, y), up]]
     paths = []
     for t, w, pts, *h in extra.get('paths', []):       # colour from its first point (a platform: from all of it), or its own
         p = dict(type=t, w=round(w * px, 3), pts=[[*pt(*q[:2]), *q[2:]] for q in pts], h=h[0] if h else None,
@@ -1378,8 +1384,8 @@ def main(work, mid, svg=None, hd=False):
     around = extras.get('street', {}).get('items', [])
     trees = [i for i, t in enumerate(around) if t[0] == 'palm' or t[0] == 'tree' and not (len(t) > 7 and t[7])]
     crowned = [(t[0], *(t[9] if len(t) > 9 else t[1:3]), *t[3:5], t[1:3] if len(t) > 9 else None) for t in (around[i] for i in trees)]
-    for t in around:
-        del t[9:]
+    for i in trees:
+        del around[i][9:]
     bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, len(t) > 6 and t[6]) for t in around if t[0] in ('car', 'estate', 'pickup', 'van', 'swat')])
     save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
@@ -1399,7 +1405,8 @@ def main(work, mid, svg=None, hd=False):
         s = bg.size[0] / bg_box[2]
         to_bg = lambda p: ((p / PX + np.array(box[:2])) - np.array(bg_box[:2])) * s
         around = tilt.stand(extras['street'], leans[1], masks[1], model['storey'], ground=True)[0] if 1 in leans else extras['street']
-        model['street'] = furniture(np.asarray(bg), around, H, on_pic=to_bg)
+        sf = far.size[0] / whole[2]
+        model['street'] = furniture(np.asarray(bg), around, H, on_pic=to_bg, wide=(np.asarray(far), lambda p: ((p / PX + np.array(box[:2])) - np.array(whole[:2])) * sf))
         ring = lambda q: q if len(q) != 3 or isinstance(q[0], list) else [[q[0] + q[2] * np.cos(a), q[1] + q[2] * np.sin(a)] for a in np.arange(20) * np.pi / 10]
         if sheet:                          # a tree's own picture, last in its item
             save_webp(sheet, os.path.join(out_dir, 'crowns.webp'), quality=80, method=6)
@@ -1413,6 +1420,12 @@ def main(work, mid, svg=None, hd=False):
         if extras['street'].get('camera'):     # where the street picture was taken from: x, y and height
             x, y, up = extras['street']['camera']
             model['ground']['camera'] = [round(x * M, 2), round((H - y) * M, 2), up]
+            row = [it for it in model['street']['items'] if it[0] == 'house' and len(it) <= 11]
+            for it, own in zip(row, houses.sides(row, model['ground']['camera'])):
+                it += [None] * (12 - len(it)) + [own]
+        if extras['street'].get('patch'):      # ground to take from beside it: outline or box, and how far away
+            quad = lambda q: q if isinstance(q[0], list) else [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]]
+            model['ground']['patches'] = [[[[round(x * M, 2), round((H - y) * M, 2)] for x, y in quad(q)], [round(dx * M, 2), round(-dy * M, 2)]] for q, (dx, dy) in extras['street']['patch']]
         if extras['street'].get('blank'):      # what hangs over a cleaned place keeps its picture
             bands = [box_(*q) if len(q) == 4 else LineString(q[1]).buffer(q[0] / 2, cap_style=2, join_style=2) for q in extras['street']['blank']]
             model['ground']['cleaned'] = [[[round(x * M, 2), round((H - y) * M, 2)] for x, y in b.exterior.coords[:-1]] for b in bands]
