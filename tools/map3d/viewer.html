@@ -563,7 +563,7 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
   // body: bonnet and tail a little lower than the belt, corners drawn in
   const hull = new THREE.Shape(), rw = w / 2, rc = Math.min(0.16 * s, rw * 0.4);
   hull.moveTo(-rw + rc * 1.5, -l / 2); hull.lineTo(rw - rc * 1.5, -l / 2); hull.quadraticCurveTo(rw, -l / 2, rw, -l / 2 + rc * 2); hull.lineTo(rw, l / 2 - rc); hull.quadraticCurveTo(rw, l / 2, rw - rc, l / 2); hull.lineTo(-rw + rc, l / 2); hull.quadraticCurveTo(-rw, l / 2, -rw, l / 2 - rc); hull.lineTo(-rw, -l / 2 + rc * 2); hull.quadraticCurveTo(-rw, -l / 2, -rw + rc * 1.5, -l / 2);
-  const dip = (x, y, zz) => { const t = zz / l + 0.5; return y > belt - 0.01 ? y - (t < a ? (a - t) * 0.5 : t > f ? (t - f) * 0.5 : 0) * s : y; };
+  const dip = (x, y, zz) => { const t = zz / l + 0.5; return y > belt - 0.01 ? y - (t < a ? (a - t) * 0.5 : t > f && !pickup ? (t - f) * 0.5 : 0) * s : y; };
   const g = new THREE.ExtrudeGeometry(hull, { depth: belt - clear, bevelEnabled: false, curveSegments: 3 }).rotateX(Math.PI / 2).translate(0, belt, 0), p = g.attributes.position;
   for (let i = 0; i < p.count; i++) p.setY(i, dip(p.getX(i), p.getY(i), p.getZ(i)));
   g.clearGroups(); g.computeVertexNormals(); k.raw(g, c);
@@ -578,7 +578,7 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
   const lid = belt + 0.006, wb = rw - rc * 0.5, Yd = t => dip(0, lid, z(t));
   strip(0.03, a, Yd(0.03), Yd(a), wb * 0.9, wb, c); strip(a, f, lid, lid, wb, wb, c);
   if (f < 0.95) strip(f, 0.985, Yd(f), Yd(0.985), wb, wb * 0.97, c);
-  if (pickup) k.box(c, 0, belt, z(0.745), w * 0.96, 0.16 * s, l * 0.49, true);
+  if (pickup) k.box(c, 0, belt, z(0.745), w * 0.98, 0.1 * s, l * 0.488, true);
   strip(a, b, belt, roof, W0, W1, DARK); strip(b, e, roof, roof, W1, W1, c); strip(e, f, roof, belt, W1, W0, van ? c : DARK);
   for (const m of [-1, 1]) {
     const q = [[m * W0, belt, z(a)], [m * W0, belt, z(f)], [m * W1, roof, z(e)], [m * W1, roof, z(b)]];
@@ -1327,7 +1327,11 @@ for (const f of M.floors) {
   const lay = (f, z, part) => {
   const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
   const slab = prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]);
-  if (slab) { slab.castShadow = !isRoof; group.add(slab); }
+  if (slab) {
+    const n = slab.geometry.groups.filter(g => g.materialIndex === 0);          // from below a slab is plain, not the floor's picture mirrored
+    for (const g of n) { slab.geometry.addGroup(g.start, g.count / 2, 1); g.start += g.count / 2; g.count /= 2; }
+    slab.castShadow = !isRoof; group.add(slab);
+  }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
