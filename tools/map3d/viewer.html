@@ -411,6 +411,10 @@ const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, ve
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+// what hangs over a cleaned part of the street wears the picture as it was
+let aloft = null, clean = [];
+const encloses = (r, x, y) => { let odd = false; for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd; return odd; };
+const cleaned = (x, y) => aloft && clean.some(r => encloses(r, x, y));
 let leafy = null;                     // tree crowns, with the sheet of their pictures
 // the walls' own pictures
 function skinMat(skin) {
@@ -449,10 +453,10 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.under = []; this.soft = []; this.crown = []; this.leafy = []; this.glass = []; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.leafy = []; this.glass = []; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
-  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.pic = it[11]; this.size = [it[3], it[4]]; return this; }
+  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.size = [it[3], it[4]]; return this; }
   place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
   raw(g, col, list = this.solid) {
     if (g.index) g = g.toNonIndexed();
@@ -476,6 +480,7 @@ class Kit {
   }
   // any surface seen from above, with the floor photo laid over it
   skin(g, list = this.photo, near = 1) {     // near < 1: takes the picture from closer to the item's middle
+    if (list === this.photo && this.lift > 2.2 && cleaned(this.x, this.y)) list = this.aloft;
     g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
     if (list === this.crown && this.pic) {
@@ -512,31 +517,52 @@ function seat(k, c, w, d) {
     k.box(lite, x, 0.46, -d / 2 + back + 0.05, cw - 0.05, 0.3, 0.1);
   }
 }
-function vehicle(k, c, w, l, van, estate, pickup) {   // estate: long roof down to the tail; pickup: short cab, covered bed
-  const s = l / (van ? 4.6 : 4.3), H = (van ? 2.0 : estate ? 1.6 : 1.4) * s, belt = (van ? 1.05 : 0.8) * s, clear = 0.22 * s;
-  k.box(c, 0, clear, 0, w, belt - clear, l, true);
-  // cabin: glass band, tapered, with a painted roof carrying the photo
-  const z0 = van ? -l * 0.36 : pickup ? -l * 0.32 : estate ? -l * 0.3 : -l * 0.2, z1 = van ? l * 0.49 : pickup ? -l * 0.03 : estate ? l * 0.46 : l * 0.36, g = new THREE.BoxGeometry(w * 0.94, H - belt, z1 - z0), p = g.attributes.position;
-  const tf = van || estate ? 0.12 : 0.24, tb = van ? 0.01 : estate ? 0.07 : 0.16;
-  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setX(i, p.getX(i) * 0.86); p.setZ(i, p.getZ(i) < 0 ? p.getZ(i) + (z1 - z0) * tf : p.getZ(i) - (z1 - z0) * tb); }
-  if (pickup) k.box(c, 0, belt, l * 0.232, w * 0.96, 0.16 * s, l * 0.52, true);
-  g.computeVertexNormals();
-  k.raw(g.translate(0, (H + belt) / 2, (z0 + z1) / 2), van ? c.clone().multiplyScalar(0.85) : DARK);
-  const rl = (z1 - z0) * (1 - tf - tb), rz = z0 + (z1 - z0) * tf + rl / 2;
-  k.box(c, 0, H, rz, w * 0.82, 0.05, rl, true);
-  if (van) {   // windscreen lies on the sloped front, side windows on the flanks
-    const run = (z1 - z0) * tf, up = H - belt;
-    k.raw(new THREE.BoxGeometry(w * 0.8, Math.hypot(run, up) * 0.72, 0.04).rotateX(Math.atan2(run, up)).translate(0, belt + up * 0.52, z0 + run * 0.52 - 0.01), DARK);
-    for (const a of [-1, 1]) k.raw(new THREE.BoxGeometry(0.04, up * 0.5, l * 0.14).rotateZ(a * Math.atan2(w * 0.066, up)).translate(a * w * 0.441, belt + up * 0.5, z0 + run + l * 0.09), DARK);
+function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: long roof down to the tail; pickup: short cab, covered bed; swat: a van with a bonnet; police: light bar, red on the left (1) or right (2)
+  const s = l / (van ? 4.6 : 4.3), H = (van ? 2.0 : estate ? 1.6 : 1.42) * s, belt = (van ? 1.05 : 0.82) * s, clear = 0.22 * s;
+  // along the length, 0 = nose: foot and top of the windscreen, end of the roof, foot of the rear window. The glass wears its own picture
+  const [a, b, e, f] = swat ? [0.24, 0.33, 0.98, 0.99] : van ? [0.12, 0.23, 0.98, 0.99] : pickup ? [0.2, 0.3, 0.46, 0.49] : estate ? [0.27, 0.42, 0.88, 0.97] : [0.25, 0.42, 0.77, 0.91];
+  const z = t => (t - 0.5) * l, W0 = w * 0.47, W1 = w * 0.4, roof = van ? H : H + 0.03;
+  // body: bonnet and tail a little lower than the belt, corners drawn in
+  const hull = new THREE.Shape(), rw = w / 2, rc = Math.min(0.16 * s, rw * 0.4);
+  hull.moveTo(-rw + rc * 1.5, -l / 2); hull.lineTo(rw - rc * 1.5, -l / 2); hull.quadraticCurveTo(rw, -l / 2, rw, -l / 2 + rc * 2); hull.lineTo(rw, l / 2 - rc); hull.quadraticCurveTo(rw, l / 2, rw - rc, l / 2); hull.lineTo(-rw + rc, l / 2); hull.quadraticCurveTo(-rw, l / 2, -rw, l / 2 - rc); hull.lineTo(-rw, -l / 2 + rc * 2); hull.quadraticCurveTo(-rw, -l / 2, -rw + rc * 1.5, -l / 2);
+  const dip = (x, y, zz) => { const t = zz / l + 0.5; return y > belt - 0.01 ? y - (t < a ? (a - t) * 0.5 : t > f ? (t - f) * 0.5 : 0) * s : y; };
+  const g = new THREE.ExtrudeGeometry(hull, { depth: belt - clear, bevelEnabled: false, curveSegments: 3 }).rotateX(Math.PI / 2).translate(0, belt, 0), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, dip(p.getX(i), p.getY(i), p.getZ(i)));
+  g.clearGroups(); g.computeVertexNormals(); k.raw(g, c);
+  const quad = (q, col, list) => {
+    const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(), 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); m.computeVertexNormals();
+    if (list) k.skin(m); else k.raw(m, col);
+  };
+  const strip = (t0, t1, y0, y1, x0, x1, col) => {        // across the car, sloping from t0 to t1
+    const q = [[-x0, y0, z(t0)], [-x1, y1, z(t1)], [x1, y1, z(t1)], [x0, y0, z(t0)]];
+    quad(q, col, !k.plain);
+  };
+  const lid = belt + 0.006, wb = rw - rc * 0.5, Yd = t => dip(0, lid, z(t));
+  strip(0.03, a, Yd(0.03), Yd(a), wb * 0.9, wb, c); strip(a, f, lid, lid, wb, wb, c);
+  if (f < 0.95) strip(f, 0.985, Yd(f), Yd(0.985), wb, wb * 0.97, c);
+  if (pickup) k.box(c, 0, belt, z(0.745), w * 0.96, 0.16 * s, l * 0.49, true);
+  strip(a, b, belt, roof, W0, W1, DARK); strip(b, e, roof, roof, W1, W1, c); strip(e, f, roof, belt, W1, W0, van ? c : DARK);
+  for (const m of [-1, 1]) {
+    const q = [[m * W0, belt, z(a)], [m * W0, belt, z(f)], [m * W1, roof, z(e)], [m * W1, roof, z(b)]];
+    quad(m < 0 ? q : q.reverse(), van ? c.clone().multiplyScalar(0.85) : DARK);
+    if (van) { const u = (roof - belt), at = (t, v) => [m * (W0 + (W1 - W0) * v + 0.012), belt + u * v, z(t)], g2 = [at(b * 0.92, 0.15), at(b + 0.15, 0.15), at(b + 0.15, 0.8), at(b + 0.015, 0.8)]; quad(m < 0 ? g2 : g2.reverse(), DARK); }
+    else for (const t of pickup ? [] : estate ? [0.55, 0.76] : [0.58]) {   // door posts
+      const g2 = [[m * (W0 + 0.012), belt, z(t - 0.012)], [m * (W0 + 0.012), belt, z(t + 0.012)], [m * (W1 + 0.012), roof, z(t + 0.012)], [m * (W1 + 0.012), roof, z(t - 0.012)]];
+      quad(m < 0 ? g2 : g2.reverse(), c);
+    }
+    k.box(c, m * (rw + 0.05), belt + 0.02, z(a + 0.05), 0.12, 0.11 * s, 0.16);      // mirrors
   }
-  for (const a of [-1, 1]) for (const b of [-0.31, 0.31]) {
-    const t = new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.08), 0.31 * s, b * l);
-    k.raw(t, TYRE);
+  for (const m of [-1, 1]) for (const t of [-0.31, 0.31]) k.raw(new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(m * (w / 2 - 0.08), 0.31 * s, t * l), TYRE);
+  if (police) {
+    const t = van ? b + 0.07 : 0.52, side = police === 2 ? -1 : 1; k.box(DARK, 0, roof, z(t), w * 0.68, 0.05, 0.24);
+    k.box(new THREE.Color(0xd8231c), -side * w * 0.19, roof + 0.05, z(t), w * 0.28, 0.1, 0.2); k.box(new THREE.Color(0x1f6fd8), side * w * 0.19, roof + 0.05, z(t), w * 0.28, 0.1, 0.2);
   }
-  for (const a of [-1, 1]) {
-    k.box(PALE, a * w * 0.36, belt - 0.24 * s, -l / 2 - 0.01, w * 0.18, 0.12 * s, 0.05);
-    k.box(new THREE.Color(0xa01b16), a * w * 0.38, belt - 0.24 * s, l / 2 + 0.01, w * 0.14, 0.12 * s, 0.05);
+  const front = dip(0, belt, -l / 2), rear = dip(0, belt, l / 2);
+  for (const m of [-1, 1]) {
+    k.box(PALE, m * w * 0.3, front - 0.24 * s, -l / 2 + 0.01, w * 0.2, 0.12 * s, 0.05);
+    k.box(new THREE.Color(0xa01b16), m * w * 0.36, rear - 0.24 * s, l / 2 - 0.01, w * 0.16, 0.12 * s, 0.05);
   }
+  k.box(DARK, 0, clear, -l / 2 + 0.02, w * 0.72, 0.16 * s, 0.05); k.box(DARK, 0, clear, l / 2 - 0.02, w * 0.72, 0.14 * s, 0.05);
 }
 const foliage = c => c.clone().multiplyScalar(0.65 + rnd() * 0.6);
 // a tree's crown: clumps that wear the picture seen from above, or the item's own colour
@@ -725,7 +751,24 @@ const BUILD = {
       k.raw(g, c.clone().multiplyScalar(0.72 + part * 0.3), k.soft);
     }
   },
-  dome(k, c, w, d, h = Math.min(w, d) / 2) { k.raw(new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w, h * 2, d), c); },
+  dome(k, c, w, d, h = Math.min(w, d) / 2) {
+    const g = e => new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w + e, h * 2 + e, d + e);
+    k.raw(g(0), c); if (!k.plain) k.skin(g(0.015).toNonIndexed(), k.photo, 0.97);
+  },
+  horn(k, c, w, l) {   // loudspeaker lying down, its mouth at the top
+    k.raw(new THREE.CylinderGeometry(w / 2, w * 0.17, l * 0.7, 20).rotateX(-Math.PI / 2).translate(0, w / 2, -l * 0.15), c);
+    k.raw(new THREE.CylinderGeometry(w * 0.24, w * 0.24, l * 0.3, 16).rotateX(Math.PI / 2).translate(0, w / 2, l * 0.35), c);
+    k.raw(new THREE.CylinderGeometry(w * 0.4, w * 0.4, 0.02, 20).rotateX(Math.PI / 2).translate(0, w / 2, -l * 0.5), DARK);
+  },
+  smoke(k, c, w, l, h = 6) {   // a column rising from the bottom end to the top one, widening and thinning out
+    const C = Math.cos(k.rot), S = Math.sin(k.rot);
+    for (let i = 0; i < 150; i++) {
+      const t = Math.pow((i + rnd()) / 150, 0.75), a = rnd() * 6.283, o = Math.sqrt(rnd()) * w * (0.05 + 0.36 * t);
+      const X = Math.cos(a) * o, Z = l * (0.5 - t) + Math.sin(a) * o;
+      k.smoke.push([X * C + Z * S + k.x, k.z + k.up + 0.4 + h * t + Math.sin(a * 3) * o * 0.4, Z * C - X * S - k.y, t, 0.66 + rnd() * 0.34 - 0.2 * (1 - Math.min(1, t * 5))]);
+    }
+  },
+  ball(k, c, w, d, h = w) { k.raw(new THREE.SphereGeometry(0.5, 20, 14).scale(w, h, d).translate(0, h / 2, 0), c, k.soft); },
   drum(k, c, w, d, h = 1) { k.raw(new THREE.CylinderGeometry(0.5, 0.5, 1, 28).scale(w, h, d).translate(0, h / 2, 0), c); },
   desk(k, c, w, d) {
     const d2 = c.clone().multiplyScalar(0.62), x = w >= d;
@@ -783,7 +826,7 @@ const BUILD = {
   partition(k, c, w, d) { k.box(new THREE.Color(0x6f767c), 0, 0, 0, w, 1.35, d); k.box(DARK, 0, 1.35, 0, w + 0.02, 0.03, d + 0.02); },
   plant(k, c, w, d) {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(2, Math.round(L / (D * 0.32)));
-    k.box(new THREE.Color(0x6b6459), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
+    k.box(new THREE.Color(0x6b6459).lerp(c, 0.6).multiplyScalar(0.85), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
     const h = Math.min(0.62, D * 0.7);
     foliageOn(k, c, Math.min(900, Math.max(80, w * d * 360)), () => {
       const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = 0.4 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
@@ -802,7 +845,7 @@ const BUILD = {
       const x = Math.cos(a) * q * w / 2, y = h - Y + u * Y * 0.8, z = Math.sin(a) * q * d / 2;
       clump(k, tuft(r * 0.94, x, y, z, h - Y * 1.3), c, 0.8); balls.push([x, y, z, r]);
     }
-    foliageOn(k, c, Math.min(1500, 420 * R), () => {      // leaves all over the clumps, so that the crown has no hard edge
+    foliageOn(k, c, Math.min(1700, (k.plain ? 800 : 420) * R), () => {      // leaves all over the clumps, so that the crown has no hard edge
       const [x, y, z, r] = balls[Math.floor(rnd() * balls.length)], u = rnd() * 1.7 - 0.7, a = rnd() * 6.283, q = Math.sqrt(Math.max(0, 1 - u * u)), t = r * (0.92 + rnd() * 0.3);
       return [x + Math.cos(a) * q * t, y + u * t * 0.78, z + Math.sin(a) * q * t, Math.cos(a) * q, u + 0.25, Math.sin(a) * q];
     }, 0.9 + R * 0.35);
@@ -879,7 +922,7 @@ const BUILD = {
     cyl(w * 0.18, w / 2, s, h, k.plain ? c : new THREE.Color(0x2a2623)); cyl(w * 0.4, w * 0.4, 0.01, h - 0.005, new THREE.Color(0xfff0cc)); cyl(0.012, 0.012, Math.max(0.1, 3 - h - s), h + s, DARK);
   },
   parasol(k, c, w) { k.cyl(PALE, 0, 0, 0, 0.03, 0.03, 2.35, 8); k.cyl(DARK, 0, 0, 0, 0.26, 0.24, 0.08); k.cyl(c, 0, 2.05, 0, w / 2, 0.05, 0.4, 8); },
-  car(k, c, w, l) { vehicle(k, c, w, l, false); }, van(k, c, w, l) { vehicle(k, c, w, l, true); }, estate(k, c, w, l) { vehicle(k, c, w, l, false, true); }, pickup(k, c, w, l) { vehicle(k, c, w, l, false, false, true); },
+  car(k, c, w, l, h) { vehicle(k, c, w, l, h); }, van(k, c, w, l, h) { vehicle(k, c, w, l, h, true); }, estate(k, c, w, l, h) { vehicle(k, c, w, l, h, false, true); }, pickup(k, c, w, l, h) { vehicle(k, c, w, l, h, false, false, true); }, swat(k, c, w, l, h) { vehicle(k, c, w, l, h, true, false, false, true); },
   cannon(k, c, w, l) {   // old gun on a ship's carriage, muzzle at the top
     const r = w * 0.27, y = 0.3 + r, wood = new THREE.Color(0x5b4a35), P = [[0, 0.02], [0.35, 0.09], [0.72, 0.05], [1, 0], [1, 0.05], [0.93, 0.07], [0.9, 0.33], [1.06, 0.34], [1.06, 0.37], [0.86, 0.38], [0.8, 0.62], [0.92, 0.63], [0.92, 0.66], [0.76, 0.67], [0.66, 0.93], [0.84, 0.96], [0.84, 1], [0.4, 1], [0.38, 0.9], [0, 0.9]];
     k.raw(new THREE.LatheGeometry(P.map(([a, t]) => new THREE.Vector2(a * r, t * l)), 14).rotateX(-Math.PI / 2).translate(0, y, l / 2), c);
@@ -900,7 +943,7 @@ const BUILD = {
   },
   bench(k, c, w, d) { k.box(c, 0, 0.4, 0, w, 0.06, d, true); legs(k, DARK, w - 0.06, d - 0.04, 0.4, 0.06); },
   pooltable(k, c, w, d) {
-    const wood = new THREE.Color(0x553522);
+    const wood = k.plain ? c : new THREE.Color(0x553522); k.plain = false;
     k.shade(w, d); k.box(wood, 0, 0.55, 0, w, 0.28, d, true); legs(k, wood, w - 0.1, d - 0.1, 0.55, 0.14);
     for (const s of [-1, 1]) { k.box(wood, s * (w / 2 - 0.05), 0.83, 0, 0.1, 0.05, d); k.box(wood, 0, 0.83, s * (d / 2 - 0.05), w, 0.05, 0.1); }
   },
@@ -918,6 +961,9 @@ const BUILD = {
       return [Math.cos(a) * q * w / 2 * e, 0.03 + h * t * (q > 0.72 ? 1.04 * rnd() : 0.8 + rnd() * 0.24), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * t + 0.3, Math.sin(a) * q / d];
     });
     k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.37, h * 0.8, d * 0.37), c.clone().multiplyScalar(0.45), k.soft);
+  },
+  vine(k, c, w, d) {   // climber lying on a pergola or a roof edge, a few shoots hanging down
+    foliageOn(k, c, Math.min(1500, w * d * 260), () => { const x = (rnd() - 0.5) * w, z = (rnd() - 0.5) * d, hang = rnd() < 0.12; return [x, hang ? -rnd() * 0.35 : rnd() * 0.16, z, (rnd() - 0.5) * 0.7, 1, (rnd() - 0.5) * 0.7]; }, 1.1);
   },
   ivy(k, c, w, d, h = 2.6) {   // wall grown over with plants, its back to the wall
     k.box(c.clone().multiplyScalar(0.35), 0, 0, -d * 0.2, w, h, d * 0.6);
@@ -941,6 +987,12 @@ const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, 
 // kept when another map is loaded; everything else belongs to one map
 const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
+const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
+  for (let i = 0; i < 26; i++) {
+    const a = i * 2.4, d = i ? 12 + (i % 5) * 6 : 0, r = i ? 20 + (i % 4) * 5 : 46, X = w / 2 + Math.cos(a) * d, Y = w / 2 + Math.sin(a) * d, v = 205 + (Y < w / 2 ? 45 : -5) * (i ? 1 : 0.4), f = x.createRadialGradient(X, Y, 0, X, Y, r);
+    f.addColorStop(0, `rgba(${v},${v},${v},0.3)`); f.addColorStop(1, `rgba(${v},${v},${v},0)`); x.fillStyle = f; x.fillRect(0, 0, w, w);
+  }
+}, 1, 1);
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
   const add = (list, m, shadow) => { if (!list.length) return null; const o = new THREE.Mesh(mergeGeometries(list), m); o.castShadow = shadow; o.receiveShadow = m !== UNDER; g.add(o); return o; };
@@ -950,6 +1002,12 @@ function finishKit(k, photoMat) {
   if (photoMat) add(k.crown, photoMat, true);
   add(k.leafy, leafy, true);
   if (photoMat) add(k.photo, photoMat, false);
+  add(k.aloft, aloft, false);
+  if (k.smoke.length) for (let n = 0; n < 3; n++) {        // puffs in three sizes, always facing the camera
+    const l = k.smoke.filter(q => Math.min(2, Math.floor(q[3] * 3)) === n), o = new THREE.BufferGeometry();
+    o.setAttribute('position', new THREE.Float32BufferAttribute(l.flatMap(q => q.slice(0, 3)), 3)); o.setAttribute('color', new THREE.Float32BufferAttribute(l.flatMap(q => [q[4], q[4], q[4] * 0.98]), 3));
+    const m = new THREE.Points(o, new THREE.PointsMaterial({ map: PUFF(), vertexColors: true, transparent: true, depthWrite: false, opacity: 0.62 - n * 0.14, size: 2.1 + n * 1.6 })); m.renderOrder = 3; g.add(m);
+  }
   add(k.under, UNDER, false);
   add(k.glass, GLASS_TOP, false);
   return g;
@@ -975,21 +1033,21 @@ function girder(k, { pts, w, h, color }) {
     k.raw(new THREE.BoxGeometry(w, h || 0.2, a.distanceTo(b) + over).applyMatrix4(m), c);
   }
 }
-function pergola(k, { pts, w }) {
-  const wood = new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
+function pergola(k, { pts, w, h, color }) {      // h = 90: slats from west to east
+  const wood = h === 90 ? sRGB(color) : new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
   const edge = x => {   // lowest outline point at this x
     let y = top;
     pts.forEach((a, i) => { const b = pts[(i + 1) % pts.length]; if (Math.min(a[0], b[0]) <= x && Math.max(a[0], b[0]) >= x && a[0] !== b[0]) y = Math.min(y, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])); });
     return y;
   };
-  for (let x = Math.min(...xs) + w / 2; x < Math.max(...xs); x += w) { const y = edge(x); k.box(wood, x, H, -(top + y) / 2, 0.07, 0.12, top - y); }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...pts.map(p => p[1]));
+  if (h === 90) for (let y = y0 + w / 2; y < Math.max(...pts.map(p => p[1])); y += w) k.box(wood, (x0 + x1) / 2, H, -y, x1 - x0, 0.08, w * 0.72);
+  else for (let x = x0 + w / 2; x < x1; x += w) { const y = edge(x); k.box(wood, x, H, -(top + y) / 2, 0.07, 0.12, top - y); }
   for (let i = 2; i < pts.length - 1; i++) {
     const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = Math.hypot(bx - ax, by - ay);
     k.raw(new THREE.BoxGeometry(L, 0.16, 0.1).rotateY(Math.atan2(by - ay, bx - ax)).translate((ax + bx) / 2, H - 0.06, -(ay + by) / 2), wood);
     for (const [px, py] of [[ax, ay], [bx, by]]) k.box(wood, px, 0, -py, 0.1, H, 0.1);
   }
-  const x1 = Math.max(...xs);   // climbing plants over the outer half
-  for (let i = 0; i < 90; i++) { const x = x1 - Math.pow(rnd(), 0.8) * 2.5, y = top - rnd() * (top - edge(x)); k.raw(tuft(0.14 + rnd() * 0.16, x, H + 0.14 + rnd() * 0.08, -y, H - 0.6), new THREE.Color().setHSL(0.15 + rnd() * 0.05, 0.4, 0.13 + rnd() * 0.11), k.soft); }
 }
 const ROPE = new THREE.Color(0x8f7a5c);
 // an awning: its outline runs from the north-west corner clockwise with a point half way along each side
@@ -1027,7 +1085,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
   for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars'].includes(p.type))) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), m = prism([p.type === 'platform' ? [p.pts] : strip(p)], y, y + h, [p.plain ? side : photoMat, side]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([p.type === 'platform' ? [p.pts] : strip(p)], y, y + h, [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side]);
     g.add(m, outline(m));
   }
   return join(g);
@@ -1080,7 +1138,18 @@ function buildStairs(f, z, photoMat, out) {   // out: those that the street's pi
       if (s.a1 < s.a0) q.reverse();
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(2), 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); tread(g);
-      for (const [r0, r1] of [[s.r0 - 0.16, s.r0], [s.r1, s.r1 + 0.16]]) wedge(r0, r1, A(t0), A(t1), low(t0), low(t1), Y(t0) + 1, Y(t1) + 1, STONE_C);
+    }
+    const W = 0.31, wood = new THREE.Color(0x6b4426), under = t => Math.max(0, Y(t) - 0.38), on = (r, t, y) => new THREE.Vector3(r * Math.cos(THREE.MathUtils.degToRad(A(t))), y, r * Math.sin(THREE.MathUtils.degToRad(A(t))));
+    for (const [r0, r1, rr] of [[s.r0 - W, s.r0, s.r0 - W + 0.05], [s.r1, s.r1 + W, s.r1 + W - 0.05]]) {
+      const N = 28, g = new THREE.BoxGeometry(1, 1, 1, 1, 1, N).toNonIndexed(), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const t = p.getZ(i) + 0.5, q = on(p.getX(i) < 0 ? r0 : r1, t, p.getY(i) < 0 ? under(t) : Y(t) + 0.2); p.setXYZ(i, q.x, q.y, q.z); }
+      if (s.a1 < s.a0) for (let i = 0; i < p.count; i += 3) { const o = [p.getX(i), p.getY(i), p.getZ(i)]; p.setXYZ(i, p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)); p.setXYZ(i + 1, ...o); }
+      g.computeVertexNormals(); k.raw(g, STONE_C);
+      const line = new THREE.CatmullRomCurve3(Array.from({ length: 15 }, (_, i) => on(rr, i / 14, Y(i / 14) + 1)));
+      k.raw(new THREE.TubeGeometry(line, 40, 0.035, 6), wood, k.soft);
+      const m = Math.round(Math.abs(s.a1 - s.a0) * Math.PI / 180 * rr / 0.3);
+      for (let i = 1; i <= m; i++) { const q = on(rr, i / m, Y(i / m) + 0.2); k.cyl(DARK, q.x, q.y, q.z, 0.014, 0.014, 0.8, 5); }
+      const q = on(rr, 0, 0); k.cyl(wood, q.x, 0, q.z, 0.09, 0.075, 1.02, 14); k.raw(new THREE.SphereGeometry(0.17, 18, 12).translate(q.x, 1.13, q.z), wood, k.soft);
     }
   }
   return finishKit(k, photoMat);
@@ -1125,6 +1194,7 @@ const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP -
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
+const lows = [];
 let ground = null, far = null, street = null, skyline = null, upper = null, choices = [];
 const spawns = [];
 // part of a floor that lies lower or higher: its picture there, and the sides down or up to it
@@ -1153,7 +1223,10 @@ for (const f of M.floors) {
   const walls = new THREE.Group();
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
-  const props = buildProps(f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
+  // roofs a storey lower, beside the top floor: they show with that floor, too
+  const deep = i => isRoof && M.ground && i[9] < -2.5, low = (f.props?.items || []).filter(deep);
+  if (low.length) lows.push(buildProps({ props: { items: low } }, z, topMat));
+  const props = buildProps(low.length ? { ...f, props: { ...f.props, items: f.props.items.filter(i => !deep(i)) } } : f, z, topMat), lids = prism(f.hatch || [], z - 0.12, z + 0.03, [topMat, METAL]);
   group.add(props, buildStairs(f, z, topMat), buildFixtures(f, z));
   if (lids) group.add(lids);
   let softfloor = null;
@@ -1230,13 +1303,14 @@ if (M.ground) {
     const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
     const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q), roughness: 1 });
     melt(m, q, q);
+    aloft = new THREE.MeshStandardMaterial({ map: m.map, roughness: 1 }); clean = M.ground.cleaned || [];
     far = new THREE.Mesh(new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
     far.rotation.x = -Math.PI / 2; far.position.y = (hl?.rest || 0) - 0.09; far.receiveShadow = true;
     scene.add(far);
   }
   if (M.street?.crowns) leafy = mat(0xffffff, { map: tex(M.street.crowns, [0, 0, 1, 1]), roughness: 1 });
   // around the building; what is taller than a van would stand in the way of a single floor
-  const all = M.street?.items || [], soft = ['tree', 'pine', 'palm', 'bush', 'car', 'estate', 'van', 'truck', 'bike', 'rubble'];
+  const all = M.street?.items || [], soft = ['tree', 'pine', 'palm', 'bush', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'rubble'];
   const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) - Math.max(i[10] || 0, 0) > 2.6);
   // walls go with the roof that stands on them
   const under = i => !soft.includes(i[0]) && (i[7] || 0) > 1.4 && high.some(h => {
@@ -1244,13 +1318,11 @@ if (M.ground) {
     return Math.abs(x * Math.cos(a) - y * Math.sin(a)) < h[3] / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) < h[4] / 2;
   });
   // and what stands over an opening in the ground hides the room below
-  const inOpen = (x, y) => (M.ground.open || []).some(r => {
-    let odd = false;
-    for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd;
-    return odd;
-  });
+  const inOpen = (x, y) => (M.ground.open || []).some(r => encloses(r, x, y));
   const over = i => (i[9] || 0) > 0.9 && inOpen(i[1], i[2]), mean = (p, k) => p.pts.reduce((a, q) => a + q[k], 0) / p.pts.length;
-  const tall = i => high.includes(i) || under(i) || over(i);
+  // a crown over an upper floor's rooms goes with the roofs too
+  const roomy = i => ['tree', 'palm'].includes(i[0]) && M.floors.some(f => f.n > 1 && f.name !== 'Roof' && f.slab?.some(s => encloses(s[0], i[1], i[2])));
+  const tall = i => high.includes(i) || under(i) || over(i) || roomy(i);
   const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? 0 : p.z || 0)) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   // ground a storey up: what stands on it would hide 1F
@@ -1265,7 +1337,8 @@ if (M.ground) {
   }
   skyline = buildProps({ props: { items: all.filter(tall), paths: paths.filter(up) } }, -0.04, ground.material, true);
   for (const c of M.ground.caves || []) skyline.add(...cave(c, ground.material));
-  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), ground.material, true));
+  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), clean.length ? aloft : ground.material, true));
+  if (lows.length) upper.add(...lows);
   scene.add(street, skyline, upper);
 }
 }
@@ -1293,7 +1366,7 @@ function hillside({ nx, ny, z, full, cut }, r) {
   return g;
 }
 // rock over a yard or passage (hills.py): v points, t triangles, foot: how far down its edge hangs, point by point
-function cave({ v, t, foot }, top) {
+function cave({ v, t, foot, edge }, top) {
   const pos = [], uv = [];
   for (let i = 0; i < v.length; i += 3) { pos.push(v[i], v[i + 2], -v[i + 1]); uv.push(v[i], v[i + 1]); }
   let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(t); g.computeVertexNormals();
@@ -1304,7 +1377,7 @@ function cave({ v, t, foot }, top) {
     l = m;
   }
   const e = new THREE.BufferGeometry(); e.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); e.setAttribute('uv', new THREE.Float32BufferAttribute(q, 2)); e.computeVertexNormals();
-  const rock = new THREE.MeshStandardMaterial({ map: ROCK(), color: TERRACE_SIDE.color, roughness: 1, side: THREE.DoubleSide }), under = rock.clone(); under.side = THREE.BackSide;
+  const rock = new THREE.MeshStandardMaterial({ map: edge ? STONE : ROCK(), color: edge || TERRACE_SIDE.color, roughness: 1, side: THREE.DoubleSide }), under = rock.clone(); under.side = THREE.BackSide;
   const out = [new THREE.Mesh(g, top), new THREE.Mesh(g.clone(), under), new THREE.Mesh(e, rock)];
   for (const m of out) m.castShadow = m.receiveShadow = true;
   return out;
@@ -1644,7 +1717,7 @@ function clearMap() {
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
   for (const o of [ground, far, street, skyline, upper, ...spawns]) if (o) { scene.remove(o); drop(o); }
-  floors.length = spawns.length = 0; ground = far = street = skyline = upper = null;
+  floors.length = spawns.length = lows.length = 0; ground = far = street = skyline = upper = aloft = null; clean = [];
 }
 function show(model) {
   clearMap();

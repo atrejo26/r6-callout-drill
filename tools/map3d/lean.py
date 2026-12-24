@@ -18,16 +18,17 @@ it (flatten).
 import cv2
 import numpy as np
 
+LAMP = 'lamp'    # a wide chandelier: only its bulbs, arms and hub hide the floor
 BARE = ()        # in place of "round" in a pair: a path in its own colour, which does not wear its picture
 SOLID = ('walls', 'soft', 'windows', 'doors')
 # height of what is seen of each kind of item from above, as viewer.html builds it (metres)
 TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, armchair=.8, chair=.6, stool=.44, bed=.54,
             pooltable=.88, piano=1, cabinet=.9, shelf=1.99, rack=2.05, locker=1.9, tall=1.9, crate=.55, pallet=.13, folded=2.5, chandelier=2.1, globe=2.3, globes=2.3, pendant=2.2, vault=1.8, barrel=.9, pot=.5,
             partition=1.38, box=.9, toilet=.5, sink=.86, bath=.55, monitor=1.1, screen=1.7, plant=.8, bush=.5, tree=3, pine=2.5,
-            palm=4, car=1.1, estate=1.5, van=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, helicopter=1.6, trailer=.9, bicycle=.9, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
+            palm=4, car=1.1, estate=1.5, pickup=1.4, van=1.8, swat=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, helicopter=1.6, trailer=.9, bicycle=.9, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
 ROUND = {'chandelier', 'folded', 'globe', 'globes', 'pendant', 'round', 'barrel', 'pot', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
-OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
+OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
 OFF = {'chandelier', 'folded', 'globe', 'globes', 'leaves', 'palm', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
@@ -162,12 +163,26 @@ def settle(fit, lean, first):
     return [k, *d]
 
 
-def stand_walls(mk, lean, clean):
+def openings(solid, wide):
+    """The gaps of up to wide pixels between two ends of one wall: archways, which have no symbol of their own."""
+    out = np.zeros_like(solid)
+    for turn in (False, True):
+        m = solid.T if turn else solid
+        fill = cv2.morphologyEx(cv2.copyMakeBorder(m, 0, 0, wide, wide, cv2.BORDER_CONSTANT), cv2.MORPH_CLOSE, np.ones((1, wide), np.uint8))[:, wide:-wide] & (1 - m)
+        num, lab, st, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(fill), connectivity=4)
+        good = np.r_[False, (st[1:, 3] <= 17) & (st[1:, 3] >= 5) & (st[1:, 2] >= 24)]
+        got = good[lab].astype(np.uint8)
+        out |= got.T if turn else got
+    return out
+
+
+def stand_walls(mk, lean, clean, wide):
     """Move the walls, doors and windows of a floor's masks to their feet. The edge of the floor goes along where the
     walls hid it. Adds 'drawn' (walls as drawn), 'swept' (hidden by them, with the walls) and returns a function that
     moves the edges of any other mask along."""
     mk['drawn'] = np.maximum.reduce([mk[k] for k in SOLID])
     swept = lean.sweep(np.maximum.reduce([mk[k] for k in SOLID[:3]]))
+    mk['through'] = lean.sweep(mk['doors'] | openings(np.maximum.reduce([mk[k] for k in SOLID]), wide))    # there the painting shows frames and lintels
     for k in SOLID:
         mk[k] = lean.warp(mk[k])
     mk['ticks'], mk['trim'] = lean.move(mk['ticks']), lean.move(mk['trim'])
@@ -299,7 +314,7 @@ def stand(extra, lean, mk, storey, ground=False):
             new[2] = new[3] = min(new[2:4])
         items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
         box = [x, y, w, d, deg or 0]
-        pairs.append((box, new if there else box, top, None) if off(it) else (box, new, top, t in ROUND))
+        pairs.append((box, new if there else box, top, hung(it)) if off(it) else (box, new, top, t in ROUND))
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):
@@ -396,6 +411,22 @@ def corners(box):
     return np.array([np.array([x, y]) + U * a * w / 2 + V * b * d / 2 for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
 
 
+def hung(it):
+    return LAMP if it[0] in ('chandelier', 'globes') and min(it[3:5]) > 34 else None
+
+
+def unlamp(a, box, K):
+    """Wipe a chandelier out of a picture: the small bright spots in its box."""
+    x, y, r = box[0], box[1], max(box[2:4]) * .8
+    x0, y0, x1, y1 = max(int(x - r) * K, 0), max(int(y - r) * K, 0), int(x + r) * K, int(y + r) * K
+    part = a[y0:y1, x0:x1, :3].copy()
+    base = cv2.medianBlur(part, (int(r * .8) * K) | 1)
+    spots = ((part.astype(int) - base).max(-1) > 24).astype(np.uint8)
+    num, lab, st, _ = cv2.connectedComponentsWithStats(spots, connectivity=8)
+    few = np.r_[False, st[1:, 4] < 420 * K * K][lab].astype(np.uint8)
+    a[y0:y1, x0:x1, :3] = cv2.inpaint(part, cv2.dilate(few, np.ones((5 * K,) * 2, np.uint8)), 4 * K, cv2.INPAINT_TELEA)
+
+
 def shape(size, box, round_, K=1):
     m = np.zeros(size, np.uint8)
     if round_:
@@ -411,11 +442,11 @@ def covers(extra, K=1):
     out, high = [], []
     for it in extra.get('items', []):
         box = [*it[1:5], (it[5] if len(it) > 5 else 0) or 0]
-        if off(it) and max(box[2:4]) > 34 and min(box[2:4]) > 14:
-            out.append(cv2.ellipse2Poly((round(it[1] * K), round(it[2] * K)), (round(it[3] * K * .56),) * 2, 0, 0, 360, 15) if it[0] == 'palm' else
+        if (off(it) or it[0] == 'tree' and len(it) > 7 and it[7]) and max(box[2:4]) > 34 and min(box[2:4]) > 14:
+            out.append(cv2.ellipse2Poly((round(it[1] * K), round(it[2] * K)), (round(it[3] * K * .56),) * 2, 0, 0, 360, 15) if it[0] in ('palm', 'tree') else
                        np.round(corners([*box[:2], box[2] + 10, box[3] + 10, box[4]]) * K).astype(np.int32))
     for q in extra.get('paths', []):
-        if q[0] == 'platform' and len(q) > 5 and q[4] and (q[5] or 0) >= 1.9:
+        if q[0] == 'pergola' or q[0] == 'platform' and len(q) > 5 and q[4] and (q[5] or 0) >= 1.9:
             out.append(np.round(np.array(q[2], float) * K).astype(np.int32))
     for it in extra.get('items', []):
         if len(it) > 6 and (it[6] or 0) >= 2.5 and not off(it):
@@ -426,7 +457,12 @@ def covers(extra, K=1):
 def flatten(a, mk, pairs, K=1, lean=None, deck=None, over=((), ())):
     """The floor's picture as seen straight from above: see the top of this file. deck: a box of clean floor that holds whole
     tiles, laid under the things whose outlines are in over (covers())."""
-    art, size = a.copy(), mk['slab'].shape
+    a, size = a.copy(), mk['slab'].shape
+    for p in pairs:
+        if p[3] is LAMP:
+            unlamp(a, p[0], K)
+    pairs = [p for p in pairs if p[3] is not LAMP]
+    art = a.copy()
     a = lean.move(a, K) if lean else a
     if deck:
         m = np.zeros(a.shape[:2], np.uint8)
@@ -440,7 +476,7 @@ def flatten(a, mk, pairs, K=1, lean=None, deck=None, over=((), ())):
         a[y, x, :3] = art[fy0 + (y - fy0) % (fy1 - fy0), fx0 + (x - fx0) % (fx1 - fx0), :3]
     small = lambda box: max(box[2:4]) <= 34 or min(box[2:4]) <= 14
     for box, _, _, round_ in pairs:
-        if round_ is None and small(box) and not deck:       # hangs over something: what is below shows its own picture
+        if round_ is None and small(box):                    # hangs over something: what is below shows its own picture
             x, y, r = box[0] * K, box[1] * K, max(box[2:4]) * K * .62
             x0, y0, x1, y1 = max(int(x - r) - 9, 0), max(int(y - r) - 9, 0), int(x + r) + 10, int(y + r) + 10
             m = np.zeros(art[y0:y1, x0:x1].shape[:2], np.uint8)
@@ -463,10 +499,12 @@ def flatten(a, mk, pairs, K=1, lean=None, deck=None, over=((), ())):
     num, lab, st, _ = cv2.connectedComponentsWithStats((tiny[..., :3].min(-1) > 215).astype(np.uint8), connectivity=8)
     by = np.unique(lab[grow(ticks, 25) > 0])                 # bits of a door symbol beside the door as built
     need |= grow(np.isin(lab, [i for i in by if i and st[i, 4] < 260]).astype(np.uint8), 5)
+    if 'drawn' in mk:                                       # all the walls' paint, also where the wall now stands beside it
+        need |= grow(mk['drawn'] & (tiny[..., :3].min(-1) > 205).astype(np.uint8), 7)
     if 'tall' in mk:                                        # walls outdoors given as paths: their white paint
         need |= grow(mk['tall'] & (tiny[..., :3].min(-1) > 205).astype(np.uint8), 5)
     if 'swept' in mk:
-        need |= grow(mk['swept'], 17)                       # with the shadow along the wall
+        need |= grow(mk['swept'] | mk['through'], 17)       # with the shadow along the wall
     for box, _, _, round_ in pairs:
         if round_ is None and not small(box) and not deck:   # a big one: the floor below is laid anew
             under = shape(size, [*box[:2], box[2] + 8, box[3] + 8, box[4]], False)
@@ -482,12 +520,20 @@ def flatten(a, mk, pairs, K=1, lean=None, deck=None, over=((), ())):
     paint = ((tiny[..., :3].min(-1) > 215)).astype(np.uint8)
     known = ((tiny[..., 3] > 230) & (mk['slab'] > 0) & (need == 0) & (now == 0) & (grow(things, 5) == 0) & (grow(paint, 5) == 0)).astype(np.uint8)
     a = refill(a, need & grow(mk['slab'] | now, 5), known, now, K)
+    lines = grow((((mk['drawn'] | grow(mk['ticks'], 15)) > 0) & (art[K // 2::K, K // 2::K, :3].min(-1) > 190)).astype(np.uint8), 5) if 'drawn' in mk else None
     for box, new, top, round_ in sorted((p for p in moved if p[3] is not None and p[3] is not BARE), key=lambda p: p[2]):
         A, B = corners(box)[:3] * K, corners(new)[:3] * K
         x0, y0 = np.maximum(np.floor(corners(new).min(0) * K).astype(int) - 2, 0)
         x1, y1 = np.minimum(np.ceil(corners(new).max(0) * K).astype(int) + 3, a.shape[1::-1])
         if x1 <= x0 or y1 <= y0:
             continue
+        if lines is not None:                               # a wall's white line across the item's picture
+            u0, v0 = np.maximum(np.floor(corners(box).min(0)).astype(int) - 8, 0)
+            u1, v1 = np.minimum(np.ceil(corners(box).max(0)).astype(int) + 9, lines.shape[::-1])
+            m = lines[v0:v1, u0:u1]
+            if m.size and (m & shape(m.shape, [box[0] - u0, box[1] - v0, *box[2:5]], round_)).any() and m.mean() < .5:
+                win = np.s_[v0 * K:v1 * K, u0 * K:u1 * K]
+                art[win][..., :3] = cv2.inpaint(art[win][..., :3].copy(), np.repeat(np.repeat(m, K, 0), K, 1), 4, cv2.INPAINT_TELEA)
         T = cv2.getAffineTransform(np.float32(A), np.float32(B - [x0, y0]))
         patch = cv2.warpAffine(art, T, (int(x1 - x0), int(y1 - y0)), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         m = shape((y1 - y0, x1 - x0), [new[0] - x0 / K, new[1] - y0 / K, *(max(v - 1.4 / K, 1 / K) for v in new[2:4]), new[4]], round_, K) > 0

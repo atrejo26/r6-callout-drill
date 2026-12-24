@@ -191,7 +191,7 @@ def settle(street, hills):
             paths.append(dict(p, z=g, pts=[[*q[:2], round(q[2] + g, 3)] for q in p['pts']]))
             continue
         if p['type'] in ('pergola', 'platform') or max(z) - min(z) < 0.2:
-            paths.append(dict(p, z=round(min(z) + (p.get('z') or 0), 3)))
+            paths.append(dict(p, z=round(min(z) + (p.get('z') or 0), 3), **({'g': round(min(z), 3)} if p['type'] == 'platform' and p.get('z') else {})))
             continue
         for a, b in zip(P, P[1:]):        # down a slope in short lengths
             m = max(1, int(np.ceil(np.hypot(*(b - a)) / 1.5)))
@@ -225,7 +225,8 @@ def apply(model, spec, to_m):
                             for p in getattr(roof, 'geoms', [roof]) if p.geom_type == 'Polygon' and p.area > 0.05]
     if 'caves' in spec:
         ground['caves'] = [shell([to_m(*q) for q in c['pts']], [[*to_m(x, y), h] for x, y, h in c['z']], c.get('lip', 2.0),
-                                 [[*to_m(b[0], b[3]), *to_m(b[2], b[1])] for b in c.get('cliffs', [])]) for c in spec['caves']]
+                                 [[*to_m(b[0], b[3]), *to_m(b[2], b[1])] for b in c.get('cliffs', [])]) | ({'edge': c['edge']} if 'edge' in c else {})
+                           for c in spec['caves']]
     if 'street' in model:
         settle(model['street'], hills)
     model['spawns'] = [[*s[:4], round(hills.at(s[2], s[3]), 2)] for s in model.get('spawns', [])]

@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box as box_
 from shapely.ops import unary_union
 from lxml import etree
 from PIL import Image
@@ -136,14 +136,15 @@ def blackout(img, house, core, m):
     return cv2.resize(hole.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
 
-def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=()):
+def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=()):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
     the ground around it. Returns the picture and its box in drawing units, and the whole art,
     smaller, for the distance. Boxes on 1F's picture: keep = the street's art shows, not 1F's (a roof
     over a 1F room); blank = painted things to fill in with the ground around them. trees: items whose
     painted crowns are taken off the ground; the fourth result is one sheet of those crowns and, for
-    each tree, its part of it."""
+    each tree, its part of it. cars: [x, y, width, length, degrees, light bar] of the vehicles: the ground
+    just around them is cleaned of their painted edges and of the flares of police lights."""
     img = np.asarray(Image.open(art)).astype(np.float32)
     s = img.shape[1] / rect[2]                                       # picture pixels per drawing unit
     # the art darkens towards its edges, as seen through a lens: lift that, gently
@@ -187,14 +188,34 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=())
             m[max(v0, 0):max(v1, 0), max(u0, 0):max(u1, 0)] = 1
         return m
     keep, blank = boxes(keep), boxes(blank)
-    crowns = []
+    crowns, wide = [], np.asarray(far)
+    kf, gone = wide.shape[1] / rect[2], np.zeros(wide.shape[:2], np.uint8)
     for t, x, y, tw, td, foot in trees:
         c, r = np.array([x * km + B[0, 2], y * km + B[1, 2]]), np.array([tw, td]) * km / 2
+        if not (0 <= c[0] < w and 0 <= c[1] < h):                    # further out: on the coarse picture
+            c, r = (c / s + [crop[0] - rect[0], crop[1] - rect[1]]) * kf, r / s * kf
+            crowns.append(cv2.warpAffine(wide, np.float32([[1, 0, r[0] - c[0]], [0, 1, r[1] - c[1]]]), tuple(np.ceil(2 * r).astype(int)), borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
+                          if t == 'tree' else None)
+            cv2.ellipse(gone, (tuple(map(float, c)), tuple(map(float, r * 2.2)), 0), 1, -1)
+            continue
         crowns.append(cv2.warpAffine(img, np.float32([[1, 0, r[0] - c[0]], [0, 1, r[1] - c[1]]]), tuple(np.ceil(2 * r).astype(int)), borderMode=cv2.BORDER_REPLICATE)
                       if t == 'tree' else None)
         cv2.ellipse(blank, (tuple(map(float, c)), tuple(map(float, r * 2.2)), 0), 1, -1)
         if foot:                                                     # and the trunk down to there
             cv2.line(blank, tuple(np.int32(c)), tuple(int(round(v * km + b)) for v, b in zip(foot, B[:, 2])), 1, int(0.8 * m_px))
+    stands = np.zeros((h, w), np.uint8)
+    for x, y, cw, cl, deg, police in cars:
+        a_, c = np.radians(deg), np.array([x * km + B[0, 2], y * km + B[1, 2]])
+        U, V = np.array([np.cos(a_), np.sin(a_)]) * km, np.array([-np.sin(a_), np.cos(a_)]) * km      # across and along, tail wards
+        area = lambda u, v0, v1: np.int32(np.round([c + U * i + V * j for i, j in ((-u, v0), (u, v0), (u, v1), (-u, v1))]))
+        e = 0.32 * m_px / km
+        cv2.fillPoly(blank, [area(cw / 2 + e, -cl / 2 - e, cl / 2 + e)], 1)
+        if police:
+            cv2.fillPoly(blank, [area(cw * 0.95, -cl * 0.36, cl * 0.24)], 1)
+        cv2.fillPoly(stands, [area(cw / 2, -cl / 2, cl / 2)], 1)
+    blank &= 1 - stands
+    if gone.any():
+        far = Image.fromarray(cv2.inpaint(wide, gone, 5, cv2.INPAINT_TELEA))
     house = on(mk['slab'] | mk['walls']) & (1 - keep)
     # stairwells and shafts inside the building are not ground to copy from; a real courtyard is
     num, lab, st, _ = cv2.connectedComponentsWithStats(1 - house)
@@ -202,12 +223,13 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=())
     paint = cv2.dilate(((pic[..., :3].min(-1) > 205) & (pic[..., 3] > 60)).astype(np.uint8), ring(0.12))
     a = pic[..., 3] / 255 * (1 - cv2.dilate(house & on(mk['walls']), ring(0.1))) * (1 - paint) * (1 - keep)
     if 'swept' in mk:
-        a = a * (1 - cv2.dilate(on(mk['swept']), ring(0.12)))
+        a = a * (1 - cv2.dilate(on(mk['swept'] | mk['through']), ring(0.12)))
     core = cv2.erode(house, ring(1.5))
     hole = blackout(img.clip(0, 255).astype(np.uint8), house, core, m_px) if core.any() else house
     img = img * (1 - a[..., None]) + pic[..., :3] * a[..., None]
-    need = (((hole > 0) & (a < 0.85)) | (house > 0) | (paint > 0) | (blank > 0)) & (keep < 1)
-    known = 1 - need.astype(np.uint8)
+    need = ((((hole > 0) & (a < 0.85)) | (house > 0) | (paint > 0)) & (keep < 1)) | (blank > 0)
+    known = (1 - need.astype(np.uint8)) & (1 - stands)
+    need &= stands == 0
     near = cv2.distanceTransformWithLabels(1 - known, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)[1]
     sy, sx = np.nonzero(known)
     at = np.zeros((near.max() + 1, 2), np.int32)
@@ -489,7 +511,7 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
             cv2.fillPoly(hand, [np.array(poly, np.int32)], 1)
         mk['slab'] = hand
     mk['ticks'] = mk['doors'].copy()                # door symbols, painted on the floor
-    along = tilt.stand_walls(mk, lean, 11) if lean else lambda m: m
+    along = tilt.stand_walls(mk, lean, 11, 125) if lean else lambda m: m
     s = mk['slab']
     # outside = everything not enclosed by this floor's slab
     filled = s.copy()
@@ -727,6 +749,8 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pai
         base = Image.fromarray(lift_cloths(np.array(base), cloths, K, paint), 'RGBA')
     if 'ticks' in mk:    # what the painting hides behind walls and furniture, and the door symbols on the floor
         base = Image.fromarray(tilt.flatten(np.array(base), mk, pairs, K, lean, extra.get('deck'), tilt.covers(extra, K) if 'deck' in extra else ((), ())), 'RGBA')
+    if extra.get('mend'):    # what the repair above got wrong
+        base = Image.fromarray(lift_cloths(np.array(base), (), K, extra['mend']), 'RGBA')
     if mirror:           # floor drawn by hand past the edge of the art: mirror the art outwards
         a = np.array(base)
         solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((4 * K + 1,) * 2, np.uint8))
@@ -835,6 +859,9 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
     def m(n, x, y):
         k, fx, fy = fits.get(n, [1, 0, 0])
         return [round((x * k + fx) * M, 2), round((H - y * k - fy) * M, 2)]
+    def hangs(f, x, y, d):
+        near = Point(x + 0.55 * np.sin(d), y + 0.55 * np.cos(d))
+        return not any(Polygon(p[0], p[1:]).buffer(0).contains(near) for p in f['slab'])
     built = []           # a camera seen from two floors is drawn on both: build it once, on the lowest
     for f in model['floors']:
         got, mk = marks.get(str(f['n']), {}), masks.get(f['n'])
@@ -843,6 +870,8 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
         for kind, name in (('cam', 'cameras'), ('fe', 'extinguishers'), ('gp', 'pipes')):
             for e in got.get(kind, []):
                 x, y, d = wall(e, solid, leans.get(f['n']))
+                if kind == 'fe' and hangs(f, *m(f['n'], x, y), np.radians(d)):         # over a void: it is the floor below's
+                    continue
                 out.setdefault(name, []).append([*m(f['n'], x, y), round(float(d) % 360, 1)])
         for c in out.pop('cameras', []):
             again = any(np.hypot(c[0] - x, c[1] - y) < 1.2 for x, y in built)
@@ -1094,7 +1123,7 @@ def main(work, mid, svg=None, hd=False):
                 c |= cv2.warpAffine(masks[m]['cover'], A, c.shape[::-1], flags=cv2.INTER_NEAREST)
         return c
     def build_floor(n):
-        mk = {key: m for key, m in masks[n].items() if key not in ('cover', 'drawn', 'swept', 'ticks', 'trim')}
+        mk = {key: m for key, m in masks[n].items() if key not in ('cover', 'drawn', 'swept', 'through', 'ticks', 'trim')}
         is_roof = n not in names.values()
         extra, pairs = extras.get(str(n), {}), None
         if n in leans:
@@ -1121,7 +1150,7 @@ def main(work, mid, svg=None, hd=False):
             tall = masks[n]['tall'] = np.zeros(masks[n]['slab'].shape, np.uint8)
             for p in high:
                 cv2.polylines(tall, [np.int32(np.round(p[2]))], False, 1, int(p[1]) + 12)
-        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, None if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])], leans.get(n), extras.get(str(n), {}))
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, tilt.hung(i) if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])], leans.get(n), extras.get(str(n), {}))
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
@@ -1170,7 +1199,7 @@ def main(work, mid, svg=None, hd=False):
     crowned = [(t[0], *(t[9] if len(t) > 9 else t[1:3]), *t[3:5], t[1:3] if len(t) > 9 else None) for t in (around[i] for i in trees)]
     for t in around:
         del t[9:]
-    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned)
+    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, len(t) > 6 and t[6]) for t in around if t[0] in ('car', 'estate', 'pickup', 'van', 'swat')])
     save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
@@ -1191,6 +1220,9 @@ def main(work, mid, svg=None, hd=False):
                     it += [None] * (11 - len(it)) + [at]
         if extras['street'].get('open'):       # holes in the street: outlines, or circles [x, y, radius]
             model['ground']['open'] = [[[round(x * M, 3), round((H - y) * M, 3)] for x, y in ring(q)] for q in extras['street']['open']]
+        if extras['street'].get('blank'):      # what hangs over a cleaned place keeps its picture
+            bands = [box_(*q) if len(q) == 4 else LineString(q[1]).buffer(q[0] / 2, cap_style=2, join_style=2) for q in extras['street']['blank']]
+            model['ground']['cleaned'] = [[[round(x * M, 2), round((H - y) * M, 2)] for x, y in b.exterior.coords[:-1]] for b in bands]
     if 'hills' in extras.get('street', {}):
         hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
     for fl in model['floors']:

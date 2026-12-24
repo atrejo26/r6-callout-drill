@@ -67,7 +67,7 @@ Per floor, all optional:
 | key | value |
 |---|---|
 | `items` | `[type, cx, cy, width, depth, degrees clockwise, height m, "#rrggbb", lift m]`; all after depth optional (`null` skips one). A colour replaces the floor photo's; lift raises it off the floor |
-| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, pipes, poles, arches, a crane's arm; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. A sixth entry on any path lifts it off the floor |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`, with `90, "#rrggbb"` behind it dense slats of that colour running west to east; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, pipes, poles, arches, a crane's arm; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. A sixth entry on any path lifts it off the floor |
 | `stairs` | see below |
 | `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
 | `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
@@ -88,6 +88,7 @@ Per floor, all optional:
 | `cloths` | hanging awnings: `pts`, the outline from the north-west corner clockwise with a point half way along each side; `h`, the heights of the four corners; `sag`; `ropes` `[corner 0-3, x, y, height]`; `store` `[x, y, scale]`, an empty part of the picture where the cloth's own picture is kept; `fill`, a box of whole floor tiles to lay under it. `from` instead of `store` and `fill`: the outline the picture is taken from, for a roof drawn beside its place (Fortress, Nighthaven Labs) |
 | `deck` | `[x0,y0,x1,y1]` a clean piece of floor holding whole tiles. It is laid under every beam, plate and palm crown that hangs over the floor (they need a colour of their own), in place of their picture. Without it those places are filled from the floor beside them (Labs' roof) |
 | `paint` | `{"pts" or "circles": [[x,y,r]], "fill": box, "grow": px}` covers something in the picture with ground: the top of a tall tank, drawn beside its foot (Clubhouse); `{"pts", "color": [r,g,b]}` gives a plain floor where the art shows nothing (Chalet's west porch) |
+| `mend` | the same form as `paint`, but laid over the FINISHED floor picture, after the correction for `lean`: for torn edges and scraps that the correction leaves (`"grow": 0` keeps to the outline) |
 
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
 (vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative. What is taller than about 2.6 m, other than
@@ -103,7 +104,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-cannon(old gun on a ship's carriage, muzzle at the top) pickup(short cab, covered bed) dish(satellite dish seen as an ellipse w x d from above: the flatter, the steeper it stands) glass(pane in a steel frame, w along it) ivy(wall or hanging board grown over with plants, back to the wall) chandelier(height = its bulbs over the floor) globes(hanging ring of six white globes) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) helicopter(x, y = the rotor's hub, width across the rotor, depth nose to tail, nose at the top) trailer(flat cart, drawbar at the top) bicycle(front wheel at the top) pot(clay) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
+cannon(old gun on a ship's carriage, muzzle at the top) pickup(short cab, covered bed) dish(satellite dish seen as an ellipse w x d from above: the flatter, the steeper it stands) glass(pane in a steel frame, w along it) ivy(wall or hanging board grown over with plants, back to the wall) chandelier(height = its bulbs over the floor) globes(hanging ring of six white globes) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) helicopter(x, y = the rotor's hub, width across the rotor, depth nose to tail, nose at the top) trailer(flat cart, drawbar at the top) bicycle(front wheel at the top) pot(clay) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck swat(armoured police van) bike(motorbike) ball(plain sphere, for round bushes and fruit) vine(climber lying on a pergola or a roof edge) horn(loudspeaker lying down, mouth at the top) smoke(column rising from the bottom end of its box to the top end; height = rise). A police car's `height` says where its light bar has red: 1 left, 2 right. A pooltable's colour is its rim, the cloth keeps the picture. A dome wears its picture, ribs and all, unless given a colour.
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
@@ -119,7 +120,7 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 
 Treads and landings wear the picture of the stairs and take the colour of their sides from it (`"color"` sets another).
 A stair outside 1F's floor picture wears the street's. Flights that climb less than 0.7 m get no handrail; `"rail"` true or
-false decides otherwise.
+false decides otherwise. An `arc` gets stone sides, a wooden rail and posts. `color` is `[r,g,b]` here, not `"#rrggbb"`.
 
 ## Reading the art
 
@@ -147,6 +148,10 @@ false decides otherwise.
 - The same goes for beams and canopies in their own colour (`#rrggbb`) and for palm crowns: without a colour a beam wears its
   picture and the floor below keeps it as well, so give every beam that hangs over open floor a colour.
 - A stair whose treads are dark or hidden in the art can take them from a lit part of the floor: `"drawn": [x, y, w, l]`.
+- Doors and wide archways on a floor with `lean`: the wall's face is painted over the floor behind them. The build finds both (a gap
+  between two ends of one wall) and lays clean floor there, so an opening that looks torn has usually been read as something else.
+- A wide chandelier only has its bulbs and hub wiped off the floor, so that the rug under it stays whole.
+- Extinguishers and cameras are symbols on the map. One over a void belongs to the floor below and is left out above.
 - In the 1F view a `platform` lifted over an `open` part of the street is left out with the roofs.
 
 ## Ground that is not flat
@@ -159,7 +164,7 @@ false decides otherwise.
   `street.art` so that it has the street's picture. What stands on raised ground is left out of 1F's view.
   `caves`: `[{"pts": outline, "z": [[x, y, height], ...], "lip": m, "cliffs": [[x0,y0,x1,y1], ...]}]`, rock over yards and
   passages that are open in 1F's picture but covered in the street's. Only Whole map shows it. Its edge hangs down by `lip`,
-  or to the ground inside the boxes `cliffs`. Needs the same area in `street.art` (Lair).
+  or to the ground inside the boxes `cliffs`; `edge` is that edge's colour. Needs the same area in `street.art` (Lair).
 - `street.open`: holes in flat ground, outlines or circles [x, y, radius]. With a `ramp` item (climbs the way it is turned,
   height = its rise, lift = its low end) that makes a drive down to a garage. Bank uses both.
 - A room half below the street (under Nighthaven Labs' helipad): `street.open` for its outline, thin boxes on 1F for its
@@ -169,5 +174,9 @@ false decides otherwise.
   x, y, w, d to the crown as painted. A tree's crown is kept in `crowns.webp` and worn by the model; palms have fronds of their own.
   Where the art shows a tree's trunk leaning away, x, y is its foot and a tenth value holds the middle of the painted crown:
   `["tree", x, y, w, d, 0, height, null, 0, [x, y]]`.
-- `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` (boxes, or `[width, [[x,y],...]]` for a band along a line) paints out things that 1F's
-  picture shows but that don't belong on the ground.
+- `street.art` keeps the street's own art inside a box (a roof over a 1F room); `street.blank` (boxes, or `[width, [[x,y],...]]` for a band along a line) paints out things that
+  the picture shows but that don't belong on the ground; it wins over `street.art`. Give every roof on posts, beam and high pipe a
+  `blank` of its own outline, or it is seen twice: once in the air, once on the ground. What hangs more than 2.2 m over a blank
+  without a colour of its own keeps the picture as it was.
+- A tree whose middle lies over a room of 2F shows only in Whole map (Lair's loading bay).
+- Items on a roof with a lift below -2.5 stand on a lower roof: they show from 2F's view on (Villa's tiled porches).
