@@ -58,7 +58,7 @@ drops partition walls thinner than 7 px. `faces: false` goes back to an outer st
 out which side of each wall is outdoors. `label_match` (0.7): how well a floor's
 own room names must line up before they are trusted over the best floor's. `style`: `{"facade": "stone|brick|plaster|wood|concrete|panel",
 "facade_color": "#rrggbb", "wall_color": "#rrggbb"}`, the outside walls and the usual inside wall colour, and if wanted
-`band_color` (the ledge at each storey) and `rail_color` (railings of wooden balusters in this colour, not glass and steel), `bank` (bare rock in this colour where walls hold back raised ground, Lair). `light`:
+`band_color` (the ledge at each storey) and `rail_color` (railings of wooden balusters in this colour, not glass and steel), `cap_color` (the coping along the roof's edge), `bank` (bare rock in this colour where walls hold back raised ground, Lair). `light`:
 `{"sky": "#rrggbb", "horizon": "#rrggbb", "ambient": [above, below, strength], "sun": [colour, strength, compass degrees,
 height degrees]}`, the time of day in the map's own art; without it, plain daylight.
 
@@ -81,7 +81,7 @@ Per floor, all optional:
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
-| `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are (Labs' Basement tunnel) |
+| `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
 | `no_drone` | `[x,y]` of a drone tunnel mouth to leave out: where a duct climbs to another floor instead of coming out |
 | `skip` | `true` leaves a level out |
 | `raise` | `[height m, outline]`: part of a roof that lies higher. Items on it need the same lift (Bank) |
@@ -102,7 +102,7 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
 from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
-chandelier(height = its bulbs over the floor) globes(hanging ring of six white globes) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) helicopter(x, y = the rotor's hub, width across the rotor, depth nose to tail, nose at the top) trailer(flat cart, drawbar at the top) bicycle(front wheel at the top) pot(clay) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
+glass(pane in a steel frame, w along it) ivy(wall or hanging board grown over with plants, back to the wall) chandelier(height = its bulbs over the floor) globes(hanging ring of six white globes) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) helicopter(x, y = the rotor's hub, width across the rotor, depth nose to tail, nose at the top) trailer(flat cart, drawbar at the top) bicycle(front wheel at the top) pot(clay) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder dish(satellite, faces the way it is turned) mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck bike(motorbike).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
 exactly over its picture looks right by itself.
 
@@ -143,6 +143,10 @@ false decides otherwise.
 - Paper litter, rugs, floor stains and light patches are not furniture.
 - Lamps hang under the ceiling or on a wall: `pendant`, `chandelier`, `globes`, `globe`, or a small `box` or `drum` in its own colour
   with a lift of 1.9 m or more. Their picture is wiped off the floor below.
+- The same goes for beams and canopies in their own colour (`#rrggbb`) and for palm crowns: without a colour a beam wears its
+  picture and the floor below keeps it as well, so give every beam that hangs over open floor a colour.
+- A stair whose treads are dark or hidden in the art can take them from a lit part of the floor: `"drawn": [x, y, w, l]`.
+- In the 1F view a `platform` lifted over an `open` part of the street is left out with the roofs.
 
 ## Ground that is not flat
 

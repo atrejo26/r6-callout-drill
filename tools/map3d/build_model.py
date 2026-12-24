@@ -713,7 +713,7 @@ def lift_cloths(a, cloths, K, paint=()):
     return a
 
 
-def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pairs=()):
+def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pairs=(), lean=None):
     """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size.
     pairs: items as drawn and as they stand (lean.py)."""
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
@@ -726,7 +726,7 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pai
     if cloths or paint:
         base = Image.fromarray(lift_cloths(np.array(base), cloths, K, paint), 'RGBA')
     if 'ticks' in mk:    # what the painting hides behind walls and furniture, and the door symbols on the floor
-        base = Image.fromarray(tilt.flatten(np.array(base), mk, pairs, K), 'RGBA')
+        base = Image.fromarray(tilt.flatten(np.array(base), mk, pairs, K, lean), 'RGBA')
     if mirror:           # floor drawn by hand past the edge of the art: mirror the art outwards
         a = np.array(base)
         solid = cv2.erode((a[..., 3] > 230).astype(np.uint8), np.ones((4 * K + 1,) * 2, np.uint8))
@@ -1075,6 +1075,8 @@ def main(work, mid, svg=None, hd=False):
     top = model['storey'] - 0.35                                      # wall height in viewer.html
     leans = {n: tilt.Lean(*extras[str(n)]['lean'], top, extras[str(n)].get('upright', ())) for n in ns if 'lean' in extras.get(str(n), {})}
     masks, fits = {}, {n: tilt.settle(extras.get(str(n), {}).get('fit', [1.0, 0, 0]), leans.get(n), leans.get(1)) for n in ns}
+    for n in leans:
+        leans[n].join(fits[n])
     def cut_floor(n):
         mk = floor_masks(layer_dir, n)
         extra = extras.get(str(n), {})
@@ -1119,7 +1121,7 @@ def main(work, mid, svg=None, hd=False):
             tall = masks[n]['tall'] = np.zeros(masks[n]['slab'].shape, np.uint8)
             for p in high:
                 cv2.polylines(tall, [np.int32(np.round(p[2]))], False, 1, int(p[1]) + 12)
-        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, None if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])])
+        bb = texture(pic_dir, n, os.path.join(out_dir, tex), masks[n], 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, None if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])], leans.get(n))
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == n), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
@@ -1145,7 +1147,7 @@ def main(work, mid, svg=None, hd=False):
                 inner[key] = shapes
         if inner:
             art = np.asarray(Image.open(os.path.join(pic_dir, f'f{n}-pic.png')).convert('RGBA'))
-            fl['glow'] = skins.glow(art, art.shape[0] // mk['slab'].shape[0], inner, fl.get('out', {}), masks[n], M * k)
+            fl['glow'] = skins.glow(leans[n].move(art, art.shape[0] // mk['slab'].shape[0]) if n in leans else art, art.shape[0] // mk['slab'].shape[0], inner, fl.get('out', {}), masks[n], M * k)
         if n in leans and inner:
             sheet, skin = skins.straighten(art, art.shape[0] // mk['slab'].shape[0], leans[n], inner, fl.get('out', {}), masks[n], M * k)
             if skin:
@@ -1153,7 +1155,7 @@ def main(work, mid, svg=None, hd=False):
                 save_webp(Image.fromarray(sheet), os.path.join(out_dir, fl['skin']['texture']), quality=80, method=6)
         fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{n}-pic.png'))[..., :3], extra, H, fit, k, drawn=[p[0] for p in pairs] if pairs else None)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
-                        for p in labels.get(n, []) for x, y in [fit(p['x'], p['y'])]]
+                        for p in labels.get(n, []) for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
         return fl
 

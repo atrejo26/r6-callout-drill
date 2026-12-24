@@ -7,7 +7,8 @@ c = height of the wall tops / height of the camera. Seen at p, a thing of height
 
     F + (p - F) * (1 - c * h / top)
 
-"upright": [[x0, y0, x1, y1], ...] are parts of such a picture that are seen straight from above: nothing moves there.
+"upright": [[x0, y0, x1, y1], ...] are parts of such a picture that are seen straight from above: nothing moves there. With
+a fifth value [sx, sy, dx, dy] such a part has its own place in 1F's picture: x * sx + dx, y * sy + dy.
 
 Everything else in build_model.py works on pictures seen straight from above, and this module makes one of the other:
 walls, doors and windows go to their feet (Lean.warp), items, stairs and paths too (stand), the picture of an item's top
@@ -27,7 +28,7 @@ TOPS = dict(desk=.76, table=.76, round=.75, counter=1.04, bench=.46, sofa=.8, ar
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
 ROUND = {'chandelier', 'folded', 'globe', 'globes', 'pendant', 'round', 'barrel', 'pot', 'drum', 'dome', 'parasol', 'tree', 'pine', 'palm', 'stool'}
 OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'van', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
-OFF = {'chandelier', 'folded', 'globe', 'globes', 'leaves', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
+OFF = {'chandelier', 'folded', 'globe', 'globes', 'leaves', 'palm', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
 
@@ -37,7 +38,16 @@ def top_of(kind, h=None, lift=None):
 
 class Lean:
     def __init__(self, c, x, y, top, upright=()):
-        self.c, self.F, self.top, self.upright = c, np.array([x, y], float), top, upright
+        self.c, self.F, self.top, self.upright = c, np.array([x, y], float), top, [u[:4] for u in upright]
+        self.fits = [u[4] if len(u) > 4 else None for u in upright]     # their own place in 1F's picture
+        self.moves = [None] * len(self.upright)
+
+    def join(self, fit):
+        """fit: this floor's own, between the feet of the walls (settle). Upright parts with their own fit then go to where
+        that puts them on this floor: moves holds scale and shift."""
+        k, dx, dy = fit
+        self.moves = [f and (np.array(f[:2], float) / k, (np.array(f[2:], float) - [dx, dy]) / k) for f in self.fits]
+        return self
 
     def k(self, h=None):
         return 1 - self.c * (1 if h is None else min(max(h, 0) / self.top, 1.3))
@@ -49,9 +59,64 @@ class Lean:
             out |= (p[..., 0] >= x0) & (p[..., 0] <= x1) & (p[..., 1] >= y0) & (p[..., 1] <= y1)
         return out
 
+    def _in(self, p, i):
+        x0, y0, x1, y1 = self.upright[i]
+        return ((p[..., 0] >= x0) & (p[..., 0] <= x1) & (p[..., 1] >= y0) & (p[..., 1] <= y1))[..., None]
+
+    def stands(self, p):
+        """Like still(), for a point where it stands."""
+        p = np.asarray(p, float)
+        out = np.zeros(p.shape[:-1], bool)
+        for i, m in enumerate(self.moves):
+            out |= self._in((p - m[1]) / m[0] if m else p, i)[..., 0]
+        return out
+
     def foot(self, p, h=None, k=None):
         p = np.asarray(p, float)
-        return np.where(self.still(p)[..., None], p, self.F + (p - self.F) * (k or self.k(h)))
+        out = np.where(self.still(p)[..., None], p, self.F + (p - self.F) * (k or self.k(h)))
+        for i, m in enumerate(self.moves):
+            if m:
+                out = np.where(self._in(p, i), p * m[0] + m[1], out)
+        return out
+
+    def drawn(self, p, h=None):
+        """Back from where something h metres tall stands to where it is drawn."""
+        p = np.asarray(p, float)
+        out = np.where(self.stands(p)[..., None], p, self.F + (p - self.F) / self.k(h))
+        for i, m in enumerate(self.moves):
+            if m:
+                q = (p - m[1]) / m[0]
+                out = np.where(self._in(q, i), q, out)
+        return out
+
+    def own_box(self, box):
+        """A box [x, y, w, d, deg] drawn in a part with its own fit, where it stands; None for any other."""
+        for i, m in enumerate(self.moves):
+            if m and self._in(np.array(box[:2], float), i)[..., 0]:
+                turned = round(box[4] / 90) % 2
+                return [*(np.array(box[:2]) * m[0] + m[1]), box[2] * m[0][turned], box[3] * m[0][1 - turned], box[4]]
+
+    def move_point(self, x, y):
+        there = self.own_box([x, y, 0, 0, 0])
+        return there[:2] if there else (x, y)
+
+    def move(self, a, K=1):
+        """A picture or mask, K times the layer's size, with only the parts that have their own fit moved."""
+        if not any(self.moves):
+            return a.copy()
+        out = a.copy()
+        for (x0, y0, x1, y1), m in zip(self.upright, self.moves):
+            if m:
+                out[max(y0, 0) * K:y1 * K, max(x0, 0) * K:x1 * K] = 0
+        for i, m in enumerate(self.moves):
+            if m:
+                x0, y0, x1, y1 = (max(v, 0) * K for v in self.upright[i])
+                part = np.zeros_like(a)
+                part[y0:y1, x0:x1] = a[y0:y1, x0:x1]
+                A = np.float32([[m[0][0], 0, m[1][0] * K], [0, m[0][1], m[1][1] * K]])
+                part = cv2.warpAffine(part, A, a.shape[1::-1], flags=cv2.INTER_NEAREST if a.ndim == 2 else cv2.INTER_LINEAR)
+                out = out | part if a.ndim == 2 else np.where(part[..., 3:] > 200, part, out)
+        return out
 
     def warp(self, m, k=None):
         k, rest, keep = self.k() if k is None else k, m, 0
@@ -59,14 +124,14 @@ class Lean:
             rest = m.copy()
             for x0, y0, x1, y1 in self.upright:
                 rest[max(y0, 0):y1, max(x0, 0):x1] = 0
-            keep = m - rest
+            keep = self.move(m - rest)
         return cv2.warpAffine(rest, np.float32([[k, 0, self.F[0] * (1 - k)], [0, k, self.F[1] * (1 - k)]]), m.shape[::-1], flags=cv2.INTER_NEAREST) | keep
 
     def sweep(self, m):
         """Everything from where a mask is drawn to its foot: what the painting hides behind the walls."""
         h, w = m.shape
         far = max(np.hypot(*(np.array(q) - self.F)) for q in ((0, 0), (w, 0), (0, h), (w, h))) * self.c
-        n, out = max(1, int(np.ceil(far / 2.5))), m.copy()
+        n, out = max(1, int(np.ceil(far / 2.5))), self.move(m)
         for i in range(1, n + 1):
             out |= self.warp(m, 1 - self.c * i / n)
         return out
@@ -77,12 +142,12 @@ def on_art(model, floor):
     of its picture, to where something h metres tall there is painted (without h: a wall, by its top)."""
     M, H, top = model['metres_per_px'], model['size'][1], model.get('storey', 3.4) - 0.35
     k, dx, dy = floor.get('fit', [1, 0, 0])
-    lean = Lean(*floor['lean'], top, floor.get('upright', ())) if 'lean' in floor else None
+    lean = Lean(*floor['lean'], top, floor.get('upright', ())).join([k, dx, dy]) if 'lean' in floor else None
 
     def px(points, h=None):
         p = np.asarray(points, float)
         p = (np.stack([p[..., 0] / M, (H - p[..., 1]) / M], -1) - [dx, dy]) / k
-        return lean.foot(p, k=1 / lean.k(h)) if lean else p
+        return lean.drawn(p, h) if lean else p
     return px
 
 
@@ -105,9 +170,10 @@ def stand_walls(mk, lean, clean):
     swept = lean.sweep(np.maximum.reduce([mk[k] for k in SOLID[:3]]))
     for k in SOLID:
         mk[k] = lean.warp(mk[k])
+    mk['ticks'], mk['trim'] = lean.move(mk['ticks']), lean.move(mk['trim'])
     zone = (swept | lean.sweep(mk['ticks'])) > 0
     mk['swept'] = swept
-    edges = lambda m: np.where(zone, lean.warp(m), m).astype(np.uint8)
+    edges = lambda m: np.where(zone, lean.warp(m), lean.move(m)).astype(np.uint8)
     s = edges(mk['slab'])
     # what is left of the drawn outline outside the walls
     thin = s & (1 - cv2.morphologyEx(s, cv2.MORPH_OPEN, np.ones((clean, clean), np.uint8)))
@@ -206,8 +272,9 @@ def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, s
 
 def off(it):
     """Hangs clear of the floor, which shows its picture: the picture is only filled in."""
-    lamp = it[0] in ('box', 'drum', 'dome') and len(it) > 8 and it[7] and (it[8] or 0) >= 1.9 and max(it[3:5]) <= 22      # a small one, under the ceiling
-    return it[0] in OFF or lamp or it[0] == 'bush' and len(it) > 8 and (it[8] or 0) > 0.3
+    own = len(it) > 7 and it[7]             # in its own colour: does not need its picture
+    over = own and (it[6] or 0) >= 1.9 if it[0] in ('beam', 'canopy') else own and len(it) > 8 and (it[8] or 0) >= 1.9
+    return it[0] in OFF or bool(over) or it[0] == 'bush' and len(it) > 8 and (it[8] or 0) > 0.3
 
 
 def stand(extra, lean, mk, storey, ground=False):
@@ -220,7 +287,10 @@ def stand(extra, lean, mk, storey, ground=False):
     for it in extra.get('items', []):
         t, x, y, w, d, deg, h, col, lift = (list(it) + [None] * 9)[:9]
         top = 0 if ground else top_of(t, h, lift)
-        if ground and (lift or 0) > 1.8:                    # hangs on the house: goes with its wall
+        there = own and own.own_box([x, y, w, d, deg or 0])
+        if there:
+            new = there
+        elif ground and (lift or 0) > 1.8:                    # hangs on the house: goes with its wall
             new, hit = settle_box([x, y, w, d, deg or 0], [0] * 4, None, lean, drawn, now, True, True)
             new = [*lean.foot([x, y]), w, d, deg or 0] if hit == 2 else [x, y, w, d, deg or 0]
         else:
@@ -229,7 +299,7 @@ def stand(extra, lean, mk, storey, ground=False):
             new[2] = new[3] = min(new[2:4])
         items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
         box = [x, y, w, d, deg or 0]
-        pairs.append((box, box, top, None) if off(it) else (box, new, top, t in ROUND))
+        pairs.append((box, new if there else box, top, None) if off(it) else (box, new, top, t in ROUND))
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):
@@ -258,7 +328,7 @@ def stand(extra, lean, mk, storey, ground=False):
     stairs = []
     for s in extra.get('stairs', []):
         s = dict(s)
-        s['drawn'] = [s['x'], s['y'], s.get('w', s.get('r1')), s.get('l', s.get('r1'))]
+        s.setdefault('drawn', [s['x'], s['y'], s.get('w', s.get('r1')), s.get('l', s.get('r1'))])
         if s['kind'] == 'arc':
             z = (s['from'] + s['to']) / 2 * storey
             if own and not own.still([s['x'], s['y']]):
@@ -268,7 +338,8 @@ def stand(extra, lean, mk, storey, ground=False):
             z0, z1 = (s['at'], s['at']) if s['kind'] == 'landing' else (s['from'], s['to'])
             m = (z0 + z1) / 2
             tops = [0] * 4 if ground else [m * storey, m * storey, z1 * storey, z0 * storey]       # climbs towards its back
-            new, _ = settle_box([s['x'], s['y'], s['w'], s['l'], s.get('rot', 0)], tops, own, lean, drawn, now)
+            box = [s['x'], s['y'], s['w'], s['l'], s.get('rot', 0)]
+            new = own and own.own_box(box) or settle_box(box, tops, own, lean, drawn, now)[0]
             s.update(zip(('x', 'y', 'w', 'l'), (round(v, 2) for v in new[:4])))
         stairs.append(s)
     if stairs:
@@ -334,41 +405,53 @@ def shape(size, box, round_, K=1):
     return m
 
 
-def flatten(a, mk, pairs, K=1):
+def flatten(a, mk, pairs, K=1, lean=None):
     """The floor's picture as seen straight from above: see the top of this file."""
     art, size = a.copy(), mk['slab'].shape
+    a = lean.move(a, K) if lean else a
+    small = lambda box: max(box[2:4]) <= 34 or min(box[2:4]) <= 14
     for box, _, _, round_ in pairs:
-        if round_ is None:                                   # hangs over something: what is below shows its own picture
+        if round_ is None and small(box):                    # hangs over something: what is below shows its own picture
             x, y, r = box[0] * K, box[1] * K, max(box[2:4]) * K * .62
             x0, y0, x1, y1 = max(int(x - r) - 9, 0), max(int(y - r) - 9, 0), int(x + r) + 10, int(y + r) + 10
             m = np.zeros(art[y0:y1, x0:x1].shape[:2], np.uint8)
-            cv2.ellipse(m, ((x - x0, y - y0), (box[2] * K * 1.24, box[3] * K * 1.24), box[4]), 1, -1)
+            if max(box[2:4]) < 1.3 * min(box[2:4]):
+                cv2.ellipse(m, ((x - x0, y - y0), (box[2] * K * 1.24, box[3] * K * 1.24), box[4]), 1, -1)
+            else:
+                m = shape(m.shape, [x / K - x0 / K, y / K - y0 / K, box[2] + 4, box[3] + 4, box[4]], False, K)
             if m.any():
                 art[y0:y1, x0:x1, :3] = cv2.inpaint(art[y0:y1, x0:x1, :3].copy(), m, 5, cv2.INPAINT_TELEA)
     now = np.maximum.reduce([mk[k] for k in SOLID])
     grow = lambda m, r: cv2.dilate(m, np.ones((r, r), np.uint8))
-    small = a[K // 2::K, K // 2::K]
+    tiny = a[K // 2::K, K // 2::K]
     ticks = mk['ticks']
     if 'swept' not in mk:                                    # an archway has no symbol: its floor stays as painted
         num, lab = cv2.connectedComponents(ticks, connectivity=8)
         n = np.bincount(lab.ravel(), minlength=num)
-        white = np.bincount(lab.ravel(), (small[..., :3].min(-1) > 235).ravel(), num)
+        white = np.bincount(lab.ravel(), (tiny[..., :3].min(-1) > 235).ravel(), num)
         ticks = (ticks & (white > .15 * n)[lab]).astype(np.uint8)
     need = grow(ticks, 11) | grow(mk['trim'], 7) | grow(now, 7)      # the walls' white paint reaches past their edges
+    num, lab, st, _ = cv2.connectedComponentsWithStats((tiny[..., :3].min(-1) > 215).astype(np.uint8), connectivity=8)
+    by = np.unique(lab[grow(ticks, 25) > 0])                 # bits of a door symbol beside the door as built
+    need |= grow(np.isin(lab, [i for i in by if i and st[i, 4] < 260]).astype(np.uint8), 5)
     if 'tall' in mk:                                        # walls outdoors given as paths: their white paint
-        need |= grow(mk['tall'] & (small[..., :3].min(-1) > 205).astype(np.uint8), 5)
+        need |= grow(mk['tall'] & (tiny[..., :3].min(-1) > 205).astype(np.uint8), 5)
     if 'swept' in mk:
         need |= grow(mk['swept'], 17)                       # with the shadow along the wall
+    for box, _, _, round_ in pairs:
+        if round_ is None and not small(box):                # a big one: the floor below is laid anew
+            under = shape(size, [*box[:2], box[2] + 8, box[3] + 8, box[4]], False)
+            need |= under & (1 - grow(now, 5))
     over = lambda box: (need[shape(size, box, False) > 0]).mean() > .02
-    moved = [p for p in pairs if p[3] is None or np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or over(p[1])]
+    moved = [p for p in pairs if p[3] is None and small(p[0]) or p[3] is not None and np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or p[3] is not None and over(p[1])]
     things = np.zeros(size, np.uint8)
     for box, new, top, round_ in pairs:
         if top > .3:
             things |= shape(size, box, round_)
     for box, new, top, round_ in moved:
         cv2.fillConvexPoly(need, cv2.convexHull(np.round(np.r_[corners(box), corners(new)]).astype(np.int32)), 1)
-    paint = ((small[..., :3].min(-1) > 215)).astype(np.uint8)
-    known = ((small[..., 3] > 230) & (mk['slab'] > 0) & (need == 0) & (now == 0) & (grow(things, 5) == 0) & (grow(paint, 5) == 0)).astype(np.uint8)
+    paint = ((tiny[..., :3].min(-1) > 215)).astype(np.uint8)
+    known = ((tiny[..., 3] > 230) & (mk['slab'] > 0) & (need == 0) & (now == 0) & (grow(things, 5) == 0) & (grow(paint, 5) == 0)).astype(np.uint8)
     a = refill(a, need & grow(mk['slab'] | now, 5), known, now, K)
     for box, new, top, round_ in sorted((p for p in moved if p[3] is not None and p[3] is not BARE), key=lambda p: p[2]):
         A, B = corners(box)[:3] * K, corners(new)[:3] * K

@@ -406,11 +406,11 @@ const FINISH = {
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, metalness: 0, ...o });
 const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
-const FACADE_TOP = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
+const FACADE_TOP = mat(0xe6dccb), COPING = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
 const LINTEL_SIDE = mat(0xb8b2a8), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true });
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
-for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 let leafy = null;                     // tree crowns, with the sheet of their pictures
 // the walls' own pictures
 function skinMat(skin) {
@@ -419,7 +419,7 @@ function skinMat(skin) {
   return grain(mat(new THREE.Color(1.4, 1.4, 1.4), { map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), skin.size[0] / 56, skin.size[1] / 32);
 }
 const drawn = { '': STONE };
-function finish({ facade = '', facade_color, wall_color, band_color, rail_color, bank } = {}) {
+function finish({ facade = '', facade_color, wall_color, band_color, rail_color, cap_color, bank } = {}) {
   const kind = Object.hasOwn(FINISH, facade) ? facade : '';
   FACADE_SIDE.map = drawn[kind] ||= FINISH[kind]();
   FACADE_SIDE.color.set(facade_color || '#ffffff');
@@ -429,6 +429,7 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
   WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
   SLAB_SIDE.color.set(facade_color || '#55524c'); if (facade_color) SLAB_SIDE.color.multiplyScalar(0.6);     // floor edges, as a band round the building
   if (band_color) { SLAB_SIDE.color.set(band_color); FACADE_TOP.color.set(band_color); WALL_CAP.color.set(band_color); }
+  if (cap_color) COPING.color.set(cap_color); else COPING.color.copy(FACADE_TOP.color);
   RAIL.color.set(rail_color || 0x8a8d92); RAIL.metalness = rail_color ? 0 : 0.4; BARS.color.set(rail_color || 0xffffff); wooden = !!rail_color;      // wooden balusters in place of glass
 }
 const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
@@ -552,6 +553,26 @@ function tuft(r, x, y, z, mid, flat = 0.75) {
   }
   return g;
 }
+// n single leaves; at() gives each its place and which way it looks. A leaf has one colour: the picture's at its place, or a shade of c
+function foliageOn(k, c, n, at, size = 1) {
+  const P = [[], [], []], N = [[], [], []], o = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const [x, y, z, nx, ny, nz] = at(), L = size * (0.06 + rnd() * 0.08), part = k.plain ? i % 3 : 0;
+    o.set(nx, ny, nz).normalize(); up.copy(o);
+    o.x += (rnd() - 0.5) * 1.3; o.y += (rnd() - 0.5) * 1.1; o.z += (rnd() - 0.5) * 1.3; o.normalize();
+    t.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).cross(o).normalize(); b.crossVectors(o, t);
+    const q = [[-L, 0], [0, -L * 0.42], [L, 0], [0, L * 0.42]].map(([u, v]) => [x + t.x * u + b.x * v, y + t.y * u + b.y * v, z + t.z * u + b.z * v]);
+    for (const e of [0, 1, 2, 0, 2, 3]) { P[part].push(...q[e]); N[part].push(up.x + o.x * 0.25, up.y + o.y * 0.25, up.z + o.z * 0.25); }
+  }
+  P.forEach((p, part) => {
+    if (!p.length) return;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N[part], 3)); g.normalizeNormals();
+    if (k.plain) return k.raw(g, c.clone().multiplyScalar(0.7 + part * 0.28), k.soft);
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); k.skin(g, k.crown, 0.9);
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i += 6) { const u = (uv.getX(i) + uv.getX(i + 2)) / 2, v = (uv.getY(i) + uv.getY(i + 2)) / 2; for (let j = 0; j < 6; j++) uv.setXY(i + j, u, v); }
+  });
+}
 const EAVE = 0.18;      // roof thickness at the edges
 const roofBase = (k, c, w, d, h) => k.box(c.clone().multiplyScalar(0.8), 0, 0, 0, w, Math.min(EAVE, h), d);
 const BUILD = {
@@ -580,6 +601,11 @@ const BUILD = {
     const len = Math.hypot(run, h - low), tilt = Math.atan2(h - low, run), slope = g => g.rotateX(tilt).translate(0, (h + low) / 2, half / 2);
     for (let i = 0; i <= n; i++) k.raw(slope(new THREE.BoxGeometry(0.08, 0.08, len)).translate((i / n - 0.5) * (w - 0.08), 0, 0), steel);
     k.glass.push(k.place(slope(new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2)).toNonIndexed()));
+  },
+  glass(k, c, w, d, h = 2) {   // pane in a steel frame, w along it
+    k.glass.push(k.place(new THREE.BoxGeometry(w, h - 0.12, 0.02).toNonIndexed().translate(0, h / 2, 0)));
+    for (const y of [0, h - 0.06]) k.box(c, 0, y, 0, w, 0.06, d);
+    for (const a of [-1, 1]) k.box(c, a * (w / 2 - 0.03), 0.06, 0, 0.06, h - 0.12, d);
   },
   broken(k, c, w, d, h) { BUILD.lantern(k, c, w, d, h); k.glass.pop(); },   // a roof light without its glass
   // steel lattice mast on four spread feet
@@ -756,10 +782,12 @@ const BUILD = {
   plant(k, c, w, d) {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), n = Math.max(2, Math.round(L / (D * 0.32)));
     k.box(new THREE.Color(0x6b6459), 0, 0, 0, w, 0.42, d); k.box(new THREE.Color(0x2c241b), 0, 0.42, 0, w - 0.08, 0.01, d - 0.08);
-    for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) {
-      const p = -L / 2 + L * (i + 0.5) / n + (rnd() - 0.5) * D * 0.3, q = (rnd() - 0.5) * D * 0.45, r = D * (0.15 + rnd() * 0.12);
-      clump(k, tuft(r, x ? p : q, 0.5 + rnd() * 0.42, x ? q : p, 0.3), c, 0.9);
-    }
+    const h = Math.min(0.62, D * 0.7);
+    foliageOn(k, c, Math.min(900, Math.max(80, w * d * 360)), () => {
+      const u = (rnd() - 0.5) * 1.04, v = (rnd() - 0.5) * 1.1, lump = 0.72 + 0.28 * Math.sin(u * n * 2.6 + L) * Math.cos(v * 4), y = 0.4 + h * lump * (1 - (Math.abs(v) * 1.75) ** 2.6 * 0.75) * (0.82 + rnd() * 0.25);
+      return [x ? u * L : v * D, y, x ? v * D : u * L, x ? 0 : v * 2, 0.8, x ? v * 2 : 0];
+    }, Math.min(1, 0.4 + D * 0.7));
+    k.box(c.clone().multiplyScalar(0.33), 0, 0.42, 0, x ? L * 0.94 : D * 0.74, h * 0.55, x ? D * 0.74 : L * 0.94);
   },
   tree(k, c, w, d, h = Math.min(5, Math.max(3.4, w * 0.85))) {
     const R = Math.max(w, d) / 2, Y = Math.min(R, h * 0.34), bark = new THREE.Color(0x5b4632);
@@ -870,12 +898,16 @@ const BUILD = {
   bath(k, c, w, d) { k.box(PALE, 0, 0, 0, w, 0.55, d, true); },
   monitor(k, c, w) { k.box(DARK, 0, 0.78, 0, w, 0.38, 0.05); k.box(new THREE.Color(0x4d6f8f), 0, 0.81, 0.03, w - 0.05, 0.31, 0.01); k.box(DARK, 0, 0.74, 0, 0.12, 0.06, 0.12); },
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
-  bush(k, c, w, d) {
-    const n = Math.min(70, Math.max(7, Math.round(w * d * 9))), m = Math.min(w, d);
-    for (let i = 0; i < n; i++) {
-      const a = i * 2.4 + rnd() * 0.8, q = Math.sqrt((i + 0.5) / n), r = Math.min(m * 0.28, 0.2 + rnd() * 0.16);
-      clump(k, tuft(r, Math.cos(a) * q * (w / 2 - r * 0.8), (0.12 + (1 - q * q) * 0.42 + rnd() * 0.2) * Math.min(1, m / 0.7), Math.sin(a) * q * (d / 2 - r * 0.8), -0.3), c, 0.9);
-    }
+  bush(k, c, w, d, h = 0.3 + 0.55 * Math.min(1, Math.min(w, d) / 0.7)) {
+    foliageOn(k, c, Math.min(1100, Math.max(70, w * d * 330)), () => {
+      const a = rnd() * 6.283, q = Math.sqrt(rnd()), t = Math.sqrt(1 - q * q * 0.94), e = 0.86 + 0.2 * Math.sin(a * 3 + w * 9) * q + rnd() * 0.08;
+      return [Math.cos(a) * q * w / 2 * e, 0.04 + h * t * (0.8 + rnd() * 0.24), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * t + 0.3, Math.sin(a) * q / d];
+    });
+    k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.42, h * 0.82, d * 0.42), c.clone().multiplyScalar(0.34), k.soft);
+  },
+  ivy(k, c, w, d, h = 2.6) {   // wall grown over with plants, its back to the wall
+    k.box(c.clone().multiplyScalar(0.35), 0, 0, -d * 0.2, w, h, d * 0.6);
+    foliageOn(k, c, Math.min(1600, w * h * 210), () => [(rnd() - 0.5) * w * 1.02, rnd() * h, d * (0.12 + rnd() * 0.42), (rnd() - 0.5) * 0.6, 0.35, 1], 1.15);
   },
   bike(k, c, w, l) {   // motorbike, front at the top
     for (const s of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 18).rotateZ(Math.PI / 2).translate(0, 0.31, s * (l / 2 - 0.31)), TYRE);
@@ -893,7 +925,7 @@ const BUILD = {
 const PROP = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
+const SHARED = new Set([WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, LINTEL_SIDE, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 function finishKit(k, photoMat) {
   const g = new THREE.Group();
@@ -1143,7 +1175,7 @@ for (const f of M.floors) {
   } else {
     if (f.raise) add(prism(f.raised, z, z + f.raise, [topMat, FACADE_SIDE], true));   // a higher part of the roof
     for (const [up, y] of [['', z], ['_up', z + (f.raise || 0)]]) {
-      add(prism(f['parapet' + up] || [], y, y + 1.0, [FACADE_TOP, FACADE_SIDE], true));
+      add(prism(f['parapet' + up] || [], y, y + 1.0, [COPING, FACADE_SIDE], true));
       const rim = prism(f['skylight_rim' + up] || [], y, y + 0.35, [METAL, METAL]);
       if (rim) group.add(rim);
       const glass = prism(f['skylight' + up] || [], y + 0.25, y + 0.3, GLASS_TOP);
@@ -1198,13 +1230,14 @@ if (M.ground) {
     return Math.abs(x * Math.cos(a) - y * Math.sin(a)) < h[3] / 2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) < h[4] / 2;
   });
   // and what stands over an opening in the ground hides the room below
-  const over = i => (i[9] || 0) > 0.9 && (M.ground.open || []).some(r => {
+  const inOpen = (x, y) => (M.ground.open || []).some(r => {
     let odd = false;
-    for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > i[2] !== r[b][1] > i[2] && i[1] < (r[b][0] - r[a][0]) * (i[2] - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd;
+    for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd;
     return odd;
   });
+  const over = i => (i[9] || 0) > 0.9 && inOpen(i[1], i[2]), mean = (p, k) => p.pts.reduce((a, q) => a + q[k], 0) / p.pts.length;
   const tall = i => high.includes(i) || under(i) || over(i);
-  const paths = M.street?.paths || [], up = p => (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? 0 : p.z || 0)) > 2.6;
+  const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? 0 : p.z || 0)) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   // ground a storey up: what stands on it would hide 1F
   const raised = z => (z || 0) > 1.7;

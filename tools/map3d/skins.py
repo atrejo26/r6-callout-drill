@@ -77,7 +77,7 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         near = near[near > 0]
         room = np.bincount(near).argmax() if len(near) else 0
         mid, l = (a + b) / 2, np.hypot(*(b - a))
-        strip = 0 if lean.still(mid) else -((mid - lean.F) / (1 - lean.c) * lean.c) @ n
+        strip = 0 if lean.stands(mid) else -((mid - lean.F) / (1 - lean.c) * lean.c) @ n
         where = (key, i, j, q)
         if strip < THIN or l * m < .3:
             plain.append((where, room))
