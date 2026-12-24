@@ -295,7 +295,8 @@ def regularize(ring, snap_deg=12, jog=4.0, max_move=11.0):
         ln.append(float(np.hypot(*d)))
         a = np.degrees(np.arctan2(d[1], d[0])) % 180
         s45 = round(a / 45) * 45 % 180
-        ang.append(s45 if abs((a - s45 + 90) % 180 - 90) < snap_deg else None)
+        off45 = abs((a - s45 + 90) % 180 - 90)
+        ang.append(s45 if off45 < (snap_deg if ln[-1] < 45 else 8) else None)     # a long edge that slants is meant to
     # absorb short jogs between two edges of the same snapped direction, running the same way:
     # the end of a thin strip has them running opposite ways
     run = [q - p for p, q in E]
@@ -708,6 +709,29 @@ def sharpen(rgb, size, amount):
     return np.clip(out, cv2.erode(f, k) - 5, cv2.dilate(f, k) + 5).clip(0, 255).astype(np.uint8)
 
 
+def heal(a, art, hole, box, K, near=45):
+    """Fill a hole with even ground: the grain of a clean box of it, on the light of the same ground round the hole."""
+    fx0, fy0, fx1, fy1 = (v * K for v in box)
+    ys, xs = np.nonzero(hole)
+    g = 60 * K
+    at = np.s_[max(ys.min() - g, 0):ys.max() + g, max(xs.min() - g, 0):xs.max() + g]
+    b, m, tile = a[at].astype(np.float32), hole[at] > 0, art[fy0:fy1, fx0:fx1, :3].astype(np.float32)
+    mean = tile.mean((0, 1))
+    grain = tile - cv2.GaussianBlur(tile, (0, 0), 5 * K, borderType=cv2.BORDER_REFLECT)
+    grain = np.block([[[grain], [grain[:, ::-1]]], [[grain[::-1]], [grain[::-1, ::-1]]]])          # mirrored: no seams
+    good = (~m & (b[..., 3] > 230) & (np.abs(b[..., :3] - mean).max(-1) < near)).astype(np.float32)
+    est = np.broadcast_to(mean, b[..., :3].shape).astype(np.float32).copy()
+    for r in (30, 14, 6, 2.5):
+        w = cv2.GaussianBlur(good, (0, 0), r * K)
+        v = cv2.GaussianBlur(b[..., :3] * good[..., None], (0, 0), r * K) / np.maximum(w, 1e-4)[..., None]
+        c = np.clip(w * 5 - 0.1, 0, 1)[..., None]
+        est = est * (1 - c) + v * c
+    y, x = np.nonzero(m)
+    b[y, x, :3] = np.clip(est[y, x] + grain[y % grain.shape[0], x % grain.shape[1]], 0, 255)
+    b[y, x, 3] = 255
+    a[at] = b.astype(np.uint8)
+
+
 def lift_cloths(a, cloths, K, paint=()):
     """Awnings are painted over the floor they hang above: keep each one's picture in an empty part of the
     image, for the cloth itself, and lay the ground pattern ("fill", a box holding whole tiles) underneath.
@@ -729,6 +753,8 @@ def lift_cloths(a, cloths, K, paint=()):
         if 'color' in c:             # a plain floor where the art shows nothing
             cv2.fillPoly(a, [np.int32(np.array(c['pts']) * K)], (*c['color'], 255))
     for c in [*cloths, *paint]:
+        if c.get('over'):            # a line drawn on what was filled before it
+            cv2.fillPoly(a, [np.int32(np.array(c['pts']) * K)], (*c['color'], 255), cv2.LINE_AA)
         if 'fill' in c:
             m = np.zeros(a.shape[:2], np.uint8)
             if 'pts' in c:
@@ -737,6 +763,11 @@ def lift_cloths(a, cloths, K, paint=()):
                 cv2.circle(m, (int(x * K), int(y * K)), int(r * K), 1, -1)
             grow = c.get('grow', 12)
             y, x = np.nonzero(cv2.dilate(m, np.ones((2 * grow * K + 1,) * 2, np.uint8)))
+            if c.get('heal'):
+                hole = np.zeros_like(m)
+                hole[y, x] = 1
+                heal(a, art, hole, c['fill'], K, c.get('near', 45))
+                continue
             fx0, fy0, fx1, fy1 = (v * K for v in c['fill'])
             a[y, x] = art[fy0 + (y - fy0) % (fy1 - fy0), fx0 + (x - fx0) % (fx1 - fx0)]
     return a
@@ -1345,7 +1376,7 @@ def main(work, mid, svg=None, hd=False):
     art, marks = drawing(svg, layer_dir)
     whole = marks['bg']['pic']
     around = extras.get('street', {}).get('items', [])
-    trees = [i for i, t in enumerate(around) if t[0] in ('tree', 'palm') and not (len(t) > 7 and t[7])]
+    trees = [i for i, t in enumerate(around) if t[0] == 'palm' or t[0] == 'tree' and not (len(t) > 7 and t[7])]
     crowned = [(t[0], *(t[9] if len(t) > 9 else t[1:3]), *t[3:5], t[1:3] if len(t) > 9 else None) for t in (around[i] for i in trees)]
     for t in around:
         del t[9:]

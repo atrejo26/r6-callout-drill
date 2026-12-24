@@ -952,6 +952,7 @@ const BUILD = {
   },
   palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
     const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, n = 13, R = Math.min(w, d) / 2;
+    const leaf = k.plain ? c.getHSL({}) : { h: 0.225, s: 0.34, l: 0.283 };
     for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
     for (let i = 0; i < n; i++) {      // each frond: a drooping rib with a row of leaflets on both sides, yellower to the tip
       const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.4, W = 0.22 + R * 0.13, N = 11, tone = rnd() * 0.07;
@@ -963,7 +964,7 @@ const BUILD = {
           p.push(...at(t - 0.055, 0), ...at(t + 0.055, 0), ...at(Math.min(1.08, t + 0.13), s * l, -l * 0.42));
         }
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
-        k.raw(g, new THREE.Color().setHSL(0.225 - part * 0.02 + tone * 0.4, 0.34 + part * 0.05, 0.17 + part * 0.06 + tone), k.soft);
+        k.raw(g, new THREE.Color().setHSL(leaf.h - part * 0.02 + tone * 0.4, leaf.s + part * 0.05, leaf.l * 0.6 + part * 0.06 + tone), k.soft);
       }
     }
   },
