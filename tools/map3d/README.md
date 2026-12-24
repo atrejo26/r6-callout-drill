@@ -40,6 +40,11 @@ on every map, are tinted by the light and colour of the painted floor in front o
 The floor under and right beside the walls is painted over with the floor next to it (`flatten` in `lean.py`), as the
 walls' white lines in the art reach a little past the walls.
 
+The top of a table or chair wears its picture, and the same picture lies on the floor between its legs. `under.py`
+paints small patches of clean, shaded floor for that (`clean<floor>.webp`); the viewer lays them under everything
+on legs. Dark floors and wall faces are lifted a little when their middle tone is nearly black (`brighter` in
+`build_model.py`, the exponent in `skins.py`), so that a night map still shows its rooms.
+
 ## props/<map id>.json
 
     { "metres_per_px": 0.0200,
@@ -68,7 +73,7 @@ Per floor, all optional:
 | key | value |
 |---|---|
 | `items` | `[type, cx, cy, width, depth, degrees clockwise, height m, "#rrggbb", lift m]`; all after depth optional (`null` skips one). A colour replaces the floor photo's; lift raises it off the floor |
-| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`, with `90, "#rrggbb"` behind it dense slats of that colour running west to east; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, poles, arches, a crane's arm (thickness 0: a round pipe or hose, bent smoothly at its points); `["wire", diameter, points, height, "#rrggbb", lift, bracket]` is a coil of barbed wire, held by brackets when a length for them is given; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. A sixth entry on any path lifts it off the floor |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`, with `90, "#rrggbb"` behind it dense slats of that colour running west to east; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, poles, arches, a crane's arm (thickness 0: a round pipe or hose, bent smoothly at its points); `["wire", diameter, points, height, "#rrggbb", lift, bracket]` is a coil of barbed wire, held by brackets when a length for them is given; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. `["board", 5, [[x0,y0],[x1,y1]], 1.5, "#rrggbb", 1.0]` closes a window: give it on the wall as drawn, it stays exactly in that wall. A sixth entry on any path lifts it off the floor |
 | `stairs` | see below |
 | `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
 | `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
@@ -92,7 +97,7 @@ Per floor, all optional:
 | `cloths` | hanging awnings: `pts`, the outline from the north-west corner clockwise with a point half way along each side; `h`, the heights of the four corners; `sag`; `ropes` `[corner 0-3, x, y, height]`; `store` `[x, y, scale]`, an empty part of the picture where the cloth's own picture is kept; `fill`, a box of whole floor tiles to lay under it. `from` instead of `store` and `fill`: the outline the picture is taken from, for a roof drawn beside its place (Fortress, Nighthaven Labs) |
 | `deck` | `[x0,y0,x1,y1]` a clean piece of floor holding whole tiles. It is laid under every beam, plate and palm crown that hangs over the floor (they need a colour of their own), in place of their picture. Without it those places are filled from the floor beside them (Labs' roof) |
 | `paint` | `{"pts" or "circles": [[x,y,r]], "fill": box, "grow": px}` covers something in the picture with ground: the top of a tall tank, drawn beside its foot (Clubhouse); `{"pts", "color": [r,g,b]}` gives a plain floor where the art shows nothing (Chalet's west porch) |
-| `mend` | the same form as `paint`, but laid over the FINISHED floor picture, after the correction for `lean`: for torn edges and scraps that the correction leaves (`"grow": 0` keeps to the outline). `"heal": true` lays only the grain of the clean `fill` box over the hole, mirrored so that no tiles show, and takes the light from the good floor around it (`"near"`: how far that floor may differ from the box, default 45); `"over": true` draws a `color` line on top of what was filled before |
+| `mend` | the same form as `paint`, but laid over the FINISHED floor picture, after the correction for `lean`: for torn edges and scraps that the correction leaves (`"grow": 0` keeps to the outline). `"heal": true` lays only the grain of the clean `fill` box over the hole, mirrored so that no tiles show, and takes the light from the good floor around it (`"near"`: how far that floor may differ from the box, default 45); `"over": true` draws a `color` line on top of what was filled before; `"shade": [x0,y0,f0,x1,y1,f1], "soft": 4` darkens the outline from factor f0 at one point to f1 at the other (the shadow under Bank's curved stair) |
 
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
 (vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative. What is taller than about 2.6 m, other than
@@ -108,7 +113,7 @@ ground: for tall things that lean far over land that is seen (Fortress' towers).
 roof edge / foot, both measured from the camera's point.
 Without a colour its hidden sides borrow the picture of a side that is seen well (`houses.py`); with one they are plain in it (a mural must
 not show twice). A lifted `house` (or `hip` with the camera as its last entry) on another's roof is a cornice, a ventilator or a hoarding. The camera's
-height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away.
+height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away (not towers slimmer than 5.8 m).
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
@@ -146,7 +151,7 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 
 Treads and landings wear the picture of the stairs and take the colour of their sides from it (`"color"` sets another).
 A stair outside 1F's floor picture wears the street's. Flights that climb less than 0.7 m get no handrail; `"rail"` true or
-false decides otherwise. An `arc` gets stone sides, a wooden rail and posts. `color` is `[r,g,b]` here, not `"#rrggbb"`.
+false decides otherwise. An `arc` gets stone sides, a wooden rail and posts, and shows its `color` on the treads too (a carpet). `color` is `[r,g,b]` here, not `"#rrggbb"`.
 
 ## Reading the art
 
@@ -173,7 +178,8 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts. `co
   Place an object by its foot, and don't build what hangs on such a wall face as furniture.
 - Paper litter, rugs, floor stains and light patches are not furniture.
 - Lamps hang under the ceiling or on a wall: `pendant`, `chandelier`, `globes`, `globe`, or a small `box` or `drum` in its own colour
-  with a lift of 1.9 m or more. Their picture is wiped off the floor below.
+  with a lift of 1.9 m or more. Their picture is wiped off the floor below. A round `bush` that hangs above 1.5 m is a hanging basket. A `box`, `drum`, `ball` or `bush` that hangs higher
+  than 1.8 m and touches nothing gets a bracket to the wall beside it or a rod to the ceiling by itself (`hold` in `build_model.py`).
 - The same goes for beams and canopies in their own colour (`#rrggbb`) and for palm crowns: without a colour a beam wears its
   picture and the floor below keeps it as well, so give every beam that hangs over open floor a colour.
 - A stair whose treads are dark or hidden in the art can take them from a lit part of the floor: `"drawn": [x, y, w, l]`.

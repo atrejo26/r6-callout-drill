@@ -28,7 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box as box_
-from shapely.ops import unary_union
+from shapely.affinity import rotate
+from shapely.ops import nearest_points, unary_union
 from lxml import etree
 from PIL import Image
 
@@ -41,6 +42,7 @@ import hills  # noqa: E402
 import houses  # noqa: E402
 import lean as tilt  # noqa: E402
 import skins  # noqa: E402
+import under as beneath  # noqa: E402
 
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
@@ -815,10 +817,23 @@ def lift_cloths(a, cloths, K, paint=()):
                 continue
             fx0, fy0, fx1, fy1 = (v * K for v in c['fill'])
             a[y, x] = art[fy0 + (y - fy0) % (fy1 - fy0), fx0 + (x - fx0) % (fx1 - fx0)]
+    for c in paint:
+        if 'shade' in c:             # a shadow from one point to another, soft at its edge
+            x0, y0, f0, x1, y1, f1 = c['shade']
+            m = cv2.GaussianBlur(cv2.fillPoly(np.zeros(a.shape[:2], np.float32), [np.int32(np.array(c['pts']) * K)], 1), (0, 0), c.get('soft', 4) * K)
+            y, x = np.nonzero(m > .003)
+            t = np.clip(((x / K - x0) * (x1 - x0) + (y / K - y0) * (y1 - y0)) / ((x1 - x0) ** 2 + (y1 - y0) ** 2), 0, 1)
+            a[y, x, :3] = np.clip(a[y, x, :3] * (1 + m[y, x] * (f0 + (f1 - f0) * t - 1))[:, None], 0, 255)
     return a
 
 
-def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pairs=(), lean=None, extra={}, own=None):
+def brighter(a):
+    """The exponent that brings the middle tone of a dark floor picture nearer to that of the other maps; 1 = bright enough."""
+    lum = (a[..., :3] @ np.array([.2126, .7152, .0722]))[a[..., 3] > 200]
+    return float(np.clip(np.log(56 / 255) / np.log(np.clip(np.median(lum), 1, 250) / 255), .8, 1)) if len(lum) else 1.
+
+
+def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pairs=(), lean=None, extra={}, own=None, keep=None):
     """The floor's picture; returns its box in layer pixels. hd: d holds layers HD times the size.
     pairs: items as drawn and as they stand (lean.py)."""
     base = Image.open(os.path.join(d, f'f{n}-pic.png')).convert('RGBA')
@@ -866,6 +881,13 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pai
         a = np.array(base)
         a[cv2.resize(cv2.dilate(own, np.ones((9, 9), np.uint8)), base.size, interpolation=cv2.INTER_NEAREST) == 0] = 0
         base = Image.fromarray(a, 'RGBA')
+    a = np.array(base)   # floors that are painted much darker than most get a little more light in their shadows
+    g = brighter(a[::4 * K, ::4 * K])
+    if g < 1:
+        a[..., :3] = (255 * ((np.arange(256) / 255 + .012) / 1.012) ** g).round().astype(np.uint8)[a[..., :3]]
+        base = Image.fromarray(a, 'RGBA')
+    if keep is not None:
+        keep['art'], keep['gamma'] = (np.array(base), K), g
     bb = base.getchannel('A').getbbox()
     save_webp(limit(base.crop(bb)) if hd else base.crop(bb), out, quality=82 if hd else 84, method=6)
     return [v / K for v in bb] if hd else bb
@@ -1111,12 +1133,43 @@ def sink(fl, lv, ring):
         inner = [g for g in getattr(whole & part - foot, 'geoms', [whole & part - foot]) if g.area > .3 or not g.intersects(edge)]
         fl['levels'][-1]['r'] = rings(unary_union([*inner, (foot - edge).buffer(.01)]) & whole)      # no edge of it shows outside
     fl['slab'] = rings(whole - part)
+    for q in fl.get('clean', {}).get('q', []):
+        if part.contains(Point(q[0], q[1])):
+            q[9:] = [lv['z']]
     if lv.get('items'):                                        # what stands there goes along
         for it in fl['props']['items']:
             if part.contains(Point(it[1], it[2])):
                 it += [None] * (10 - len(it))
                 it[8] = it[8] or 0
                 it[9] = round((it[9] or 0) + lv['z'], 3)
+
+
+def hold(fl):
+    """Lamps and the like high up: a bracket to the wall for what is close to one, else a rod up to the ceiling."""
+    solid = unary_union([Polygon(p[0], p[1:]).buffer(0) for key in ('walls', 'soft', 'facade', 'doors', 'windows', 'headers') for p in fl.get(key, [])])
+    items, add = fl['props']['items'], []
+    foot = lambda i: rotate(box_(i[1] - i[3] / 2, i[2] - i[4] / 2, i[1] + i[3] / 2, i[2] + i[4] / 2), -(i[5] or 0))
+    for i in items:
+        low = i[9] if len(i) > 9 and i[9] else 0
+        if i[0] not in ('box', 'ball', 'drum', 'bush') or low < 1.8:
+            continue
+        me, top = foot(i), low + (i[7] if len(i) > 7 and i[7] else min(i[3:5]) if i[0] == 'ball' else .4)
+        gap = me.distance(solid)
+        if gap < .04 or any(j is not i and j[0] not in ('pendant', 'chandelier', 'plant') and me.distance(foot(j)) < .06 and (j[9] if len(j) > 9 and j[9] else 0) + (j[7] if len(j) > 7 and j[7] else 1.9) > low - .1 for j in items):
+            continue
+        dark = [48, 50, 54]
+        if gap < .48:
+            (x0, y0), (x1, y1) = (p.coords[0] for p in nearest_points(me, solid))
+            x0, y0 = (x0 + i[1]) / 2, (y0 + i[2]) / 2             # from inside the thing
+            add.append(['box', round((x0 + x1) / 2, 3), round((y0 + y1) / 2, 3), .035, round(np.hypot(x1 - x0, y1 - y0), 3), round(float(np.degrees(np.arctan2(x1 - x0, y1 - y0))), 1), dark, .035, 1, round((low + top) / 2, 3)])
+        elif top < 2.95:
+            L, a = max(i[3:5]), np.radians(i[5] or 0)
+            along = (np.cos(a), -np.sin(a)) if i[3] >= i[4] else (np.sin(a), np.cos(a))
+            for s in ((-.36, .36) if L > .8 else (0,)):
+                add.append(['box', round(i[1] + along[0] * L * s, 3), round(i[2] + along[1] * L * s, 3), .022, .022, 0, dark, round(3 - top, 3), 1, round(top, 3)])
+    items += add
+    if add:
+        print(f"  floor {fl['n']}: {len(add)} rods and brackets")
 
 
 def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None, wide=None):
@@ -1364,10 +1417,14 @@ def main(work, mid, svg=None, hd=False):
             tall = masks[n]['tall'] = np.zeros(masks[n]['slab'].shape, np.uint8)
             for p in high:
                 cv2.polylines(tall, [np.int32(np.round(p[2]))], False, 1, int(p[1]) + 12)
-        bb = texture(pic_dir, base(n), os.path.join(out_dir, tex), masks[n] if own is None else dict(masks[n], slab=mk['slab']), 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, tilt.hung(i) if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])], leans.get(n), extras.get(str(n), {}), own)
+        bb = texture(pic_dir, base(n), os.path.join(out_dir, tex), masks[n] if own is None else dict(masks[n], slab=mk['slab']), 'slab_polys' in extra, hd, cloths, extra.get('paint', []), pairs or [(i[1:6] if len(i) > 5 else [*i[1:5], 0], i[1:6] if len(i) > 5 else [*i[1:5], 0], 1, tilt.hung(i) if tilt.off(i) else i[0] in tilt.ROUND) for i in extra.get('items', [])], leans.get(n), extras.get(str(n), {}), own, kept := {})
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == base(n)), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
+        low = None if is_roof else beneath.patches(*kept['art'], masks[n] if own is None else dict(masks[n], slab=mk['slab']), extra, M * k)
+        if low:              # clean floor under tables and chairs
+            fl['clean'] = dict(texture=f'clean{tag}.webp', q=[[*to_m([q[:2]])[0], round(q[2] * M * k, 3), round(q[3] * M * k, 3), *q[4:]] for q in low[1]])
+            save_webp(Image.fromarray(low[0], 'RGBA'), os.path.join(out_dir, fl['clean']['texture']), quality=78, method=6)
         if cloths:           # outline, the same outline in the picture, heights of the four corners
             fl['cloths'] = [dict(pts=to_m(c['pts']), uv=to_m(c['uv']), h=c['h'], sag=c.get('sag', 0.3), **({'ropes': [[i, *to_m([(x, y)])[0], z] for i, x, y, z in c['ropes']]} if 'ropes' in c else {})) for c in cloths]
         if fits[n] != [1, 0, 0]:
@@ -1401,6 +1458,11 @@ def main(work, mid, svg=None, hd=False):
                 fl['skin'] = dict(texture=f'walls{tag}.webp', **skin)
                 save_webp(Image.fromarray(sheet), os.path.join(out_dir, fl['skin']['texture']), quality=80, method=6)
         fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{base(n)}-pic.png'))[..., :3], extra, H, fit, k, drawn=[p[0] for p in pairs] if pairs else None)
+        if kept.get('gamma', 1) < 1:                       # the sides of things are as bright as their tops
+            for it in fl['props']['items']:
+                if len(it) < 9 or not it[8]:
+                    it[6] = [int(round(255 * ((v / 255 + .012) / 1.012) ** kept['gamma'])) for v in it[6]]
+        hold(fl)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(base(n), []) if own is None or part_at(p['x'], p['y'], base(n)) == n for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")

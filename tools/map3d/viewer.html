@@ -575,7 +575,7 @@ class Kit {
   shade(w, d) { this.under.push(this.place(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, 0.015, 0))); }
 }
 const HOLE = new THREE.Color(0x07080a), STEEL = new THREE.Color(0x6d7378);
-const DARK = new THREE.Color(0x24262a), TYRE = new THREE.Color(0x141517), PALE = new THREE.Color(0xcfd3d6);
+const DARK = new THREE.Color(0x24262a), TYRE = new THREE.Color(0x141517), PALE = new THREE.Color(0xcfd3d6), METAL_GREY = new THREE.Color(0x858b90);
 const legs = (k, c, w, d, h, t = 0.05) => { for (const a of [-1, 1]) for (const b of [-1, 1]) k.box(c, a * (w / 2 - t), 0, b * (d / 2 - t), t, h, t); };
 function seat(k, c, w, d) {
   const arm = Math.min(0.2, w * 0.14), back = Math.min(0.26, d * 0.3), n = Math.max(1, Math.round((w - 2 * arm) / 0.85));
@@ -916,6 +916,7 @@ const BUILD = {
     const side = c.clone().multiplyScalar(0.8), dk = c.clone().multiplyScalar(0.4), x = w >= d, L = Math.max(w, d), n = Math.max(1, Math.round(L / 0.7));
     k.box(dk, 0, 0, 0, w - 0.06, 0.08, d - 0.06); k.box(side, 0, 0.08, 0, w, 0.78, d); k.box(c, 0, 0.86, 0, w + 0.03, 0.04, d + 0.03, true);
     for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, 0.7, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, 0.7, 0.02); }
+    for (let i = 0; i < n; i++) { const p = -L / 2 + L * (i + (i % 2 ? 0.14 : n > 1 ? 0.86 : 0.8)) / n; x ? k.box(METAL_GREY, p, 0.6, 0, 0.018, 0.13, d + 0.05) : k.box(METAL_GREY, 0, 0.6, p, w + 0.05, 0.13, 0.018); }   // handles
   },
   counter(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.06, 0.98, d - 0.06); k.box(c, 0, 0.98, 0, w, 0.06, d, true); },
   shelf(k, c, w, d) {
@@ -1072,7 +1073,12 @@ const BUILD = {
   box(k, c, w, d, h = 0.9) { k.box(c.clone().multiplyScalar(0.85), 0, 0, 0, w, h, d, true); },
   tall(k, c, w, d, h = 1.9) {   // fridge, wardrobe, vending machine: door line and handle on the front (+d side)
     const dk = c.clone().multiplyScalar(0.45);
-    k.box(c, 0, 0, 0, w, h, d, true); k.box(dk, 0, h * 0.38, 0, w + 0.01, 0.02, d + 0.01); k.box(PALE, w * 0.36, h * 0.45, d / 2 + 0.015, 0.03, h * 0.25, 0.03);
+    k.box(c, 0, 0, 0, w, h, d, true); 
+    if (w > 0.85) {      // two doors
+      k.box(dk, 0, 0.06, d / 2, 0.015, h - 0.12, 0.012); for (const s of [-1, 1]) k.box(PALE, s * 0.05, h * 0.46, d / 2 + 0.012, 0.018, 0.16, 0.025);
+      k.box(dk, 0, 0, 0, w + 0.01, 0.06, d + 0.01); return;
+    }
+    k.box(dk, 0, h * 0.38, 0, w + 0.01, 0.02, d + 0.01); k.box(PALE, w * 0.36, h * 0.45, d / 2 + 0.015, 0.03, h * 0.25, 0.03);
   },
   bed(k, c, w, d) {   // headboard at the back
     const wood = new THREE.Color(0x5f4a38);
@@ -1094,6 +1100,16 @@ const BUILD = {
   monitor(k, c, w) { k.box(DARK, 0, 0.78, 0, w, 0.38, 0.05); k.box(new THREE.Color(0x4d6f8f), 0, 0.81, 0.03, w - 0.05, 0.31, 0.01); k.box(DARK, 0, 0.74, 0, 0.12, 0.06, 0.12); },
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
   bush(k, c, w, d, h = 0.3 + 0.55 * Math.min(1, Math.min(w, d) / 0.7)) {
+    if (k.lift > 1.5 && w < 1.1 && d < 1.1 && Math.max(w, d) < 1.7 * Math.min(w, d)) {   // hanging basket: a bowl with leaves over its rim
+      const H = Math.min(h, 0.55);
+      foliageOn(k, c, Math.max(90, w * d * 420), () => {
+        const a = rnd() * 6.283, t = rnd() * 1.75 - 0.55, q = Math.cos(t) * (0.8 + 0.25 * rnd());
+        return [Math.cos(a) * q * w / 2, 0.24 + Math.sin(t) * H * 0.62, Math.sin(a) * q * d / 2, Math.cos(a) * q, Math.sin(t) + 0.35, Math.sin(a) * q];
+      });
+      k.raw(new THREE.CylinderGeometry(w * 0.3, w * 0.2, 0.2, 12).scale(1, 1, d / w).translate(0, 0.1, 0), new THREE.Color(0x3d2f26), k.soft);
+      k.raw(new THREE.SphereGeometry(1, 12, 6, 0, 6.2832, 0, 1.5708).scale(w * 0.34, H * 0.5, d * 0.34).translate(0, 0.19, 0), c.clone().multiplyScalar(0.45), k.soft);
+      return;
+    }
     foliageOn(k, c, Math.min(1100, Math.max(70, w * d * 330)), () => {
       const a = rnd() * 6.283, q = Math.sqrt(rnd()), t = Math.sqrt(1 - q * q * 0.94), e = 0.86 + 0.2 * Math.sin(a * 3 + w * 9) * q + rnd() * 0.08;
       return [Math.cos(a) * q * w / 2 * e, 0.03 + h * t * (q > 0.72 ? 1.04 * rnd() : 0.8 + rnd() * 0.24), Math.sin(a) * q * d / 2 * e, Math.cos(a) * q / w, 0.7 / h * t + 0.3, Math.sin(a) * q / d];
@@ -1108,9 +1124,19 @@ const BUILD = {
     foliageOn(k, c, Math.min(1600, w * h * 210), () => [(rnd() - 0.5) * w * 1.02, rnd() * h, d * (0.12 + rnd() * 0.42), (rnd() - 0.5) * 0.6, 0.35, 1], 1.15);
   },
   bike(k, c, w, l) {   // motorbike, front at the top
-    for (const s of [-1, 1]) k.raw(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 18).rotateZ(Math.PI / 2).translate(0, 0.31, s * (l / 2 - 0.31)), TYRE);
-    k.box(DARK, 0, 0.28, 0, 0.26, 0.34, l * 0.4); k.box(c, 0, 0.62, -l * 0.08, 0.3, 0.24, l * 0.28); k.box(TYRE, 0, 0.66, l * 0.2, 0.28, 0.1, l * 0.32);
-    k.box(DARK, 0, 0.98, -l * 0.26, Math.max(w, 0.6), 0.05, 0.05); for (const s of [-1, 1]) k.raw(new THREE.BoxGeometry(0.05, 0.75, 0.05).rotateX(0.35).translate(s * 0.1, 0.65, -l * 0.33), PALE);
+    const R = 0.31, zf = -l / 2 + R, zr = l / 2 - R, steel = new THREE.Color(0x9aa0a5), ball = (r, x, y, z, col, sx, sy, sz) => k.raw(new THREE.SphereGeometry(r, 14, 10).scale(sx, sy, sz).translate(x, y, z), col);
+    const rod = (r, a, b, col) => { const v = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), n = v.length(); k.raw(new THREE.CylinderGeometry(r, r, n, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize())).translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), col); };
+    for (const z of [zf, zr]) {
+      k.raw(new THREE.TorusGeometry(R - 0.07, 0.07, 8, 20).rotateY(Math.PI / 2).translate(0, R, z), TYRE);
+      k.raw(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 10).rotateZ(Math.PI / 2).translate(0, R, z), steel);
+      for (let i = 0; i < 5; i++) k.raw(new THREE.BoxGeometry(0.02, 0.36, 0.025).rotateX(i * Math.PI / 5).translate(0, R, z), steel);
+      k.raw(new THREE.TorusGeometry(R + 0.04, 0.05, 6, 12, z < 0 ? 1.7 : 2.2).scale(1, 1, 1.7).rotateY(Math.PI / 2).rotateX(z < 0 ? 0.5 : 0.8).translate(0, R, z), c);
+    }
+    for (const x of [-0.1, 0.1]) { rod(0.025, [x, R, zf], [x, 0.98, zf + 0.34], steel); rod(0.028, [x * 1.7, 0.3, -0.1], [x * 1.7, 0.34, zr + 0.12], steel); rod(0.02, [x, 0.36, 0.1], [x, R, zr], DARK); }
+    k.box(DARK, 0, 0.22, 0.02, 0.26, 0.2, 0.5); for (const t of [-0.42, 0.42]) k.raw(new THREE.CylinderGeometry(0.075, 0.085, 0.3, 10).rotateX(t).translate(0, 0.54, t * 0.3), steel);
+    rod(0.03, [0, 0.4, zf + 0.62], [0, 0.95, zf + 0.36], DARK); rod(0.03, [0, 0.7, 0.35], [0, 0.88, zf + 0.42], DARK);
+    ball(0.3, 0, 0.82, -l * 0.09, c, 0.5, 0.42, 1); ball(0.3, 0, 0.72, l * 0.14, TYRE, 0.55, 0.28, 1.05); ball(0.09, 0, 0.9, zf + 0.24, steel, 1, 1, 0.9);
+    const y = 1.06, h = Math.max(w, 0.62) / 2; for (const x of [-1, 1]) { rod(0.016, [x * 0.08, 0.98, zf + 0.34], [x * h, y, zf + 0.5], steel); rod(0.024, [x * h * 0.72, y - 0.02, zf + 0.45], [x * h, y, zf + 0.5], TYRE); }
   },
   truck(k, c, w, l, h = 2.9) {   // cab at the top, cargo box behind
     const cab = l * 0.24, r = 0.45, z = -l / 2 + cab / 2;
@@ -1424,10 +1450,22 @@ function opening(ring) {
   const u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
   return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0 };
 }
+const framed = o => o.l >= 0.5 && o.t <= 1.2 && o.l >= o.t;
+// one sheet of glass in the middle of each window, with a mullion about every 1.2 m
+function panes(polys, z) {
+  const list = [];
+  for (const p of polys) {
+    const o = opening(p[0]); if (!framed(o)) continue;
+    const g = new THREE.PlaneGeometry(o.l, WIN_TOP - SILL), n = Math.max(1, Math.round(o.l / 1.2)), uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * n * 1.2, uv.getY(i) * 1.5);
+    g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + (SILL + WIN_TOP) / 2, -o.y); list.push(g);
+  }
+  return list.length ? new THREE.Mesh(mergeGeometries(list), GLASS) : null;
+}
 function frames(polys, z, parts, m) {
   const list = [];
   for (const p of polys) {
-    const o = opening(p[0]); if (o.l < 0.5 || o.t > 1.2 || o.l < o.t) continue;
+    const o = opening(p[0]); if (!framed(o)) continue;
     for (const [along, y, len, high, extra] of parts(o)) {
       const g = new THREE.BoxGeometry(len, high, o.t + extra); g.translate(along, 0, 0);
       g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + y + high / 2, -o.y); list.push(g);
@@ -1474,6 +1512,22 @@ function ledges(sides, z) {
   const m = new THREE.Mesh(g, LEDGE); m.receiveShadow = true;
   return [m];
 }
+// clean floor under things that stand on legs, over the floor's picture, which shows them from above
+function underlay(f, z) {
+  const p = [], uv = [], ix = [];
+  for (const [x, y, w, d, deg, u0, v0, u1, v1, up = 0] of f.clean.q) {
+    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), n = p.length / 3;
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      p.push(x + (c * w * i - s * d * j) / 2, z + up + 0.004, -y + (s * w * i + c * d * j) / 2); uv.push(i < 0 ? u0 : u1, 1 - (j < 0 ? v0 : v1));
+    }
+    ix.push(n, n + 2, n + 1, n, n + 3, n + 2);
+  }
+  const g = new THREE.BufferGeometry(), t = tex(f.clean.texture, [0, 0, 1, 1]);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: t, roughness: 1, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  m.receiveShadow = true; m.renderOrder = 1;
+  return m;
+}
 function buildFloors() {
 for (const f of M.floors) {
   const isRoof = f.name === 'Roof';
@@ -1490,6 +1544,7 @@ for (const f of M.floors) {
     slab.castShadow = !isRoof; group.add(slab);
   }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
+  if (f.clean) group.add(underlay(f, z));
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
   // roofs a storey lower, beside the top floor: they show with that floor, too
@@ -1528,8 +1583,7 @@ for (const f of M.floors) {
     add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
-    const glass = prism(f.windows, z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS]);
-    if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
+    for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
     for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);

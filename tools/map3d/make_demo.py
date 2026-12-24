@@ -19,8 +19,9 @@ def load(model_dir):
     uri = lambda name: 'data:image/webp;base64,' + base64.b64encode(open(os.path.join(model_dir, name), 'rb').read()).decode()
     for f in (g for h in model['floors'] for g in (h, *h.get('parts', []))):
         f['texture'] = uri(f['texture'])
-        if 'skin' in f:
-            f['skin']['texture'] = uri(f['skin']['texture'])
+        for part in ('skin', 'clean'):
+            if part in f:
+                f[part]['texture'] = uri(f[part]['texture'])
     if model.get('ground'):
         for g in (model['ground'], model['ground'].get('far')):
             if g:

@@ -165,7 +165,9 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         row[0] += im.shape[1]
     if not done:
         return None, None
-    out = (255 * (out / 255.) ** .78).round().astype(np.uint8)                # the paintings are dark
+    lum = np.concatenate([d.reshape(-1, 3) for d in done]) @ np.array([.2126, .7152, .0722])
+    g = np.clip(np.log(.26) / np.log(np.clip(np.median(lum) / 255, .02, .95) ** .78), .6, 1) * .78
+    out = (255 * ((out / 255. + .02) / 1.02) ** g).round().astype(np.uint8)   # the paintings are dark, some almost black
     skin = dict(size=[WIDE, out.shape[0]], rows=ROWS, strips=[places[i] for i in range(len(done))],
                 at={key: [[[-1] * len(r) for r in p] for p in shapes[key]] for key in shapes})
     for (key, i, j, q), *_ in seen:

@@ -321,6 +321,9 @@ def stand(extra, lean, mk, storey, ground=False):
         if t == 'girder':                                   # points with heights
             paths.append([t, w, [[*(round(float(v), 2) for v in (own.foot(p[:2], p[2]) if own else p[:2])), p[2]] for p in pts], *r])
             continue
+        if t == 'board':                                    # closes a window: given on the wall as drawn, and stays in it
+            paths.append([t, w, [[round(float(a), 2) for a in (lean.foot(p) if lean else p)] for p in pts], *r])
+            continue
         h = 0 if ground else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
         P = [own.foot(p, h) if own else np.array(p, float) for p in pts]
         if t not in ('pergola', 'platform'):
