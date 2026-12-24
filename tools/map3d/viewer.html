@@ -483,6 +483,12 @@ const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, 
 const FACADE_TOP = mat(0xe6dccb), COPING = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
 const LINTEL_SIDE = mat(0xb8b2a8), HEADER_TOP = mat(0x77736d), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true }), DECK_SIDE = mat(0x8f9391, { vertexColors: true });
 const LEDGE = mat(0x55524c, { side: THREE.DoubleSide });
+const CLOSED = mat(0xffffff, { map: (() => {          // hatched field on top of a block that is closed off for good
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 64;
+  g.fillStyle = '#9da19e'; g.fillRect(0, 0, 64, 64); g.strokeStyle = '#858a87'; g.lineWidth = 11;
+  for (const x of [-64, 0, 64]) { g.beginPath(); g.moveTo(x - 8, 72); g.lineTo(x + 72, -8); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1.6, 1.6); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t; })() });
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE, HEADER_TOP]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -1298,7 +1304,7 @@ const BUILD = {
 const PROP = worn(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([LEAF, LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
+const SHARED = new Set([LEAF, LEDGE, WALL_CAP, CLOSED, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
   for (let i = 0; i < 26; i++) {
@@ -1735,6 +1741,7 @@ for (const f of M.floors) {
       add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     }
     add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
+    add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
     for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
@@ -1828,11 +1835,16 @@ if (M.ground) {
   const tall = i => high.includes(i) || under(i) || over(i) || roomy(i);
   const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? Math.min(0, p.z || 0) : p.z || 0)) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
-  // ground a storey up: what stands on it would hide 1F
-  const raised = z => (z || 0) > 1.7;
-  street = buildProps({ props: { items: all.filter(i => !tall(i) && !raised(i[10])).map(level), paths: paths.filter(p => !up(p) && !raised(p.z)) } }, -0.04, ground.material, true);
+  // ground a storey up: what stands on it close to the building would hide 1F
+  const rings = M.floors.filter(f => f.n === 1).flatMap(f => [f, ...f.parts || []]).flatMap(f => (f.slab || []).map(p => p[0]));
+  const beside = (x, y) => rings.some(r => r.some(([ax, ay], i) => {
+    const [bx, by] = r[(i + 1) % r.length], dx = bx - ax, dy = by - ay, t = THREE.MathUtils.clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    return Math.hypot(ax + dx * t - x, ay + dy * t - y) < 8;
+  }));
+  const raised = (z, x, y) => (z || 0) > 1.7 && beside(x, y), isUp = i => raised(i[10], i[1], i[2]), pathUp = p => raised(p.z, mean(p, 0), mean(p, 1));
+  street = buildProps({ props: { items: all.filter(i => !tall(i) && !isUp(i)).map(level), paths: paths.filter(p => !up(p) && !pathUp(p)) } }, -0.04, ground.material, true);
   upper = new THREE.Group();
-  upper.add(buildProps({ props: { items: all.filter(i => !tall(i) && raised(i[10])), paths: paths.filter(p => !up(p) && raised(p.z)) } }, -0.04, ground.material, true));
+  upper.add(buildProps({ props: { items: all.filter(i => !tall(i) && isUp(i)), paths: paths.filter(p => !up(p) && pathUp(p)) } }, -0.04, ground.material, true));
   if (M.ground.covers) {
     const m = new THREE.Mesh(new THREE.ExtrudeGeometry(shapes(M.ground.covers), { depth: SLAB, bevelEnabled: false }), [ground.material, LINTEL_SIDE]);
     m.rotation.x = -Math.PI / 2; m.position.y = FH - SLAB - 0.04; m.castShadow = m.receiveShadow = true;
@@ -1976,7 +1988,7 @@ function setFloor(id) {
     if (f.softfloor) f.softfloor.visible = state.soft && (id === 'all' ? false : f.n === top);
   }
   if (ground) ground.visible = state.ground && (id === 'all' || id >= 1);
-  if (far) far.visible = ground.visible;
+  for (const o of [far, ...patches]) if (o) o.visible = ground.visible;
   dome.visible = !!ground?.visible;
   scene.background = scene.fog.color = dome.visible ? haze : DIM;
   for (const o of spawns) o.visible = id === 'all' && state.sites && dome.visible;

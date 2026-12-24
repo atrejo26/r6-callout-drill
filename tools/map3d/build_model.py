@@ -1461,6 +1461,11 @@ def main(work, mid, svg=None, hd=False):
         outside = FACES and not is_roof and (base(n) >= 1 or 'hills' in extras.get('street', {}))    # a Basement on a slope shows
         air = open_air(solids, covered(n)) if outside else None
         inner = {}
+        if not is_roof:                      # blocks closed off for good are drawn as solid wall: their tops get a field inside the outline
+            ring = lambda r: np.ones((int(r / M / k) * 2 + 1,) * 2, np.uint8)
+            closed = polys(cv2.dilate(cv2.erode(mk['walls'], ring(.62)), ring(.42)), min_area=1.2 / (M / k) ** 2)
+            if closed:
+                fl['closed'] = [[to_m(r) for r in p] for p in closed]
         if not is_roof:                      # an outline runs through its outermost pixels: without this every door, window and
             near = lambda key, r, *into: cv2.dilate(mk[key], np.ones((r, r), np.uint8)) & np.maximum.reduce([mk[q] for q in into if q in mk])   # soft wall
             mk = {**mk, 'walls': mk['walls'] | near('walls', 5, 'doors', 'windows') | near('walls', 3, 'soft', 'headers', 'walls'),            # leaves a slit

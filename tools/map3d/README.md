@@ -179,6 +179,8 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts, and
   lowest floor with an up arrow to the lowest with a down arrow. Look for its rails at the roof edge near by.
 - Tall things lean away from the middle of the map: a tank's top is drawn beside its foot, and a wall's face beside the wall.
   Place an object by its foot, and don't build what hangs on such a wall face as furniture.
+- Parts of a building that are closed off for good are plain white in the drawings. They become solid wall; the build gives
+  their tops a hatched field (`closed` in `model.json`), so that nothing has to be entered for them.
 - Paper litter, rugs, floor stains and light patches are not furniture.
 - Lamps hang under the ceiling or on a wall: `pendant`, `chandelier`, `globes`, `globe`, or a small `box` or `drum` in its own colour
   with a lift of 1.9 m or more. Their picture is wiped off the floor below. A round `bush` that hangs above 1.5 m is a hanging basket. A `box`, `drum`, `ball` or `bush` that hangs higher
