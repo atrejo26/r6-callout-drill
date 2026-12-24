@@ -1,8 +1,8 @@
 """Neighbouring houses: what their hidden sides wear.
 
-The street picture shows of a house only the sides that face its camera. The others borrow the picture of a side that is
-seen well: the one opposite, else one beside it. A side that is hidden behind another house, or painted as too thin a
-strip, is plain. sides(items, eye) gives for every house four numbers, south, east, north
+The street picture shows of a house only the sides that face its camera. The others, and those hidden or painted as too
+thin a strip, borrow the picture of a side that is seen well: the one opposite, else one beside it. Without such a side,
+or in a colour of its own, a house is plain there. sides(items, eye) gives for every house four numbers, south, east, north
 and west in its own frame: the side whose picture it wears, or -1 for its plain colour.
 Items as furniture() writes them: metres, y up, [type, x, y, w, d, degrees clockwise, colour, height, own colour?, lift]."""
 import numpy as np
@@ -50,7 +50,6 @@ def sides(items, eye):
             top = eye[2] / (eye[2] - hi) - eye[2] / (eye[2] - lo)      # how wide a strip of the picture shows how high a wall
             n_ = np.array([b[1] - a[1], a[0] - b[0]]) / max(np.hypot(*(b - a)), 1e-6)
             free.append(1 - hid.mean() if abs((a - eye[:2]) @ n_) * top > .05 * (hi - lo) else 0)
-        turned = lambda i: (eye[0] - C[i][0]) * (C[(i + 1) % 4][1] - C[i][1]) - (eye[1] - C[i][1]) * (C[(i + 1) % 4][0] - C[i][0]) <= 0
         own = len(it) > 8 and it[8]
-        out.append([i if free[i] > .4 else -1 if own or not turned(i) else next((j % 4 for j in (i + 2, i + 1, i + 3) if free[j % 4] > .75), -1) for i in range(4)])
+        out.append([i if free[i] > .4 else -1 if own else next((j % 4 for j in (i + 2, i + 1, i + 3) if free[j % 4] > .75), -1) for i in range(4)])
     return out

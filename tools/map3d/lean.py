@@ -15,6 +15,9 @@ walls, doors and windows go to their feet (Lean.warp), items, stairs and paths t
 goes under the item and the floor that the painting hides behind walls and furniture is filled in from the floor beside
 it (flatten).
 """
+import hashlib
+import os
+
 import cv2
 import numpy as np
 
@@ -164,13 +167,22 @@ def settle(fit, lean, first):
 
 
 def openings(solid, wide):
-    """The gaps of up to wide pixels between two ends of one wall: archways, which have no symbol of their own."""
+    """The gaps of up to wide pixels between two ends of one wall: archways, which have no symbol of their own. A strip
+    of floor between the faces of two walls is none: on both sides a wall has to run on and stand free. No wider than a
+    door, it may end at a corner, or on one side at the face of a wall."""
     out = np.zeros_like(solid)
     for turn in (False, True):
         m = solid.T if turn else solid
         fill = cv2.morphologyEx(cv2.copyMakeBorder(m, 0, 0, wide, wide, cv2.BORDER_CONSTANT), cv2.MORPH_CLOSE, np.ones((1, wide), np.uint8))[:, wide:-wide] & (1 - m)
         num, lab, st, _ = cv2.connectedComponentsWithStats(np.ascontiguousarray(fill), connectivity=4)
         good = np.r_[False, (st[1:, 3] <= 17) & (st[1:, 3] >= 5) & (st[1:, 2] >= 24)]
+        for i in np.nonzero(good)[0]:
+            x, y, w, h = st[i, :4]
+            free, on = [], True
+            for line in (m[:, max(x - 16, 0):x][:, ::-1], m[:, x + w:x + w + 16]):      # outwards from the gap
+                on &= line.shape[1] == 16 and bool(line[y + h // 2].all())
+                free += [line[r, 6:8].mean() < .3 for r in (slice(max(y - 14, 0), max(y - 3, 1)), slice(min(y + h + 3, len(m) - 1), y + h + 14))]
+            good[i] = on and sum(free) >= (2 if w <= 66 else 4)
         got = good[lab].astype(np.uint8)
         out |= got.T if turn else got
     return out
@@ -366,12 +378,10 @@ def stand(extra, lean, mk, storey, ground=False):
 
 
 # ---------- pictures ----------
-def refill(a, need, known, block, K=1, reach=110):
-    """Paint the floor where need is set like the floor beside it: mirrored at the nearest known place that can be seen from
-    there, never through a wall (block). The masks have the layer's size, the picture K times that."""
+def nearest(need, known, block, reach=110):
+    """For every pixel of need: the way to the nearest known place that can be seen from there, never through a wall (block),
+    and the way to its mirror image behind that place's edge."""
     y, x = np.nonzero(need)
-    if not len(x):
-        return a
     h, w = need.shape
     best, off = np.full(len(x), 1e9), np.zeros((len(x), 2))
     inside = block[y, x] > 0                                # under a wall anything may be looked through
@@ -400,11 +410,139 @@ def refill(a, need, known, block, K=1, reach=110):
     twice = np.c_[x, y] + 2 * off
     ok = (twice >= 0).all(1) & (twice[:, 0] < w) & (twice[:, 1] < h)
     ok[ok] = known[twice[ok, 1], twice[ok, 0]] > 0
-    off[ok] *= 2
+    far = off.copy()
+    far[ok] *= 2
+    return off, far
+
+
+def quilt(img, need, known, block, near, far, cell=14):
+    """Where each hidden pixel of the floor takes its picture from (x and y offsets, as two maps): cell by cell from the
+    edge inwards, each the piece of the same room's floor that goes on best from what lies round the cell already."""
+    h, w = need.shape
+    y, x = np.nonzero(need)
+    guide = img.copy()
+    guide[y, x] = img[y + far[:, 1], x + far[:, 0]]
+    way, out = np.zeros((h, w, 2), np.int32), np.zeros((h, w, 2), np.int32)
+    way[y, x], out[y, x] = near, far
+    room = cv2.connectedComponents((block == 0).astype(np.uint8), connectivity=4)[1]
+    see = ((need > 0) & (block == 0)).astype(np.uint8)
+    done = known.copy()
+    img = np.where(done[..., None] > 0, img, cv2.GaussianBlur(guide, (0, 0), 5))
+    dist = cv2.distanceTransform(1 - known, cv2.DIST_L2, 5)
+    sizes = (30, 18, 10)                                    # of the piece compared, its cell in the middle
+    tone = cv2.blur(img, (cell, cell), anchor=(0, 0), borderType=cv2.BORDER_REPLICATE)       # mean colour of the cell that starts here
+    whole = {b: cv2.erode(np.pad(known, ((0, b), (0, b))), np.ones((b, b), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)[:h, :w] for b in sizes}
+    cells = sorted((dist[i:i + cell, j:j + cell][see[i:i + cell, j:j + cell] > 0].mean(), i, j)
+                   for i in range(0, h, cell) for j in range(0, w, cell) if see[i:i + cell, j:j + cell].any())
+    for _, i, j in cells:
+        cy, cx = np.nonzero(see[i:i + cell, j:j + cell])
+        cy, cx = cy + i, cx + j
+        here = np.bincount(room[cy, cx]).argmax()
+        fx, fy = np.median(way[cy, cx], 0) * (1 + 15 / max(np.hypot(*np.median(way[cy, cx], 0)), 1))
+        best = 1e18
+        for b, r in ((30, 64), (30, 110), (18, 64), (18, 120), (10, 64), (10, 120)):
+            t, l = i - max(b - cell, 0) // 2, j - max(b - cell, 0) // 2
+            y0, x0, y1, x1 = max(int(t + fy) - r, 0), max(int(l + fx) - r, 0), min(int(t + fy) + r, h - b), min(int(l + fx) + r, w - b)
+            if min(t, l) < 0 or t + b > h or l + b > w or y1 <= y0 or x1 <= x0:
+                continue
+            fits = (whole[b][y0:y1, x0:x1] > 0) & (room[y0 + b // 2:y1 + b // 2, x0 + b // 2:x1 + b // 2] == here)
+            weigh = np.where(done[t:t + b, l:l + b] > 0, 1, .01) * (room[t:t + b, l:l + b] == here)
+            has = (done[t:t + b, l:l + b] > 0) & (room[t:t + b, l:l + b] == here)
+            m = i - t, j - l                                # only pieces in the colour of what lies round the cell, or of its mirror image
+            here_tone = tone[y0 + m[0]:y1 + m[0], x0 + m[1]:x1 + m[1]]
+            fits &= np.any([np.abs(here_tone - c).max(-1) < 32 for c in [guide[cy, cx].mean(0)] + ([img[t:t + b, l:l + b][has].mean(0)] if has.sum() > 20 else [])], 0)
+            if not fits.any() or weigh.sum() < 1:
+                continue
+            cost = cv2.matchTemplate(img[y0:y1 + b - 1, x0:x1 + b - 1], img[t:t + b, l:l + b], cv2.TM_SQDIFF, mask=np.repeat(np.sqrt(weigh).astype(np.float32)[..., None], 3, -1)) / weigh.sum() / 3
+            seen = img[t:t + b, l:l + b][has] if has.sum() > 20 else guide[cy, cx]
+            lo, hi = np.percentile(seen, (2, 98), 0).astype(np.float32)
+            part = img[y0 + m[0]:y1 + m[0] + cell, x0 + m[1]:x1 + m[1] + cell]
+            new = cv2.blur((np.maximum(part - hi, 0) + np.maximum(lo - part, 0)).max(-1), (cell, cell), anchor=(0, 0))[:y1 - y0, :x1 - x0]
+            v, u = divmod(int(np.where(fits, cost + 40 * new, 1e18).argmin()), cost.shape[1])     # new: colours not found round the cell
+            fault, v, u = np.sqrt(max(cost[v, u], 0)) + 3 * new[v, u], y0 + v - t, x0 + u - l
+            if fault < best - 8:
+                best = fault
+                ok = (cy + v >= 0) & (cx + u >= 0) & (cy + v < h) & (cx + u < w)
+                ok[ok] = known[cy[ok] + v, cx[ok] + u] > 0
+                out[cy[ok], cx[ok]] = u, v
+            if best < 26:
+                break
+        src = cy + out[cy, cx, 1], cx + out[cy, cx, 0]
+        img[cy, cx] = np.where(known[src][:, None] > 0, img[src], guide[cy, cx])
+        done[cy, cx] = 1
+    return out
+
+
+def even(img, see, known, off, rounds=220):
+    """What to add to the copied floor so that its pieces meet without a step in brightness: a smooth field, 0 at the edge of
+    what is known (solved with conjugate gradients). A step too big for light is a pattern's and stays."""
+    h, w = see.shape
+    y, x = np.nonzero(see)
+    n = len(x)
+    idx = np.full((h + 2, w + 2), -1, np.int64)
+    idx[y + 1, x + 1] = np.arange(n)
+    fixed = np.pad(known > 0, 1)
+    off = off * (see > 0)[..., None]
+    full = img.copy()
+    full[y, x] = here = img[y + off[y, x, 1], x + off[y, x, 0]]
+    b, deg, ends = np.zeros((n, 3), np.float32), np.zeros((n, 1), np.float32), []
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+        j = idx[y + 1 + dy, x + 1 + dx]
+        on = (j >= 0) | fixed[y + 1 + dy, x + 1 + dx]
+        Y, X = np.clip(y + dy, 0, h - 1), np.clip(x + dx, 0, w - 1)
+        a = np.clip(y + off[y, x, 1] + dy, 0, h - 1), np.clip(x + off[y, x, 0] + dx, 0, w - 1)         # the step as each source has it
+        c = np.clip(Y + off[Y, X, 1] - dy, 0, h - 1), np.clip(X + off[Y, X, 0] - dx, 0, w - 1)
+        ka, kc = known[a][:, None] > 0, known[c][:, None] > 0
+        jump = full[Y, X] - here
+        step = np.where(ka | kc, ((img[a] - here) * ka + (full[Y, X] - img[c]) * kc) / np.maximum(ka * 1. + kc, 1), jump) - jump
+        step *= np.exp(-(np.abs(step).max(-1, keepdims=True) / 45) ** 2)
+        b -= np.where(on[:, None], step, 0)
+        deg += on[:, None]
+        ends.append(np.where(j >= 0, j, n))
+    deg += .0006                                            # the field dies away within some 40 pixels: without it it could drift anywhere
+    c, inv = np.zeros((n, 3), np.float32), 1 / np.maximum(deg, 1)
+    r = b
+    p = z = r * inv
+    rz = (r * z).sum(0)
+    for _ in range(rounds):
+        e = np.vstack([p, np.zeros((1, 3), np.float32)])
+        q = p * deg - e[ends[0]] - e[ends[1]] - e[ends[2]] - e[ends[3]]
+        k = rz / np.maximum((p * q).sum(0), 1e-9)
+        c, r = c + k * p, r - k * q
+        z = r * inv
+        was, rz = rz, (r * z).sum(0)
+        if rz.max() < 1e-5 * n:
+            break
+        p = z + rz / np.maximum(was, 1e-9) * p
+    out = np.zeros((h, w, 3), np.float32)
+    out[y, x] = np.clip(c, -60, 60)
+    return out
+
+
+def refill(a, need, known, block, K=1):
+    """Paint the floor where need is set like the floor of the same room that is known, its pattern carried on. The masks have
+    the layer's size, the picture K times that."""
+    y, x = np.nonzero(need)
+    if not len(x) or not known.any():
+        return a
+    need, known, block = ((m > 0).astype(np.uint8) for m in (need, known, block))
+    img = (a[..., :3] if K == 1 else cv2.resize(a[..., :3], need.shape[::-1], interpolation=cv2.INTER_AREA)).astype(np.float32)
+    kept = os.environ.get('MAP3D_CACHE')            # a folder: floors that did not change since the last build are taken from there
+    if kept:
+        kept = os.path.join(kept, hashlib.sha1(b''.join([open(__file__, 'rb').read(), *(m.tobytes() for m in (img, need, known, block))])).hexdigest() + '.npz')
+    if kept and os.path.exists(kept):
+        off, add = np.load(kept).values()
+    else:
+        off = quilt(img, need, known, block, *nearest(need, known, block))
+        add = even(img, need & (1 - block), known, off)[y, x]
+        if kept:
+            np.savez(kept, off, add)
     src = a.copy()
     for i in range(K):
         for j in range(K):
-            a[y * K + j, x * K + i] = src[(y + off[:, 1]) * K + j, (x + off[:, 0]) * K + i]
+            v = src[(y + off[y, x, 1]) * K + j, (x + off[y, x, 0]) * K + i]
+            v[..., :3] = np.clip(v[..., :3] + add, 0, 255)
+            a[y * K + j, x * K + i] = v
     return a
 
 
