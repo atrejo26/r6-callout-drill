@@ -218,7 +218,8 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts, and
   they lie, and slopes wear the picture as that camera saw it. To measure it: the visible walls of small buildings point
   to x, y; how the shift between a thing and its shadow grows over the picture gives the height.
   `decks`: `[[outline, hole, ...], ...]`, paving level with 1F that ends in a wall down to the land, or with `deck_thick`
-  (metres) in a slab the land runs on under. `below`: two boxes of clean ground (slope, lowest) for land the deck hides,
+  (metres) in a slab the land runs on under. `below`: two boxes of clean ground (slope, lowest) for land the deck hides, and if wanted two more:
+  a part of it that lies in daylight and the ground it wears (Labs' beach, seen through gaps in the deck);
   `hang`: outlines whose things belong to the deck though they stick out over its edge (Labs).
   `hang` also works without decks: inside it all heights count from 1F's level, so stairs down a quay can be stacked from
   `platform`s with a negative lift. `rock`: how rough slopes are, 1 for bare rock, about .1 for a built embankment (Kafe).

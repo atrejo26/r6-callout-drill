@@ -810,9 +810,9 @@ const BUILD = {
     for (const a of [-1, 1]) k.box(c, a * (w / 2 - 0.03), 0.06, 0, 0.06, h - 0.12, d);
   },
   broken(k, c, w, d, h) { BUILD.lantern(k, c, w, d, h); k.glass.pop(); },   // a roof light without its glass
-  // steel lattice mast on four spread feet
+  // steel lattice mast on four spread feet, or straight up from the ground when it is given no wider than its lattice
   mast(k, c, w, d, h = 6) {
-    const s = 0.24, n = Math.round((h - 0.6) / 0.55), e = (h - 0.6) / n, bar = (ax, ay, az, bx, by, bz, t) => {
+    const s = w < 0.85 ? w / 2 - 0.03 : 0.24, n = Math.round((h - 0.6) / (s * 2.3)), e = (h - 0.6) / n, bar = (ax, ay, az, bx, by, bz, t) => {
       const a = new THREE.Vector3(ax, ay, az), v = new THREE.Vector3(bx, by, bz).sub(a), g = new THREE.BoxGeometry(t, v.length(), t);
       k.raw(g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize())).translate(ax + v.x / 2, ay + v.y / 2, az + v.z / 2), c); };
     const C = [[-s, -s], [s, -s], [s, s], [-s, s]];
@@ -1861,8 +1861,8 @@ function hillside({ nx, ny, z, full, cut }, r, eye) {
   const below = M.ground.hills.below, fold = (v, a, b) => a + Math.abs(((v - a) % (2 * (b - a)) + 2 * (b - a)) % (2 * (b - a)) - (b - a)), dark = new Map();
   const unseen = k => {
     if (!dark.has(k)) {
-      const [x, y3, y] = [pos[3 * k], pos[3 * k + 1], -pos[3 * k + 2]], b = below[y3 < M.ground.hills.rest + 0.4 ? 1 : 0];
-      pos.push(x, y3, -y); nor.push(0, -1, 0); uv.push(fold(x, b[0], b[2]), fold(y, b[1], b[3])); dark.set(k, pos.length / 3 - 1);
+      const [x, y3, y] = [pos[3 * k], pos[3 * k + 1], -pos[3 * k + 2]], lit = below[2] && x > below[2][0] && x < below[2][2] && y > below[2][1] && y < below[2][3], b = below[lit ? 3 : y3 < M.ground.hills.rest + 0.4 ? 1 : 0];
+      pos.push(x, y3, -y); nor.push(0, lit ? 1 : -1, 0); uv.push(fold(x, b[0], b[2]), fold(y, b[1], b[3])); dark.set(k, pos.length / 3 - 1);
     }
     return dark.get(k);
   };
