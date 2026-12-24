@@ -139,6 +139,29 @@ def blackout(img, house, core, m):
     return cv2.resize(hole.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
 
+def relight(img, hole, m, reach=2.8):
+    """How much light the ground beside the blacked-out part gets back: there the black still fades out, and leaves a dark rim.
+    Compared with the ground a little further out, step by step; 1 = as painted."""
+    f = min(1, 12 / m)
+    small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA).astype(np.float32)
+    m *= f
+    size = small.shape[1::-1]
+    d = cv2.distanceTransform(1 - cv2.resize(hole, size, interpolation=cv2.INTER_NEAREST), cv2.DIST_L2, 5) / m
+    way = cv2.GaussianBlur(d, (0, 0), .5 * m)
+    out = (d > 0).astype(np.float32)
+    tone = cv2.GaussianBlur(small * out[..., None], (0, 0), .3 * m) / np.maximum(cv2.GaussianBlur(out, (0, 0), .3 * m), .02)[..., None]
+    gy, gx = np.gradient(way)
+    n = np.hypot(gx, gy) + 1e-6
+    y, x = np.mgrid[0:size[1], 0:size[0]].astype(np.float32)
+    there = np.median([cv2.remap(tone, x + gx / n * r * m, y + gy / n * r * m, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) for r in (1.5, 2, 2.5)], axis=0)
+    here, there = np.maximum(tone, 3), np.maximum(there, 3)
+    a, b = here.mean(-1, keepdims=True), there.mean(-1, keepdims=True)
+    gain = np.clip(b / a, 1, 2)
+    hue = np.clip((there / b) / (here / a), .7, 1.4) ** np.clip((gain - 1) / .3, 0, 1)      # what the black tinted takes the colour from there too
+    gain = 1 + (cv2.GaussianBlur((gain * hue).astype(np.float32), (0, 0), .25 * m) - 1) * np.clip((reach - d) / 1.6, 0, 1)[..., None]
+    return cv2.resize(gain, img.shape[1::-1], interpolation=cv2.INTER_LINEAR)
+
+
 def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=(), clone=(), shots=(), lens=(0.5, 1.7)):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
@@ -253,6 +276,8 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
         a = a * (1 - cv2.dilate(on(mk['swept'] | mk['through']), ring(0.12)))
     core = cv2.erode(house, ring(1.5))
     hole = blackout(img.clip(0, 255).astype(np.uint8), house, core, m_px) if core.any() else house
+    if core.any() and np.median(img[core > 0].max(-1)) <= 55:
+        img = img * relight(img.clip(0, 255).astype(np.uint8), hole, m_px)
     img = img * (1 - a[..., None]) + pic[..., :3] * a[..., None]
     need = ((((hole > 0) & (a < 0.85)) | (house > 0) | (paint > 0)) & (keep < 1)) | (blank > 0)
     known = (1 - need.astype(np.uint8)) & (1 - stands)
