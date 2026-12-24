@@ -3,54 +3,135 @@
 {"points": [[x, y, height], ...], "rest": height} gives the ground's height in metres above 1F's floor where
 the art tells it (steps, doors, ladders), on 1F's pixels. Above 1F's floor it is held back along 1F's edge;
 "covers" are outlines of paving that runs on over rooms of 1F, a storey up. A smooth surface runs through the points and settles
-at "rest" towards the picture's edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
+at "rest" towards the picture's edge. With "lands" too, [[outline, height], ...], the ground is level inside each
+outline (null: as the points tell) and falls or climbs over bare rock between them, out to the end of the far picture. "decks", [[outline, hole, ...], ...], are
+paved level with 1F and end in a wall down to the land, or are "deck_thick" metres thick with the land running on below, in the colours of "below": [box of clean sloping ground, box of the lowest]; "hang" are outlines whose things belong to a deck though they stick out over
+its edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
 """
+import cv2
 import numpy as np
-from shapely import STRtree, delaunay_triangles
+from shapely import STRtree, delaunay_triangles, prepare
 from shapely.geometry import MultiPoint, Point, Polygon, box
 from shapely.ops import unary_union
+from shapely.prepared import prep
 
 SLAB, DOOR_TOP = 0.35, 2.4            # as in viewer.html
-GROWS = ('pine', 'tree', 'palm', 'bush', 'rock')
+GROWS = ('pine', 'tree', 'bare', 'palm', 'bush', 'rock')
+
+
+def spread(P, rest, rect, gx, gy):
+    """The smooth surface through the points, at the places gx, gy."""
+    spline = lambda r2: 0.5 * r2 * np.log(np.maximum(r2, 1e-9))
+    K = spline(((P[:, None, :2] - P[None, :, :2]) ** 2).sum(-1))
+    A = np.block([[K, np.ones((len(P), 1)), P[:, :2]], [np.ones((1, len(P))), np.zeros((1, 3))], [P[:, :2].T, np.zeros((2, 3))]])
+    w = np.linalg.solve(A, np.r_[P[:, 2], 0, 0, 0])
+    z = sum(w[i] * spline((gx - x) ** 2 + (gy - y) ** 2) for i, (x, y, _) in enumerate(P))
+    z = np.clip(z + w[-3] + w[-2] * gx + w[-1] * gy, P[:, 2].min(), P[:, 2].max())
+    # away from the points, and at the picture's edge, settle
+    lo, hi = P[:, :2].min(0), P[:, :2].max(0)
+    out = np.hypot(np.maximum(np.maximum(lo[0] - gx, gx - hi[0]), 0), np.maximum(np.maximum(lo[1] - gy, gy - hi[1]), 0))
+    rim = np.minimum(np.minimum(gx - rect[0], rect[0] + rect[2] - gx), np.minimum(gy - rect[1], rect[1] + rect[3] - gy))
+    t = np.minimum(np.clip(1 - out / 15, 0, 1), np.clip(rim / 8, 0, 1))
+    return rest + (z - rest) * t * t * (3 - 2 * t)
+
+
+def lay(lands, smooth, rect, step=1.0, rock=1.0):
+    """Heights on a grid over rect: each land level, what lies between them stretched like a skin and roughened where it is steep.
+    Later lands lie on top of earlier ones. A land without a height (null) keeps the smooth
+    surface, one called "free" is bare rock up or down to what lies on or beside it. A third value makes the
+    ground roll, so many metres up and down."""
+    nx, ny = int(round(rect[2] / step)), int(round(rect[3] / step))
+    z = None
+    for n in (8, 4, 2, 1):                                  # from coarse to fine
+        w, h = nx // n + 1, ny // n + 1
+        to = lambda x, y: ((x - rect[0]) / rect[2] * (w - 1), (y - rect[1]) / rect[3] * (h - 1))
+        held, at = np.zeros((h, w), np.uint8), np.zeros((h, w))
+        for ring, height, *_ in lands:
+            m = np.zeros((h, w), np.uint8)
+            cv2.fillPoly(m, [np.int32(np.round([[16 * v for v in to(*q)] for q in ring]))], 1, shift=4)
+            if height == 'free':
+                held[m > 0] = 0
+                continue
+            held |= m
+            if height is None:
+                gx, gy = np.meshgrid(rect[0] + np.arange(w) * rect[2] / (w - 1), rect[1] + np.arange(h) * rect[3] / (h - 1))
+                height = smooth(gx, gy)[m > 0]
+            at[m > 0] = height
+        z = np.full((h, w), float(at[held > 0].mean())) if z is None else cv2.resize(z, (w, h), interpolation=cv2.INTER_LINEAR)
+        for _ in range(1500 if n == 8 else 400):
+            q = np.pad(z, 1, mode='edge')
+            z = np.where(held, at, (q[:-2, 1:-1] + q[2:, 1:-1] + q[1:-1, :-2] + q[1:-1, 2:]) / 4)
+    steep = np.clip(np.hypot(*np.gradient(z)) / step - 0.25, 0, 1) * (held == 0)
+    rng = np.random.default_rng(7)
+    rolls = np.zeros(z.shape, np.uint8)
+    for ring, _, *bumps in lands:                           # rolling ground: a third value says how high
+        cv2.fillPoly(rolls, [np.int32(np.round([[16 * v for v in to(*q)] for q in ring]))], int(20 * bumps[0]) if bumps else 0, shift=4)
+    soft = lambda s: (lambda b: b / (np.abs(b).max() + 1e-9))(cv2.GaussianBlur(rng.standard_normal(z.shape), (0, 0), s))
+    z = z + cv2.GaussianBlur(rolls / 20.0, (0, 0), 2.5) * (soft(5 / step) + 0.45 * soft(2.2 / step))
+    rough = sum(k * cv2.GaussianBlur(rng.standard_normal(z.shape), (0, 0), s) * s * 3.5 for s, k in ((0.7, 0.35), (1.8, 0.7)))
+    return z + rough * steep * rock
+
+
+def sample(z, rect, gx, gy):
+    """The grid z over rect at the places gx, gy."""
+    u = np.clip((gx - rect[0]) / rect[2], 0, 1) * (z.shape[1] - 1)
+    v = np.clip((gy - rect[1]) / rect[3], 0, 1) * (z.shape[0] - 1)
+    return cv2.remap(np.float32(z), np.float32(u), np.float32(v), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
 class Hills:
-    def __init__(self, points, rest, rect, step=1.0):
+    decks = level = eye = None
+
+    def __init__(self, points, rest, rect, step=1.0, lands=None, far=None, rock=1.0):
         P = np.asarray(points, float)
-        self.rect, self.rest = rect, rest
+        self.rect, self.rest, self.far = rect, rest, None
         self.nx, self.ny = int(np.ceil(rect[2] / step)), int(np.ceil(rect[3] / step))
         self.dx, self.dy = rect[2] / self.nx, rect[3] / self.ny
+        if lands:
+            z, wide = lay(lands, lambda gx, gy: spread(P, rest, rect, gx, gy), far, step, rock), 2 * step
+            grid = lambda r, nx, ny: np.meshgrid(r[0] + np.arange(nx + 1) * r[2] / nx, r[1] + np.arange(ny + 1) * r[3] / ny)
+            self.z = np.round(sample(z, far, *grid(rect, self.nx, self.ny)), 2)
+            nx, ny = int(np.ceil(far[2] / wide)), int(np.ceil(far[3] / wide))
+            gx, gy = grid(far, nx, ny)
+            within = lambda e: (gx > rect[0] + e) & (gx < rect[0] + rect[2] - e) & (gy > rect[1] + e) & (gy < rect[1] + rect[3] - e)
+            fz = sample(z, far, gx, gy) - 0.6 * within(0.1)       # tucked under the near ground where they meet
+            q = within(0)
+            full = ~(q[:-1, :-1] & q[1:, :-1] & q[:-1, 1:] & q[1:, 1:])
+            self.far = dict(nx=nx, ny=ny, z=[int(v) for v in np.round(fz * 100).ravel()], full=''.join('01'[int(v)] for v in full.ravel()), cut=[])
+            return
         gx, gy = np.meshgrid(rect[0] + np.arange(self.nx + 1) * self.dx, rect[1] + np.arange(self.ny + 1) * self.dy)
-        spline = lambda r2: 0.5 * r2 * np.log(np.maximum(r2, 1e-9))
-        K = spline(((P[:, None, :2] - P[None, :, :2]) ** 2).sum(-1))
-        A = np.block([[K, np.ones((len(P), 1)), P[:, :2]], [np.ones((1, len(P))), np.zeros((1, 3))], [P[:, :2].T, np.zeros((2, 3))]])
-        w = np.linalg.solve(A, np.r_[P[:, 2], 0, 0, 0])
-        z = sum(w[i] * spline((gx - x) ** 2 + (gy - y) ** 2) for i, (x, y, _) in enumerate(P))
-        z = np.clip(z + w[-3] + w[-2] * gx + w[-1] * gy, P[:, 2].min(), P[:, 2].max())
-        # away from the points, and at the picture's edge, settle
-        lo, hi = P[:, :2].min(0), P[:, :2].max(0)
-        out = np.hypot(np.maximum(np.maximum(lo[0] - gx, gx - hi[0]), 0), np.maximum(np.maximum(lo[1] - gy, gy - hi[1]), 0))
-        rim = np.minimum(np.minimum(gx - rect[0], rect[0] + rect[2] - gx), np.minimum(gy - rect[1], rect[1] + rect[3] - gy))
-        t = np.minimum(np.clip(1 - out / 15, 0, 1), np.clip(rim / 8, 0, 1))
-        t = t * t * (3 - 2 * t)
-        self.z = np.round(rest + (z - rest) * t, 2)
+        self.z = np.round(spread(P, rest, rect, gx, gy), 2)
 
-    def at(self, x, y):
+    def stand(self, x, y):
+        """Where a thing drawn at x, y has its foot."""
+        q = (x, y)
+        for _ in range(6):
+            t = 1 - self.at(*q) / self.eye[2]
+            q = [e + (v - e) * t for v, e in zip((x, y), self.eye)]
+        return q
+
+    def at(self, x, y, bare=False):
+        if not bare and self.level is not None and self.level.contains(Point(x, y)):
+            return 0.0
         u = np.clip((x - self.rect[0]) / self.dx, 0, self.nx - 1e-6)
         v = np.clip((y - self.rect[1]) / self.dy, 0, self.ny - 1e-6)
         i, j = int(u), int(v)
         u, v, z = u - i, v - j, self.z
         return float((z[j, i] * (1 - u) + z[j, i + 1] * u) * (1 - v) + (z[j + 1, i] * (1 - u) + z[j + 1, i + 1] * u) * v)
 
-    def cells(self, footprint):
+    def cells(self, footprint, floor=None):
         """'1' for each whole cell outside the footprint, row by row, and the cut ones as polygons."""
         full, cut = [], []
         near = footprint.buffer(0)
+        under = prep(self.decks.buffer(-0.3)) if self.decks is not None else None
         for j in range(self.ny):
             for i in range(self.nx):
                 x, y = self.rect[0] + i * self.dx, self.rect[1] + j * self.dy
                 c = box(x, y, x + self.dx, y + self.dy)
-                if not near.intersects(c):
+                if under and self.z[j:j + 2, i:i + 2].max() > -1.6 and under.contains(c):
+                    full.append('0')
+                    continue
+                if not near.intersects(c) or floor is not None and self.z[j:j + 2, i:i + 2].max() < floor:
                     full.append('1')
                     continue
                 full.append('0')
@@ -99,6 +180,26 @@ def base_walls(hills, rings, storey, doors, soft, above, parts=()):
                     run = ((kind, held), [*a, *b, za, zb, held])
                     out.append(run[1])
     return [[round(float(v), 3) for v in s] for s in out]
+
+
+def deck_walls(hills, house, thick=99):
+    """The walls that decks end in, [x1, y1, x2, y2, bottom1, bottom2, 3, top1, top2]; a deck on pillars is only so thick."""
+    out = []
+    for g in getattr(hills.decks, 'geoms', [hills.decks]):
+        for ring, turn in ((g.exterior, 1), *((r, -1) for r in g.interiors)):
+            P = np.asarray(ring.coords[:-1], float)[::1 if ring.is_ccw == (turn > 0) else -1]     # outdoors on the right hand
+            for p, q in zip(P, np.roll(P, -1, 0)):
+                d = q - p
+                ln = np.hypot(*d)
+                if ln < 1e-3 or house.contains(Point((p + q) / 2)):
+                    continue
+                nv, m = np.array([d[1], -d[0]]) / ln, max(1, int(np.ceil(ln / 1.5)))
+                for k in range(m):
+                    a, b = p + d * k / m, p + d * (k + 1) / m
+                    za, zb = (max(min(hills.at(*(v + nv * o), bare=True) for o in (0.05, 0.8)) - 0.3, -thick) for v in (a, b))
+                    if min(za, zb) < -0.45:
+                        out.append([round(float(v), 3) for v in (*a, *b, min(za, -0.05), min(zb, -0.05), 3, 0, 0)])
+    return out
 
 
 def rims(hills, rings):
@@ -163,6 +264,9 @@ def settle(street, hills):
         u, v = np.array([np.cos(a), np.sin(a)]) * i[3] / 2, np.array([-np.sin(a), np.cos(a)]) * i[4] / 2
         c = np.array(i[1:3])
         return Polygon([c + u + v, c - u + v, c - u - v, c + u - v]).buffer(0.02)
+    for i in items:                                          # on low land seen from above: where it stands, not where it is drawn
+        if i[0] in GROWS and hills.eye:
+            i[1:3] = [round(v, 3) for v in hills.stand(*i[1:3])]
     feet = [foot(i) for i in items]
     group = list(range(len(items)))
     def root(i):
@@ -208,16 +312,39 @@ def settle(street, hills):
 
 def apply(model, spec, to_m):
     """Add the hills to a built model."""
-    points = [[*to_m(x, y), h] for x, y, h in spec['points']]
+    points = [[*to_m(x, y), h] for x, y, h in spec.get('points', [])]
+    lands = [[[to_m(*q) for q in ring], h, *more] for ring, h, *more in spec.get('lands', [])]
     ground, first = model['ground'], next(f for f in model['floors'] if f['n'] == 1)
-    hills = Hills(points, spec.get('rest', 0), ground['rect'])
+    eye = ground.get('camera') if lands else None
+    if eye:                                                  # outlines are given as drawn: what lies lower is drawn nearer to the camera's foot
+        lands = [[[[e + (v - e) * (1 - (h if isinstance(h, (int, float)) else 0) / eye[2]) for v, e in zip(q, eye)] for q in ring], h, *more] for ring, h, *more in lands]
+    hills = Hills(points, spec.get('rest', 0), ground['rect'], lands=lands, far=ground['far']['rect'], rock=spec.get('rock', 1.0))
+    hills.eye = eye
     rings, parts = first.get('outer') or [p[0] for p in first['slab']], first.get('parts', [])
-    pits = [[to_m(*q) for q in r] for r in spec.get('open', [])]
-    full, cut = hills.cells(unary_union([Polygon(r).buffer(0) for r in rings + pits]))
+    pits = [[to_m(*q) for q in r] for r in spec.get('open', [])] + (ground.pop('open', []) if 'decks' in spec else [])
+    whole = Polygon()
+    if 'decks' in spec:
+        house = unary_union([Polygon(r).buffer(0.02) for r in rings + pits])
+        whole = unary_union([Polygon([to_m(*q) for q in d[0]], [[to_m(*q) for q in h] for h in d[1:]]).buffer(0) for d in spec['decks']])
+        hills.decks = whole
+        paved = whole.difference(house)
+    if 'decks' in spec or 'hang' in spec:                    # there, heights count from 1F's level
+        hills.level = unary_union([*(Polygon(g.exterior) for g in getattr(whole, 'geoms', [whole]) if not g.is_empty), *(Polygon([to_m(*q) for q in r]).buffer(0) for r in spec.get('hang', []))]).buffer(0.15)
+        prepare(hills.level)
+    full, cut = hills.cells(unary_union([Polygon(r).buffer(0) for r in rings + pits]), -model['storey'] - 0.6 if 'decks' in spec else None)
     below = next((f for f in model['floors'] if f['n'] == 0), {})
     ground['hills'] = dict(nx=hills.nx, ny=hills.ny, rest=hills.rest, z=[int(v) for v in np.round(hills.z * 100).ravel()], full=full, cut=cut,
                            base=base_walls(hills, rings, model['storey'], below.get('doors', []), below.get('soft', []),
                                            [p for f in (first, *parts) for k in ('walls', 'soft', 'windows', 'doors') for p in f[k]], parts))
+    if hills.far:
+        ground['hills']['far'] = hills.far
+    if hills.decks is not None:
+        ground['hills']['base'] += deck_walls(hills, unary_union([Polygon(r).buffer(0.3) for r in rings + pits]), spec.get('deck_thick', 99))
+        if 'below' in spec:
+            ground['hills']['below'] = [[*to_m(b[0], b[3]), *to_m(b[2], b[1])] for b in spec['below']]
+        ground['hills']['over'] = [[[[round(x, 2), round(y, 2)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *p.interiors)] for p in getattr(whole, 'geoms', [whole])]
+        ground['hills']['decks'] = [[[[round(x, 3), round(y, 3)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *p.interiors)]
+                                    for p in getattr(paved, 'geoms', [paved]) if p.geom_type == 'Polygon' and p.area > 0.01]
     rim = rims(hills, rings)
     if rim:
         ground['hills']['base'] += rim
