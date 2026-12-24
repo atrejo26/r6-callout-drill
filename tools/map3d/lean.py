@@ -405,13 +405,42 @@ def shape(size, box, round_, K=1):
     return m
 
 
-def flatten(a, mk, pairs, K=1, lean=None):
-    """The floor's picture as seen straight from above: see the top of this file."""
+def covers(extra, K=1):
+    """Outlines, in picture pixels, of the big things that hang over a floor: beams, plates and the crowns of palms;
+    and of those that stand on it as high as they hang."""
+    out, high = [], []
+    for it in extra.get('items', []):
+        box = [*it[1:5], (it[5] if len(it) > 5 else 0) or 0]
+        if off(it) and max(box[2:4]) > 34 and min(box[2:4]) > 14:
+            out.append(cv2.ellipse2Poly((round(it[1] * K), round(it[2] * K)), (round(it[3] * K * .56),) * 2, 0, 0, 360, 15) if it[0] == 'palm' else
+                       np.round(corners([*box[:2], box[2] + 10, box[3] + 10, box[4]]) * K).astype(np.int32))
+    for q in extra.get('paths', []):
+        if q[0] == 'platform' and len(q) > 5 and q[4] and (q[5] or 0) >= 1.9:
+            out.append(np.round(np.array(q[2], float) * K).astype(np.int32))
+    for it in extra.get('items', []):
+        if len(it) > 6 and (it[6] or 0) >= 2.5 and not off(it):
+            high.append(np.round(corners([*it[1:5], it[5] or 0]) * K).astype(np.int32))
+    return out, high
+
+
+def flatten(a, mk, pairs, K=1, lean=None, deck=None, over=((), ())):
+    """The floor's picture as seen straight from above: see the top of this file. deck: a box of clean floor that holds whole
+    tiles, laid under the things whose outlines are in over (covers())."""
     art, size = a.copy(), mk['slab'].shape
     a = lean.move(a, K) if lean else a
+    if deck:
+        m = np.zeros(a.shape[:2], np.uint8)
+        for q in over[0]:
+            cv2.fillPoly(m, [q], 1)
+        m = cv2.dilate(m, np.ones((8 * K + 1,) * 2, np.uint8)) & (a[..., 3] > 8)
+        for q in over[1]:
+            cv2.fillPoly(m, [q], 0)
+        fx0, fy0, fx1, fy1 = (v * K for v in deck)
+        y, x = np.nonzero(m)
+        a[y, x, :3] = art[fy0 + (y - fy0) % (fy1 - fy0), fx0 + (x - fx0) % (fx1 - fx0), :3]
     small = lambda box: max(box[2:4]) <= 34 or min(box[2:4]) <= 14
     for box, _, _, round_ in pairs:
-        if round_ is None and small(box):                    # hangs over something: what is below shows its own picture
+        if round_ is None and small(box) and not deck:       # hangs over something: what is below shows its own picture
             x, y, r = box[0] * K, box[1] * K, max(box[2:4]) * K * .62
             x0, y0, x1, y1 = max(int(x - r) - 9, 0), max(int(y - r) - 9, 0), int(x + r) + 10, int(y + r) + 10
             m = np.zeros(art[y0:y1, x0:x1].shape[:2], np.uint8)
@@ -439,11 +468,11 @@ def flatten(a, mk, pairs, K=1, lean=None):
     if 'swept' in mk:
         need |= grow(mk['swept'], 17)                       # with the shadow along the wall
     for box, _, _, round_ in pairs:
-        if round_ is None and not small(box):                # a big one: the floor below is laid anew
+        if round_ is None and not small(box) and not deck:   # a big one: the floor below is laid anew
             under = shape(size, [*box[:2], box[2] + 8, box[3] + 8, box[4]], False)
             need |= under & (1 - grow(now, 5))
-    over = lambda box: (need[shape(size, box, False) > 0]).mean() > .02
-    moved = [p for p in pairs if p[3] is None and small(p[0]) or p[3] is not None and np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or p[3] is not None and over(p[1])]
+    lost = lambda box: (need[shape(size, box, False) > 0]).mean() > .02
+    moved = [p for p in pairs if p[3] is None and small(p[0]) or p[3] is not None and np.abs(corners(p[0]) - corners(p[1])).max() > 1.5 or p[3] is not None and lost(p[1])]
     things = np.zeros(size, np.uint8)
     for box, new, top, round_ in pairs:
         if top > .3:
