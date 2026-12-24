@@ -426,12 +426,13 @@ def quilt(img, need, known, block, near, far, cell=14):
     way[y, x], out[y, x] = near, far
     room = cv2.connectedComponents((block == 0).astype(np.uint8), connectivity=4)[1]
     see = ((need > 0) & (block == 0)).astype(np.uint8)
-    done = known.copy()
+    done, used = known.copy(), np.zeros((h, w), np.float32)
     img = np.where(done[..., None] > 0, img, cv2.GaussianBlur(guide, (0, 0), 5))
     dist = cv2.distanceTransform(1 - known, cv2.DIST_L2, 5)
     sizes = (30, 18, 10)                                    # of the piece compared, its cell in the middle
     tone = cv2.blur(img, (cell, cell), anchor=(0, 0), borderType=cv2.BORDER_REPLICATE)       # mean colour of the cell that starts here
-    whole = {b: cv2.erode(np.pad(known, ((0, b), (0, b))), np.ones((b, b), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)[:h, :w] for b in sizes}
+    calm = cv2.erode(known, np.ones((7, 7), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)       # not from right beside a wall: its shadow line would come along
+    whole = {b: cv2.erode(np.pad(k, ((0, b), (0, b))), np.ones((b, b), np.uint8), anchor=(0, 0), borderType=cv2.BORDER_CONSTANT, borderValue=0)[:h, :w] for b, k in zip(sizes, (calm, calm, known))}
     cells = sorted((dist[i:i + cell, j:j + cell][see[i:i + cell, j:j + cell] > 0].mean(), i, j)
                    for i in range(0, h, cell) for j in range(0, w, cell) if see[i:i + cell, j:j + cell].any())
     for _, i, j in cells:
@@ -458,7 +459,8 @@ def quilt(img, need, known, block, near, far, cell=14):
             lo, hi = np.percentile(seen, (2, 98), 0).astype(np.float32)
             part = img[y0 + m[0]:y1 + m[0] + cell, x0 + m[1]:x1 + m[1] + cell]
             new = cv2.blur((np.maximum(part - hi, 0) + np.maximum(lo - part, 0)).max(-1), (cell, cell), anchor=(0, 0))[:y1 - y0, :x1 - x0]
-            v, u = divmod(int(np.where(fits, cost + 40 * new, 1e18).argmin()), cost.shape[1])     # new: colours not found round the cell
+            worn = cv2.blur(used[y0 + m[0]:y1 + m[0] + cell, x0 + m[1]:x1 + m[1] + cell], (cell, cell), anchor=(0, 0))[:y1 - y0, :x1 - x0]
+            v, u = divmod(int(np.where(fits, cost + 40 * new + 120 * worn, 1e18).argmin()), cost.shape[1])     # colours not found round the cell, places copied before
             fault, v, u = np.sqrt(max(cost[v, u], 0)) + 3 * new[v, u], y0 + v - t, x0 + u - l
             if fault < best - 8:
                 best = fault
@@ -469,6 +471,7 @@ def quilt(img, need, known, block, near, far, cell=14):
                 break
         src = cy + out[cy, cx, 1], cx + out[cy, cx, 0]
         img[cy, cx] = np.where(known[src][:, None] > 0, img[src], guide[cy, cx])
+        used[src] += 1
         done[cy, cx] = 1
     return out
 

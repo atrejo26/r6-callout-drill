@@ -191,6 +191,7 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts, and
   floor there, so an opening that looks torn has usually been read as something else.
 - Floor that a wall, a piece of furniture or a painted archway hides (`refill` in `lean.py`) is laid cell by cell from the edge of
   what is seen, each cell the piece of the same room's floor that goes on best (`quilt`), and then evened out in brightness (`even`).
+  With `MAP3D_CACHE=<folder>` set, floors that did not change since the last build are taken from there.
   It invents nothing, so where a whole corner is hidden (under Lair's dock plant) lay it by hand with `mend`.
 - A wide chandelier only has its bulbs and hub wiped off the floor, so that the rug under it stays whole.
 - Extinguishers and cameras are symbols on the map. One over a void belongs to the floor below and is left out above.
