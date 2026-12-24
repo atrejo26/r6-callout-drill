@@ -110,6 +110,9 @@ height comes from storeys: 3 to 4 m each. In the round view the houses that stan
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
 and trees included, fades into the haze like the ground: things may stand right up to it.
+Two kinds of `paths` are for the far surroundings: `["roofed", 0, outline, eaves height, "#walls", lift, rise]` is a house whose roof wears its
+picture, flat, or with a rise and four corners a ridge from the middle of the first side to the middle of the third; `["woods", 0, outline, height]`
+is a stretch of wood, crowns side by side under the picture.
 
 `street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely
 mistakes in a built model (blocked doorways, items in walls, bare rooms).
