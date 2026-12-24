@@ -137,7 +137,11 @@ let sunk = 0;            // a Basement that lies deeper than a storey
 
 // ---------- renderer / scene ----------
 const host = document.getElementById('view');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch (e) {
+  document.getElementById('loading').textContent = 'The 3D maps need WebGL, which is switched off or missing in this browser.';
+  throw e;
+}
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
@@ -196,9 +200,12 @@ scene.add(sun, sun.target);
 const loader = new THREE.TextureLoader();
 let dirty = 2;                              // frames left to draw; nothing is drawn while the view is still
 const redraw = () => { dirty = 2; };
+// a phone may take the graphics memory back while another app is open: draw everything again once it returns
+const relight = () => { renderer.shadowMap.needsUpdate = true; redraw(); };
+renderer.domElement.addEventListener('webglcontextrestored', relight);
 const seen = new THREE.Matrix4();           // camera of the last drawn frame
 function tex(src, rect, wrap = THREE.ClampToEdgeWrapping) {
-  const t = loader.load(src, redraw);
+  const t = loader.load(src, relight);      // the shadows too: a leaf casts none before its picture is there
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   // ExtrudeGeometry caps get UVs = shape x/y in metres; map them onto rect
@@ -1729,10 +1736,12 @@ for (const f of M.floors) {
   // a floor, and the parts of it that lie lower: these have their own height, walls and picture
   const lay = (f, z, part) => {
   const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
-  const slab = prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]);
+  const plain = m => {          // from below a slab is plain, not the floor's picture mirrored
+    for (const g of m ? m.geometry.groups.filter(g => g.materialIndex === 0) : []) { m.geometry.addGroup(g.start, g.count / 2, 1); g.start += g.count / 2; g.count /= 2; }
+    return m;
+  };
+  const slab = plain(prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]));
   if (slab) {
-    const n = slab.geometry.groups.filter(g => g.materialIndex === 0);          // from below a slab is plain, not the floor's picture mirrored
-    for (const g of n) { slab.geometry.addGroup(g.start, g.count / 2, 1); g.start += g.count / 2; g.count /= 2; }
     slab.castShadow = !isRoof; group.add(slab);
   }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
@@ -1757,7 +1766,7 @@ for (const f of M.floors) {
     for (const m of ledges(f.sides || [], z)) group.add(m);
   }
   if (!isRoof) {
-    add(prism(f.plug || [], z - SLAB, z, PLUG), false);
+    add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE])), false);
     const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
     if (f.out || f.glow) {
       const on = k => f.out?.[k] || [];
@@ -2049,7 +2058,7 @@ const toggle = (btn, key, fn) => {
 };
 toggle('bLabels', 'labels'); toggle('bSites', 'sites'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
 state.shadows = true;
-toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; renderer.shadowMap.needsUpdate = true; redraw(); });
+toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; relight(); });
 
 // ---------- overhead (orbit) camera ----------
 const controls = new OrbitControls(camera, renderer.domElement);
