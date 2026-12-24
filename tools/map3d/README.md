@@ -107,6 +107,9 @@ Without a colour its hidden sides borrow the picture of a side that is seen well
 not show twice). A lifted `house` (or `hip` with the camera as its last entry) on another's roof is a cornice, a ventilator or a hoarding. The camera's
 height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away.
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
+`street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
+finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
+and trees included, fades into the haze like the ground: things may stand right up to it.
 
 `street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely
 mistakes in a built model (blocked doorways, items in walls, bare rooms).

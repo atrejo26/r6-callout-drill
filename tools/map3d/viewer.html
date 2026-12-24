@@ -154,6 +154,13 @@ const scene = new THREE.Scene();
 const DIM = new THREE.Color(0x1a1d22), haze = new THREE.Color(0x1a1d22);   // behind a single floor; in the distance
 scene.background = haze;
 scene.fog = new THREE.Fog(haze, 180, 420);
+// everything fades into the haze over the last metres before the edge of the painted world: x0, y0, x1, y1
+const rim = new Float32Array(4), RIM = 16;
+for (const k in THREE.ShaderLib) THREE.ShaderLib[k].uniforms.rim = { value: rim };
+Object.entries({
+  fog_pars_vertex: 'varying vec3 vRim;', fog_vertex: 'vRim = cameraPosition + transpose(mat3(viewMatrix)) * mvPosition.xyz;', fog_pars_fragment: 'varying vec3 vRim; uniform float rim[4];',
+  fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / ${RIM.toFixed(1)}; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y)));`,
+}).forEach(([k, v]) => { THREE.ShaderChunk[k] += `\n#ifdef USE_FOG\n${v}\n#endif\n`; });
 // sky: a dome that follows the camera, from the haze at the horizon up to the colour overhead
 const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
@@ -1139,7 +1146,9 @@ function fadeHouses(dt) {
   const a = camera.position, t = controls.target;
   houses.forEach((o, i) => {
     let to = 1;
-    if (!free.on) for (const [dx, dz] of [[0, 0], [12, 0], [-12, 0], [0, 12], [0, -12]]) {
+    if (!free.on) for (const [ax, az] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const by = Math.min(12, o.hi * 0.5), dx = ax * by, dz = az * by;
+      if (a.y > o.hi && encloses(o.ring, t.x + dx, -t.z - dz)) continue;      // it is what is being looked at
       // does the line of sight pass through it?
       let u = 0, v = 1; const clip = (p, d) => { if (Math.abs(d) < 1e-9) { if (p > 0) u = 2; return; } const k = -p / d; if (d > 0) v = Math.min(v, k); else u = Math.max(u, k); };    // p + d k <= 0 inside
       const D = [t.x + dx - a.x, t.y - a.y, t.z + dz - a.z], n = o.ring.length;
@@ -1493,7 +1502,7 @@ if (M.ground) {
   const hl = M.ground.hills;
   const seen = hl?.far && M.ground.camera, g = hl ? hillside(hl, r, seen) : new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes, ...M.ground.open || []]]));
   ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex(M.ground.texture, r), roughness: 1 }));
-  if (M.ground.far) melt(ground.material, r, M.ground.far.rect);
+  land(ground.material);
   if (!hl) ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.04;
   ground.receiveShadow = true;
@@ -1503,7 +1512,7 @@ if (M.ground) {
   if (M.ground.far) {                       // the rest of the world, coarser, melting into the haze
     const q = M.ground.far.rect, e = 0.4, box = (r, i) => [[r[0] + i, r[1] + i], [r[0] + r[2] - i, r[1] + i], [r[0] + r[2] - i, r[1] + r[3] - i], [r[0] + i, r[1] + r[3] - i]];
     const m = new THREE.MeshStandardMaterial({ map: tex(M.ground.far.texture, q, THREE.MirroredRepeatWrapping), roughness: 1 });
-    melt(m, q, q);
+    land(m);
     aloft = new THREE.MeshStandardMaterial({ map: m.map, roughness: 1 }); clean = M.ground.cleaned || []; eye = M.ground.camera; near = M.ground.rect;
     far = new THREE.Mesh(hl?.far ? hillside(hl.far, q, seen) : new THREE.ShapeGeometry(shapes([[box(q, 0), box(r, e)]])), m);
     if (!hl?.far) far.rotation.x = -Math.PI / 2;
@@ -1511,8 +1520,8 @@ if (M.ground) {
     scene.add(far);
   }
   // ground that a leaning house covers in the picture: a piece from beside it
-  for (const [m, y] of [[ground.material, -0.036], [aloft, -0.085]]) {
-    const list = (M.ground.patches || []).filter(([r, [dx, dy]]) => (m === aloft) !== (!!near && r.every(([x, y]) => x + dx > near[0] && x + dx < near[0] + near[2] && y + dy > near[1] && y + dy < near[1] + near[3])))
+  for (const [m, y] of [[ground.material, -0.036], [far?.material, -0.085]]) {
+    const list = (M.ground.patches || []).filter(([r, [dx, dy]]) => (m !== ground.material) !== (!!near && r.every(([x, y]) => x + dx > near[0] && x + dx < near[0] + near[2] && y + dy > near[1] && y + dy < near[1] + near[3])))
       .map(([r, [dx, dy]]) => { const g = new THREE.ShapeGeometry(shapes([[r]])), t = g.attributes.uv; for (let i = 0; i < t.count; i++) t.setXY(i, t.getX(i) + dx, t.getY(i) + dy); return g; });
     if (list.length && m) { const o = new THREE.Mesh(mergeGeometries(list), m); o.rotation.x = -Math.PI / 2; o.position.y = y; o.receiveShadow = true; scene.add(o); patches.push(o); }
   }
@@ -1626,16 +1635,12 @@ function baseWalls(list, side) {
   return m;
 }
 
-// ground picture on rect r: fades into the haze over the last metres before the edge of the world, q
-function melt(m, r, q, steep = !!(M.ground.hills || M.ground.caves)) {
-  const n = v => v.toFixed(4);
+// the ground's own material
+function land(m, steep = !!(M.ground.hills || M.ground.caves)) {
   m.onBeforeCompile = sh => {
     // land deep below the house shows the shadows of its picture only: the sun's own would lie beside them
     sh.vertexShader = 'varying vec3 vLand, vUp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLand = (modelMatrix * vec4(position, 1.0)).xyz; vUp = mat3(modelMatrix) * objectNormal;');
-    sh.fragmentShader = 'varying vec3 vLand, vUp;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('receiveShadow )', 'receiveShadow && vLand.y > -4.5 )')).replace('#include <fog_fragment>', `#include <fog_fragment>
-      vec2 at = vMapUv * vec2(${n(r[2])}, ${n(r[3])}) + vec2(${n(r[0] - q[0])}, ${n(r[1] - q[1])});
-      vec2 rim = min(at, vec2(${n(q[2])}, ${n(q[3])}) - at) / 22.0;
-      gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(rim.x, rim.y)));`);
+    sh.fragmentShader = 'varying vec3 vLand, vUp;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('receiveShadow )', 'receiveShadow && vLand.y > -4.5 )'));
     // the picture was taken from above and has little to say about a rock face: it gets the grain of rock
     if (steep) {
       sh.uniforms.rockMap = { value: ROCK() };
@@ -1647,7 +1652,7 @@ function melt(m, r, q, steep = !!(M.ground.hills || M.ground.caves)) {
         diffuseColor.rgb = face.y < -0.9 ? mix(diffuseColor.rgb, vec3(0.13, 0.115, 0.09), 0.7) * 5.5 : diffuseColor.rgb * mix(1.0, 0.55 + 3.4 * (g - 0.45), sheer);   // ground under a deck: lit from around only`);
     }
   };
-  m.customProgramCacheKey = () => [...r, ...q, steep].join();
+  m.customProgramCacheKey = () => 'land' + steep;
 }
 function buildSpawns() {
   for (const [name, letter, x, y, z = 0] of M.spawns || []) {
@@ -1974,6 +1979,7 @@ function show(model) {
   sun.position.set(cx, 0, cz).addScaledVector(to, 120); sun.target.position.set(cx, 0, cz);
   air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = L.ambient[2];
   haze.set(L.horizon);
+  const q = M.ground?.far?.rect; rim.set(q ? [q[0], q[1], q[0] + q[2], q[1] + q[3]] : [-1e4, -1e4, 1e4, 1e4]);
   const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
   const u = dome.material.uniforms; u.low.value = screen(L.horizon); u.high.value = screen(L.sky); u.glow.value = screen(L.sun[0]).multiplyScalar(L.glow ?? 0.5); u.to.value = to;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });

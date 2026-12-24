@@ -137,7 +137,7 @@ def blackout(img, house, core, m):
     return cv2.resize(hole.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
 
 
-def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=()):
+def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=(), clone=()):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
     the ground around it. Returns the picture and its box in drawing units, and the whole art,
@@ -145,7 +145,8 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     over a 1F room); blank = painted things to fill in with the ground around them. trees: items whose
     painted crowns are taken off the ground; the fourth result is one sheet of those crowns and, for
     each tree, its part of it. cars: [x, y, width, length, degrees, light bar] of the vehicles: the ground
-    just around them is cleaned of their painted edges and of the flares of police lights."""
+    just around them is cleaned of their painted edges and of the flares of police lights. clone: [outline,
+    [dx, dy]]: what is painted there gives way to the ground dx, dy away."""
     img = np.asarray(Image.open(art)).astype(np.float32)
     s = img.shape[1] / rect[2]                                       # picture pixels per drawing unit
     # the art darkens towards its edges, as seen through a lens: lift that, gently
@@ -160,6 +161,16 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     aim = np.percentile(level, 85)
     lift = np.clip((aim / np.maximum(level, 1)) ** 0.5, 1, 1.7)
     img = img * cv2.resize(lift, img.shape[1::-1], interpolation=cv2.INTER_LINEAR)[..., None]
+    for ring_, (dx, dy) in clone:
+        f = s * box[2] / mk['slab'].shape[1]
+        q = np.array(ring_ if isinstance(ring_[0], (list, tuple)) else [[ring_[0], ring_[1]], [ring_[2], ring_[1]], [ring_[2], ring_[3]], [ring_[0], ring_[3]]], float)
+        q = q * f + (np.array(box[:2]) - rect[:2]) * s
+        e = max(2, int(0.12 / M * f))
+        (u, v), (u1, v1) = np.maximum(q.min(0).astype(int) - 3 * e, 0), np.minimum(q.max(0).astype(int) + 3 * e, img.shape[1::-1])
+        m = np.zeros((v1 - v, u1 - u), np.float32)
+        cv2.fillPoly(m, [np.int32(np.round(q - [u, v]))], 1)
+        m = cv2.GaussianBlur(m, (0, 0), e / 2)[..., None]
+        img[v:v1, u:u1] = img[v:v1, u:u1] * (1 - m) + m * cv2.warpAffine(img, np.float32([[1, 0, u + dx * f], [0, 1, v + dy * f]]), (u1 - u, v1 - v), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
     far = limit(Image.fromarray(img.clip(0, 255).astype(np.uint8)), 2048 if hd else 1600)
     cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
     x0, x1 = max(rect[0], cx - box[2] * 1.15), min(rect[0] + rect[2], cx + box[2] * 1.15)
@@ -1386,7 +1397,7 @@ def main(work, mid, svg=None, hd=False):
     crowned = [(t[0], *(t[9] if len(t) > 9 else t[1:3]), *t[3:5], t[1:3] if len(t) > 9 else None) for t in (around[i] for i in trees)]
     for i in trees:
         del around[i][9:]
-    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, len(t) > 6 and t[6]) for t in around if t[0] in ('car', 'estate', 'pickup', 'van', 'swat')])
+    bg, bg_box, far, (sheet, crowns) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, len(t) > 6 and t[6]) for t in around if t[0] in ('car', 'estate', 'pickup', 'van', 'swat')], extras.get('street', {}).get('clone', []))
     save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
