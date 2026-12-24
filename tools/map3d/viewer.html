@@ -162,6 +162,10 @@ Object.entries({
   fog_fragment: `vec2 toRim = min(vec2(vRim.x - rim[0], -vRim.z - rim[1]), vec2(rim[2] - vRim.x, rim[3] + vRim.z)) / rim[4]; gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(0.0, 1.0, min(toRim.x, toRim.y) - 0.45 * clamp(vRim.y / 8.0, 0.0, 1.0)));`,   // what is tall goes before the ground under it does, or its top would float
 
 }).forEach(([k, v]) => { THREE.ShaderChunk[k] += `\n#ifdef USE_FOG\n${v}\n#endif\n`; });
+// only leaves have an alpha map (LEAVES): it cuts them out and says how light each one is; both sides of a leaf are lit as the crown is there
+THREE.ShaderChunk.alphamap_fragment = '#ifdef USE_ALPHAMAP\n  vec2 leaf = texture2D(alphaMap, vAlphaMapUv).rg; diffuseColor.a *= leaf.g; diffuseColor.rgb *= 0.12 + 1.35 * leaf.r;\n#endif';
+THREE.ShaderChunk.map_fragment = THREE.ShaderChunk.map_fragment.replace('vec4 sampledDiffuseColor = texture2D( map, vMapUv );', '#ifdef USE_ALPHAMAP\n  vec4 sampledDiffuseColor = textureLod(map, vMapUv, 2.5);      // a spray has the mean colour of its place\n#else\n  vec4 sampledDiffuseColor = texture2D( map, vMapUv );\n#endif');
+THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace('#ifdef DOUBLE_SIDED', '#if defined(DOUBLE_SIDED) && !defined(USE_ALPHAMAP)');
 // sky: a dome that follows the camera, from the haze at the horizon up to the colour overhead
 const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, toneMapped: false,
@@ -330,6 +334,42 @@ function canvasTex(w, h, draw, rx, ry) {
   t.repeat.set(1 / rx, 1 / ry);
   return t;
 }
+// leaves: three sprays, below the second of them a patch where they lie close, then a fir's bough, ragged at its lower edge, and a palm's frond, its tip up. Green: there is a leaf, red: how light it is
+const LEAVES = canvasTex(1024, 512, (x, w, h) => {
+  let s = 5; const r = () => (s = s * 16807 % 2147483647) / 2147483647, H = h / 4;
+  const leaf = (X, Y, a, L, v) => {
+    x.save(); x.translate(X, Y); x.rotate(a); x.fillStyle = `rgb(${v | 0},255,0)`; x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(L * 0.45, -L * 0.42, L, 0); x.quadraticCurveTo(L * 0.45, L * 0.42, 0, 0); x.fill();
+    x.fillStyle = `rgb(${v * 0.72 | 0},255,0)`; x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(L * 0.45, L * 0.42, L, 0); x.fill(); x.restore();
+  };
+  x.fillStyle = 'rgb(130,0,0)'; x.fillRect(0, 0, w, h);
+  [[H, H], [3 * H, H], [H, 3 * H], [3 * H, 3 * H]].forEach(([X, Y], q) => {
+    x.save(); x.beginPath(); x.rect(X - H + 1, Y - H + 1, 2 * H - 2, 2 * H - 2); x.clip();
+    if (q === 3) { x.fillStyle = 'rgb(40,255,0)'; x.fillRect(X - H, Y - H, 2 * H, 2 * H); }
+    for (let i = 0, n = q === 3 ? 420 : 120; i < n; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * 92 * (0.8 + 0.2 * Math.sin(a * 3 + q * 2));
+      if (q === 3) leaf(X + (r() * 2.2 - 1.1) * H, Y + (r() * 2.2 - 1.1) * H, a, 22 + r() * 14, 40 + i / n * 45 + r() * 50);
+      else leaf(X + Math.cos(a) * d, Y + Math.sin(a) * d, a + (r() - 0.5) * 1.9, 20 + r() * 15, 85 + i / n * 85 + r() * 75);
+    }
+    x.restore();
+  });
+  x.fillStyle = 'rgb(20,255,0)'; x.fillRect(514, 0, 254, 210); x.lineCap = 'round';
+  for (let i = 0; i < 300; i++) {      // twigs with needles, hanging down, the lower ones first; light on top, dark where the next one covers them
+    const t = 1 - i / 300, X = 514 + r() * 254, Y = t * 440 * (0.72 + 0.28 * r()) - 40, L = 62 + r() * 46, a = (r() - 0.5) * 0.8, v = 70 + r() * 120;
+    x.save(); x.beginPath(); x.rect(514, 0, 254, h); x.clip(); x.translate(X, Y); x.rotate(a);
+    for (const [c, W, o] of [[0.25, 7, 3], [1, 3.4, 0]]) {
+      x.strokeStyle = `rgb(${v * c | 0},255,0)`; x.lineWidth = W; x.beginPath();
+      for (let j = 0; j < 8; j++) for (const e of [-1, 1]) { x.moveTo(0, j / 8 * L + o); x.lineTo(e * (21 - j * 1.8), j / 8 * L + 17 + o); }
+      x.moveTo(0, 0); x.lineTo(0, L + 8); x.stroke();
+    }
+    x.restore();
+  }
+  for (let j = 0; j < 58; j++) for (const e of [-1, 1]) {      // leaflets on both sides of a rib
+    const t = (j + 0.5) / 58, Y = 508 - t * 440, l = 122 * Math.min(1, 0.35 + t * 3.2) * (1 - 0.62 * t ** 2.4) * (0.86 + r() * 0.14), a = 0.62 - 0.36 * t + (r() - 0.5) * 0.1, X = 896 + e * l * Math.cos(a) * 1.02, U = Y - l * Math.sin(a) - 18 * t, v = 95 + r() * 120;
+    x.fillStyle = `rgb(${v | 0},255,0)`; x.beginPath(); x.moveTo(896, Y + 4); x.quadraticCurveTo(896 + e * l * 0.5, Y - l * 0.36 + 3, X, U); x.quadraticCurveTo(896 + e * l * 0.4, Y - l * 0.36 - 4, 896, Y - 4); x.fill();
+  }
+  x.strokeStyle = 'rgb(225,255,0)'; x.lineWidth = 5; x.beginPath(); x.moveTo(896, 511); x.lineTo(896, 40); x.stroke();
+}, 1, 1);
+Object.assign(LEAVES, { colorSpace: THREE.NoColorSpace, channel: 1, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
 // stone facade: 1.2 m x 0.6 m blocks, running bond
 const STONE = canvasTex(256, 256, (x, w, h) => {
   x.fillStyle = '#d9cfbd'; x.fillRect(0, 0, w, h);
@@ -451,6 +491,12 @@ let aloft = null, clean = [], eye = null, near = null;      // eye: where the st
 const encloses = (r, x, y) => { let odd = false; for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd; return odd; };
 const cleaned = (x, y) => aloft && clean.some(r => encloses(r, x, y));
 let leafy = null;                     // tree crowns, with the sheet of their pictures
+const LEAF = mat(0xffffff, { vertexColors: true, roughness: 1, alphaMap: LEAVES, alphaTest: 0.4, side: THREE.DoubleSide });
+// the same picture on leaves. It was painted in the light of the sun, which the scene adds again: most of its tint is taken out
+function leaved(m) {
+  const s = new THREE.Color(({ ...LIGHT, ...M.light }).sun[0]), l = 0.3 * s.r + 0.6 * s.g + 0.1 * s.b, t = new THREE.Color((l / s.r) ** 0.7, (l / s.g) ** 0.7 * 1.06, (l / s.b) ** 0.2);
+  return mat(m.color.clone().multiply(t), { map: m.map, roughness: 1, alphaMap: LEAVES, alphaTest: 0.4, side: THREE.DoubleSide });
+}
 // the walls' own pictures
 function skinMat(skin) {
   const t = tex(skin.texture, [0, 0, 1, 1]);
@@ -489,7 +535,7 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.glass = []; this.fronts = [[], [], [], []]; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.spray = []; this.farSpray = []; this.leafySpray = []; this.softSpray = []; this.glass = []; this.fronts = [[], [], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.size = [it[3], it[4]]; return this; }
@@ -519,10 +565,10 @@ class Kit {
     if (list === this.photo && aloft && (this.lift > 2.2 && cleaned(this.x, this.y) || near && !(this.x > near[0] && this.x < near[0] + near[2] && this.y > near[1] && this.y < near[1] + near[3]))) list = this.aloft;   // further out: the coarse picture
     g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
-    if (list === this.crown && this.pic) {
+    if ((list === this.crown || list === this.spray) && this.pic) {
       const [l, b, w, h] = this.pic, on = v => 0.5 + THREE.MathUtils.clamp(v * near, -0.49, 0.49);
       for (let i = 0; i < p.count; i++) uv.setXY(i, l + w * on((p.getX(i) - this.x) / this.size[0]), b + h * on((-p.getZ(i) - this.y) / this.size[1]));
-      this.leafy.push(g); return;
+      (list === this.spray ? this.leafySpray : this.leafy).push(g); return;
     }
     for (let i = 0; i < p.count; i++) uv.setXY(i, this.x + (p.getX(i) - this.x) * near, this.y + (-p.getZ(i) - this.y) * near);
     list.push(g);
@@ -666,8 +712,44 @@ function tuft(r, x, y, z, mid, flat = 0.75) {
   }
   return g;
 }
+// what is behind the sprays: a tuft under the patch of close leaves, each face with a piece of it
+function close(g) {
+  const p = g.attributes.position, T = new Float32Array(p.count * 2), [A, B, C] = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3();
+  for (let i = 0; i < p.count; i += 3) {
+    A.fromBufferAttribute(p, i); B.fromBufferAttribute(p, i + 1).sub(A); C.fromBufferAttribute(p, i + 2).sub(A);
+    const b = B.length(), x = C.dot(B) / b, y = Math.sqrt(Math.max(0, C.lengthSq() - x * x)), q = Math.min(0.4, 0.44 / Math.max(b, x, y)), u = 0.52 + rnd() * (0.46 - q * Math.max(b, x)), v = 0.02 + rnd() * (0.46 - q * y), S = 1 / 2;      // the other half of the sheet is the bough and the frond
+    T.set([u * S, v, (u + b * q) * S, v, (u + Math.max(0, x) * q) * S, v + y * q], i * 2);
+  }
+  g.setAttribute('uv1', new THREE.BufferAttribute(T, 2)); return g;
+}
+const leafage = (k, g, c, tight) => k.plain || !k.spray ? k.raw(g, foliage(c), k.softSpray) : k.skin(g, beyond(k) && !k.pic ? k.farSpray : k.spray, tight);
+const core = (k, g, c) => leafage(k, close(g), c, 0.8);
+// n sprays of leaves; at() gives each its place and which way it looks. A spray has one colour: the picture's at its place, or a shade of c
+function sprays(k, c, n, at, size) {
+  const P = [], N = [], T = [], o = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const [x, y, z, nx, ny, nz] = at(), L = size * (0.36 + rnd() * 0.24), l = Math.hypot(nx, ny, nz) || 1, U = [nx / l, ny / l, nz / l], q = Math.floor(rnd() * 3), u = q === 1 ? 0.5 : 0, v = q === 2 ? 0 : 0.5;
+    o.set(U[0] + (rnd() - 0.5) * 1.8, U[1] + (rnd() - 0.5) * 1.8, U[2] + (rnd() - 0.5) * 1.8).normalize();
+    t.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).cross(o).normalize(); b.crossVectors(o, t);
+    for (const [e, f] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+      P.push(x + (t.x * e + b.x * f) * L, y + (t.y * e + b.y * f) * L, z + (t.z * e + b.z * f) * L); T.push((u + 0.25 + e * 0.245) / 2, v + 0.25 + f * 0.245);
+      N.push(U[0] + o.x * 0.2, U[1] + o.y * 0.2, U[2] + o.z * 0.2);
+    }
+  }
+  if (!P.length) return;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals(); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
+  if (k.plain || !k.spray) {
+    k.raw(g, c, k.softSpray); const a = g.attributes.color;
+    for (let i = 0; i < a.count; i += 6) { const m = 0.75 + rnd() * 0.6; for (let j = i; j < i + 6; j++) a.setXYZ(j, a.getX(j) * m, a.getY(j) * m, a.getZ(j) * m); }
+    return;
+  }
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(T.length), 2)); k.skin(g, beyond(k) && !k.pic ? k.farSpray : k.spray, 0.9);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i += 6) { const u = (uv.getX(i) + uv.getX(i + 2)) / 2, v = (uv.getY(i) + uv.getY(i + 2)) / 2; for (let j = 0; j < 6; j++) uv.setXY(i + j, u, v); }
+}
+const foliageOn = (k, c, n, at, size = 1) => sprays(k, c, Math.max(10, n / 7), at, 0.46 * size);
 // n single leaves; at() gives each its place and which way it looks. A leaf has one colour: the picture's at its place, or a shade of c
-function foliageOn(k, c, n, at, size = 1) {
+function leavesOn(k, c, n, at, size = 1) {
   const P = [[], [], []], N = [[], [], []], o = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     const [x, y, z, nx, ny, nz] = at(), L = size * (0.06 + rnd() * 0.08), part = k.plain ? i % 3 : 0;
@@ -878,6 +960,13 @@ const BUILD = {
     }
   },
   dome(k, c, w, d, h = Math.min(w, d) / 2) {
+    if (k.wild && k.plain && h > 1.5 * Math.max(w, d)) {      // much taller than wide, outside: a cypress
+      const a = t => Math.sin(Math.PI * Math.min(1, 0.12 + 0.88 * t) ** 0.62) ** 0.75;      // how wide it is at which part of its height
+      const g = new THREE.CylinderGeometry(0.02, 0.5, 1, 9, 7, true).toNonIndexed(), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), t = p.getY(i) + 0.5, r = Math.hypot(x, z) || 1, q = a(t) * 0.36; p.setXYZ(i, x / r * q * w, t * h * 0.95, z / r * q * d); }
+      g.computeVertexNormals(); core(k, g, c.clone().multiplyScalar(0.8));
+      return sprays(k, c, 14 + 30 * h * Math.max(w, d), () => { const t = rnd() ** 1.15, b = rnd() * 6.283, q = a(t) * (0.36 + rnd() * 0.1); return [Math.cos(b) * q * w, 0.1 + t * h * 0.94, Math.sin(b) * q * d, Math.cos(b), 0.35, Math.sin(b)]; }, 0.3 + 0.25 * Math.max(w, d));
+    }
     const g = e => new THREE.SphereGeometry(0.5, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(w + e, h * 2 + e, d + e);
     k.raw(g(0), c); if (!k.plain) k.skin(g(0.015).toNonIndexed(), k.photo, 0.97);
   },
@@ -983,16 +1072,17 @@ const BUILD = {
     k.cyl(bark, 0, 0, 0, 0.09 + R * 0.05, 0.06 + R * 0.03, h - Y, 9);
     if (!k.wild) k.cyl(new THREE.Color(0x6b6459), 0, 0, 0, 0.55, 0.6, 0.45, 18);
     for (let i = 0; i < 4; i++) { const a = i * 1.57 + rnd(), g = new THREE.CylinderGeometry(0.02 + R * 0.01, 0.04 + R * 0.02, R, 6).translate(0, R / 2, 0).rotateZ(-0.8).rotateY(a).translate(0, h - Y * 1.9, 0); k.raw(g, bark, k.soft); }
-    const balls = [], away = beyond(k), n = away ? 13 : 34;       // far out: fewer and larger
+    const balls = [], away = beyond(k), n = away ? 18 : 34;       // far out: fewer and larger
     for (let i = 0; i < n; i++) {
-      const a = i * 2.4 + rnd() * 0.6, u = 1 - 1.75 * (i + 0.5) / n, q = Math.sqrt(1 - u * u) * (0.62 + rnd() * 0.2), r = R * (0.27 + rnd() * 0.15) * (away ? 1.4 : 1);
+      const a = i * 2.4 + rnd() * 0.6, u = 1 - 1.75 * (i + 0.5) / n, q = Math.sqrt(1 - u * u) * (0.62 + rnd() * 0.2), r = R * (0.27 + rnd() * 0.15) * (away ? 1.3 : 1);
       const x = Math.cos(a) * q * w / 2, y = h - Y + u * Y * 0.8, z = Math.sin(a) * q * d / 2;
-      clump(k, tuft(r * 0.94, x, y, z, h - Y * 1.3), c, 0.8); balls.push([x, y, z, r]);
+      if (i % 2) core(k, tuft(r * 0.72, x * 0.84, y - r * 0.05, z * 0.84, h - Y * 1.3), c); balls.push([x, y, z, r]);
     }
-    foliageOn(k, c, away ? 70 * R : Math.min(1700, (k.plain ? 800 : 420) * R), () => {      // leaves all over the clumps, so that the crown has no hard edge
-      const [x, y, z, r] = balls[Math.floor(rnd() * balls.length)], u = rnd() * 1.7 - 0.7, a = rnd() * 6.283, q = Math.sqrt(Math.max(0, 1 - u * u)), t = r * (0.92 + rnd() * 0.3);
-      return [x + Math.cos(a) * q * t, y + u * t * 0.78, z + Math.sin(a) * q * t, Math.cos(a) * q, u + 0.25, Math.sin(a) * q];
-    }, 0.9 + R * 0.35);
+    core(k, tuft(1, 0, 0, 0, 0, 1).scale(w * 0.3, Y * 0.62, d * 0.3).translate(0, h - Y * 1.05, 0), c);
+    sprays(k, c, (away ? 60 : 150) * R, () => {
+      const [x, y, z, r] = balls[Math.floor(rnd() * balls.length)], u = rnd() * 1.7 - 0.7, a = rnd() * 6.283, q = Math.sqrt(Math.max(0, 1 - u * u)), t = r * (0.78 + rnd() * 0.36);
+      return [x + Math.cos(a) * q * t, y + u * t * 0.78, z + Math.sin(a) * q * t, Math.cos(a) * q + x / w, u + 0.3, Math.sin(a) * q + z / d];
+    }, (0.72 + 0.16 * R) * (away ? 1.35 : 1));
   },
   bare(k, c, w, d, h = 4) {   // a tree without leaves: every branch forks into thinner ones
     const bark = new THREE.Color(0x3b372d), UP = new THREE.Vector3(0, 1, 0), grow = (p, dir, l, r, n) => {
@@ -1007,32 +1097,38 @@ const BUILD = {
     grow(new THREE.Vector3(), new THREE.Vector3(0.05, 1, 0.03).normalize(), h * 0.45, 0.035 + w * 0.016, 3);
   },
   pine(k, c, w, d, h = Math.min(7, Math.max(3.6, w * 1.5))) {   // conifer: ragged skirts, narrower to the top
-    const R = Math.max(w, d) / 2, n = 6;
+    const R = Math.max(w, d) / 2, n = 7, m = 11;
     k.cyl(new THREE.Color(0x4a3a2b), 0, 0, 0, 0.08 + R * 0.05, 0.05, h * 0.5, 8);
     for (let i = 0; i < n; i++) {
-      const t = i / n, r = R * (1 - t * 0.86), y = h * (0.14 + t * 0.74), g = new THREE.ConeGeometry(r, h * 0.27, 11, 1, true).toNonIndexed(), p = g.attributes.position;
-      const wob = Array.from({ length: 11 }, () => 0.8 + rnd() * 0.24), at = v => wob[Math.round((Math.atan2(p.getX(v), p.getZ(v)) / 6.2832 + 1) * 11) % 11];
-      for (let v = 0; v < p.count; v++) if (p.getY(v) < 0) { const m = at(v); p.setXYZ(v, p.getX(v) * m, p.getY(v) - (m - 0.9) * h * 0.12, p.getZ(v) * m); }
-      g.computeVertexNormals(); clump(k, g.rotateY(rnd() * 6).translate(0, y + h * 0.13, 0), c);
+      const t = i / n, r = R * (1.06 - t * 0.9), y = h * (0.1 + t * 0.74), H = h * 0.29, P = [], N = [], T = [], turn = rnd() * 6.283, rim = Array.from({ length: m }, (_, q) => [0.8 + (q % 2) * 0.24 + rnd() * 0.14, ((q % 2) * 0.5 + rnd()) * 0.045 * h]);
+      const at = q => { const a = turn + q / m * 6.283, [e, drop] = rim[q % m]; return [Math.cos(a) * r * e, y - drop, Math.sin(a) * r * e]; };
+      for (let q = 0; q < m; q++) {      // each side is a bough: its needles run out at the lower edge
+        const a = at(q), b = at(q + 1), u = 0.506 + rnd() * 0.075, U = u + 0.15, mid = turn + (q + 0.5) / m * 6.283, top = 0.12;
+        const c0 = [Math.cos(turn + q / m * 6.283) * r * top, y + H, Math.sin(turn + q / m * 6.283) * r * top], c1 = [Math.cos(turn + (q + 1) / m * 6.283) * r * top, y + H, Math.sin(turn + (q + 1) / m * 6.283) * r * top];
+        P.push(...a, ...c0, ...b, ...b, ...c0, ...c1); T.push(u, 0.1, u + 0.05, 0.96, U, 0.1, U, 0.1, u + 0.05, 0.96, U - 0.05, 0.96);
+        for (const e of [0, 0.5, 1, 1, 0.5, 0.7]) { const f = mid + (e - 0.5) * 0.5; N.push(Math.cos(f), 0.55, Math.sin(f)); }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals();
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(T.length), 2)); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
+      leafage(k, g, c, 0.92);
     }
   },
-  palm(k, c, w, d, h = 5) {   // leaning trunk, a crown of drooping fronds
-    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, away = beyond(k), n = away ? 9 : 13, R = Math.min(w, d) / 2;
+  palm(k, c, w, d, h = 5) {   // leaning trunk, a full crown of fronds
+    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, away = beyond(k), n = away ? 13 : 22, R = Math.min(w, d) / 2;
     const leaf = k.plain ? c.getHSL({}) : { h: 0.225, s: 0.34, l: 0.283 };
     for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
-    for (let i = 0; i < n; i++) {      // each frond: a drooping rib with a row of leaflets on both sides, yellower to the tip
-      const a = i / n * 6.283 + rnd() * 0.3, r = R * (0.8 + rnd() * 0.2), up = 0.25 + rnd() * 0.4, W = 0.22 + R * 0.13, N = away ? 5 : 11, E = away ? 0.13 : 0.055, tone = rnd() * 0.07;
-      const at = (t, o, dy = 0) => [Math.cos(a) * r * t - Math.sin(a) * o + lean, h + up * Math.sin(t * 2.6) - t * t * R * 0.55 + dy, Math.sin(a) * r * t + Math.cos(a) * o];
-      for (let part = 0; part < 3; part++) {
-        const p = [];
-        for (let j = 0; j < N; j++) if (Math.floor(j * 3 / N) === part) for (const s of [-1, 1]) {
-          const t = (j + 0.4) / N, l = W * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.2)) * (0.85 + rnd() * 0.3);
-          p.push(...at(t - E, 0), ...at(t + E, 0), ...at(Math.min(1.08, t + 0.13), s * l, -l * 0.42));
-        }
-        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals();
-        k.raw(g, k.plain ? new THREE.Color().setHSL(leaf.h - 0.01 - part * 0.01 + tone * 0.2, leaf.s * 1.25, leaf.l * (0.95 + part * 0.3 + tone * 4)) : new THREE.Color().setHSL(leaf.h - part * 0.02 + tone * 0.4, leaf.s + part * 0.05, leaf.l * 0.6 + part * 0.06 + tone), k.soft);
+    const P = [], N = [], T = [], C = [], q = new THREE.Color(), E = away ? 4 : 6;
+    for (let i = 0; i < n; i++) {      // each frond: a strip folded along its rib that rises and droops, the inner ones steeper, yellower to the tip
+      const k1 = (i + 0.5) / n, a = i * 2.4 + rnd() * 0.5, r = R * (0.62 + 0.36 * k1 + rnd() * 0.1), rise = R * (1.0 - 0.62 * k1 + rnd() * 0.12), droop = R * (0.62 + 0.55 * k1 + rnd() * 0.15), W = (0.2 + R * 0.22) * (0.9 + rnd() * 0.2), ca = Math.cos(a), sa = Math.sin(a), tone = rnd() * 0.05, deep = 0.72 + 0.28 * (1 - k1);
+      const at = (t, o) => { const f = r * t * (1 - 0.12 * t * k1); return [ca * f - sa * o * W + lean, h - 0.05 + rise * t - droop * t * t - Math.abs(o) * W * 0.38, sa * f + ca * o * W]; };
+      for (let e = 0; e < E; e++) for (const o of [-1, 0]) for (const [y, z] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
+        const t = (e + z) / E, b = o + y; P.push(...at(t, b)); T.push(0.875 + b * 0.122, 0.004 + t * 0.985);
+        N.push(ca * 0.55 - sa * b * 0.35, 0.9, sa * 0.55 + ca * b * 0.35);
+        q.setHSL(leaf.h - t * 0.035 + tone * 0.4, leaf.s + t * 0.06, (k.plain ? leaf.l * 1.15 : leaf.l) * (0.62 + 0.55 * t) * (0.85 + tone * 4) * (0.8 + deep * 0.25)); C.push(q.r, q.g, q.b);
       }
     }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals(); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
+    k.raw(g, bark, k.softSpray); g.attributes.color.array.set(C);
   },
   rubble(k, c, w, d) {   // tumbled chunks, thickest in the middle
     const n = Math.min(60, Math.max(7, Math.round(w * d * 16)));
@@ -1155,7 +1251,7 @@ const BUILD = {
       const a = (i + rnd() * 0.6) / n * 6.283, q = 0.25 + 0.3 * rnd(), l = h - H - 0.12;
       k.raw(new THREE.CylinderGeometry(0.006, 0.011, l, 5).translate(0, l / 2, 0).rotateZ(-Math.atan(q * w / l)).rotateY(a).translate(0, H, 0), dark, k.soft);
     }
-    foliageOn(k, c, Math.max(110, Math.min(420, w * d * 520)), () => {
+    leavesOn(k, c, Math.max(110, Math.min(420, w * d * 520)), () => {
       const a = rnd() * 6.283, t = Math.pow(rnd(), 0.8), q = Math.sin(0.35 + t * 2.45) * (0.45 + 0.55 * Math.sqrt(rnd()));
       return [Math.cos(a) * q * w / 2, H + 0.05 + (h - H - 0.05) * t, Math.sin(a) * q * d / 2, Math.cos(a), 0.5 + t, Math.sin(a)];
     }, 1.1);
@@ -1193,7 +1289,7 @@ const BUILD = {
 const PROP = worn(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
+const SHARED = new Set([LEAF, LEDGE, WALL_CAP, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
   METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
   for (let i = 0; i < 26; i++) {
@@ -1240,6 +1336,10 @@ function finishKit(k, photoMat) {
   if (photoMat) add(k.crown, photoMat, true);
   add(k.leafy, leafy, true);
   add(k.far, aloft, true);
+  add(k.softSpray, LEAF, true);
+  if (k.spray?.length) add(k.spray, leaved(photoMat), true);
+  if (k.leafySpray.length) add(k.leafySpray, leaved(leafy), true);
+  if (k.farSpray.length) add(k.farSpray, leaved(aloft), true);
   if (photoMat) add(k.photo, photoMat, false);
   add(k.aloft, aloft, false);
   k.fronts.forEach((l, i) => { const o = l.length && add(l, fading(i === 2 ? { vertexColors: true } : { map: [photoMat, aloft, , leafy][i].map }), false); if (o) o.receiveShadow = i === 2; });
@@ -1378,7 +1478,7 @@ function coil(k, p) {
 }
 function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where trees grow from the ground
   const k = new Kit(z, wild);
-  if (!photoMat) k.crown = k.soft;
+  if (!photoMat) { k.crown = k.soft; k.spray = null; }
   for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'bars')) for (let i = 1; i < p.pts.length; i++) {

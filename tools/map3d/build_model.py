@@ -1530,7 +1530,7 @@ def main(work, mid, svg=None, hd=False):
             for i, at in zip(trees, crowns):
                 if at:
                     it = model['street']['items'][i]
-                    it += [None, 0, None][len(it) - 8:] + [at]
+                    it += [None, None, 0, None][len(it) - 7:] + [at]      # an item without a height of its own is one shorter
             for i, at, (lo, hi) in zip(kept, crowns[len(trees):], frames):
                 model['street']['items'][i][11] += [*at, *(round(v, 3) for v in (lo[0] * M, (H - hi[1]) * M, (hi[0] - lo[0]) * M, (hi[1] - lo[1]) * M))]
         if extras['street'].get('open'):       # holes in the street: outlines, or circles [x, y, radius]
@@ -1542,7 +1542,7 @@ def main(work, mid, svg=None, hd=False):
             model['ground']['camera'] = [round(x * M, 2), round((H - y) * M, 2), up]
             row = [it for it in model['street']['items'] if it[0] == 'house' and len(it) <= 11]
             for it, own in zip(row, houses.sides(row, model['ground']['camera'])):
-                it += [None, 0, None, None][len(it) - 8:] + [own]
+                it += [None, None, 0, None, None][len(it) - 7:] + [own]
         if extras['street'].get('patch'):      # ground to take from beside it: outline or box, and how far away
             quad = lambda q: q if isinstance(q[0], list) else [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]]
             model['ground']['patches'] = [[[[round(x * M, 2), round((H - y) * M, 2)] for x, y in quad(q)], [round(dx * M, 2), round(-dy * M, 2)]] for q, (dx, dy) in extras['street']['patch']]
