@@ -113,9 +113,9 @@ height comes from storeys: 3 to 4 m each. In the round view the houses that stan
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
 and trees included, fades into the haze like the ground: things may stand right up to it. `street.rim`: over how many metres (16).
-Two kinds of `paths` are for the far surroundings: `["roofed", 0, outline, eaves height, "#walls", lift, rise]` is a house whose roof wears its
+Some kinds of `paths` are for the far surroundings: `["roofed", 0, outline, eaves height, "#walls", lift, rise]` is a house whose roof wears its
 picture, flat, or with a rise and four corners a ridge from the middle of the first side to the middle of the third; `["woods", 0, outline, height]`
-is a stretch of wood, crowns side by side under the picture. With `street.camera`, given on its true foot, a `roofed` house also wears its
+is a stretch of wood, crowns side by side under the picture; `["vines", width, points, height]` a row of vines or a rough hedge (Villa). With `street.camera`, given on its true foot, a `roofed` house also wears its
 picture on the walls that camera sees; the camera's height counts from the ground at 0, so do not use it for houses down in a valley.
 Neither is cut up on sloping land. Trees and palms beyond the near picture are built with far fewer leaves.
 
