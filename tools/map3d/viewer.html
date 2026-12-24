@@ -228,7 +228,7 @@ function prism(polys, z0, z1, mats, shade = false) {
   if (shade) {
     const pos = g.attributes.position, col = new Float32Array(pos.count * 3), h = z1 - z0;
     for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i), c = y >= h - 1e-4 ? 1 : 0.62 + 0.38 * Math.min(1, Math.pow(y / Math.min(h, 2.6), 0.7));
+      const y = pos.getY(i), c = y >= h - 1e-4 ? 1 : 0.62 + 0.38 * Math.min(1, Math.pow(Math.max(y, 0) / Math.min(h, 2.6), 0.7));
       col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -306,7 +306,7 @@ function join(group) {
     if (mats.length === 1) parts.push([whole, mats[0]]);
     else for (const { start, count, materialIndex } of whole.groups) if (count) {
       const g = new THREE.BufferGeometry();
-      for (const [k, a] of Object.entries(whole.attributes)) g.setAttribute(k, new THREE.BufferAttribute(a.array.slice(start * a.itemSize, (start + count) * a.itemSize), a.itemSize));
+      for (const [k, a] of Object.entries(whole.attributes)) if (k !== 'color' || mats[materialIndex].vertexColors) g.setAttribute(k, new THREE.BufferAttribute(a.array.slice(start * a.itemSize, (start + count) * a.itemSize), a.itemSize));
       parts.push([g, mats[materialIndex]]);
     }
     for (const [g, mat] of parts) {
@@ -431,18 +431,17 @@ function grain(m, w, h) {
   return m;
 }
 // plain painted things: fine grain, soft stains and faint streaks down their sides, so that large faces do not look like cut card
-function worn(m) {
-  m.onBeforeCompile = sh => {
+const foot = t => 0.66 + 0.34 * Math.pow(THREE.MathUtils.clamp(t, 0, 1), 0.7);      // things get less light where they meet the ground
+function wear(sh) {
     sh.uniforms.grainMap = { value: GRAIN };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wAt;').replace('#include <project_vertex>', '#include <project_vertex>\nwAt = (modelMatrix * vec4(transformed, 1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D grainMap; varying vec3 wAt;\nfloat spot(vec2 q) { return texture2D(grainMap, q).g - .5; }')
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 wN = abs(cross(dFdx(wAt), dFdy(wAt))); bool flat_ = wN.y > max(wN.x, wN.z);
         vec2 wUv = flat_ ? wAt.xz : wN.x > wN.z ? wAt.zy : wAt.xy;
-        diffuseColor.rgb *= 1. + .32 * spot(wUv * .9) + .4 * spot(wUv * .017) + .6 * spot(wUv * .0027 + .37) + (flat_ ? 0. : .4 * spot(wUv * vec2(.021, .0016)));`);
-  };
-  return m;
+        diffuseColor.rgb *= 1. + .32 * spot(wUv * .9) + .5 * spot(wUv * .017) + .6 * spot(wUv * .0027 + .37) + (flat_ ? 0. : .55 * spot(wUv * vec2(.021, .0016)));`);
 }
+const worn = m => { m.onBeforeCompile = wear; return m; };
 // other outside walls ("style" in a map's props): light grey drawings, tinted with the map's own colour
 const blots = (x, w, h, n, r, a) => { let q = 23; const f = () => (q = (q * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < n; i++) { x.fillStyle = f() < 0.6 ? `rgba(0,0,0,${a * f()})` : `rgba(255,255,255,${a * f()})`; x.beginPath(); x.ellipse(f() * w, f() * h, r * (0.3 + f()), r * (0.2 + f() * 0.6), f() * 3, 0, 7); x.fill(); } };
@@ -554,6 +553,13 @@ class Kit {
     g.setAttribute('color', new THREE.BufferAttribute(a, 3));
     list.push(this.place(g));
   }
+  // what was added since the nth piece: darker towards the ground it stands on
+  footed(n) {
+    const y0 = this.z + this.up, parts = this.solid.slice(n), y1 = parts.reduce((t, g) => { const y = g.attributes.position; for (let i = 0; i < y.count; i++) t = Math.max(t, y.getY(i)); return t; }, y0), h = y1 - y0;
+    if (h < 0.15) return;
+    const much = Math.min(1, h / 0.9);
+    for (const g of parts) { const y = g.attributes.position, c = g.attributes.color; for (let i = 0; i < y.count; i++) { const f = 1 - much * (1 - foot((y.getY(i) - y0) / Math.min(h, 2.6))); c.setXYZ(i, c.getX(i) * f, c.getY(i) * f, c.getZ(i) * f); } }
+  }
   // box: centre lx,lz in the item's own frame, y0..y0+h; photo = floor photo on top
   box(col, lx, y0, lz, w, h, d, photo) {
     this.raw(new THREE.BoxGeometry(w, h, d).translate(lx, y0 + h / 2, lz), col);
@@ -597,7 +603,7 @@ class Kit {
     const mesh = (p, uv) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g; };
     if (this.up <= 1) houses.push({ ring: C, lo: base, hi: base + h, on: 1, slim: Math.max(w, d) < 5.8 });       // a slim tower hides little: it stays
     if (P.length) this.front(mesh(P, U), own.length);
-    if (Q.length) { const g = this.own(mesh(Q)), a = new Float32Array(Q.length); for (let i = 0; i < Q.length / 3; i++) col.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.fronts[2].push(g); }
+    if (Q.length) { const g = this.own(mesh(Q)), a = new Float32Array(Q.length), t = new THREE.Color(); for (let i = 0; i < Q.length / 3; i++) t.copy(col).multiplyScalar(foot((Q[i * 3 + 1] - this.z - base) / Math.min(h, 4))).toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); this.fronts[2].push(g); }
   }
   // the house it belongs to: what stands on a roof goes with the one below
   own(g) {
@@ -1320,6 +1326,7 @@ function fading(o) {
     sh.uniforms.shownHouses = shownHouses;
     sh.vertexShader = 'attribute float house; varying float vShown; uniform float shownHouses[64];\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vShown = shownHouses[int(house + 0.5)];');
     sh.fragmentShader = 'varying float vShown;\n' + sh.fragmentShader.replace('#include <map_fragment>', 'if (vShown < 0.99 && fract(52.98 * fract(dot(floor(gl_FragCoord.xy), vec2(0.0671, 0.00584)))) >= vShown) discard;\n#include <map_fragment>');
+    wear(sh);
   };
   m.customProgramCacheKey = () => 'fading';
   return m;
@@ -1477,7 +1484,9 @@ function roofed(ring, y0, h, rise) {
     tri(W, [a, eaves], [b, eaves], [m, top]); tri(W, [c, eaves], [d, eaves], [n, top]);
     tri(R, [b, eaves], [c, eaves], [n, top]); tri(R, [b, eaves], [n, top], [m, top]); tri(R, [d, eaves], [a, eaves], [m, top]); tri(R, [d, eaves], [m, top], [n, top]);
   } else for (const t of THREE.ShapeUtils.triangulateShape(ring.map(p => new THREE.Vector2(...p)), [])) tri(R, ...t.map(i => [ring[i], eaves]));
-  return [W, R].map((p, i) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(i ? U : new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals(); return g; });
+  return [W, R].map((p, i) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(i ? U : new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals();
+    if (!i) g.setAttribute('color', new THREE.Float32BufferAttribute(p.map((v, n) => foot((p[n - n % 3 + 1] - y0) / Math.min(h, 4))), 3));
+    return g; });
 }
 // barbed wire in coils along a line; p.w: its diameter, p.h: height of its middle, p.rise: length of the brackets that hold it
 function coil(k, p) {
@@ -1494,7 +1503,10 @@ function coil(k, p) {
 function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where trees grow from the ground
   const k = new Kit(z, wild);
   if (!photoMat) { k.crown = k.soft; k.spray = null; }
-  for (const it of f.props?.items || []) BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
+  for (const it of f.props?.items || []) {
+    const n = k.solid.length; BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
+    if (k.lift < 0.05) k.footed(n);
+  }
   for (const p of (f.props?.paths || []).filter(p => p.type === 'pergola')) pergola(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'bars')) for (let i = 1; i < p.pts.length; i++) {
     const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.round(L / 0.16)), H = p.h || 2.4, c = sRGB(p.color), o = p.z || 0;
@@ -1513,11 +1525,11 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
     const y = z + (p.z || 0), m = farOut(p) || p.type === 'woods' ? aloft : photoMat, c = sRGB(p.color);
     if (p.type === 'woods') { g.add(body(woods(p.pts, y, p.h || 5), m)); continue; }
     if (p.type === 'vines') { g.add(body(vines(p, y, p.h || 1.1), m)); continue; }
-    const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0), wall = own[c.getHex()] ??= mat(c);
+    const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0), wall = own[c.getHex()] ??= worn(mat(c, { vertexColors: true }));
     g.add(body(walls, wall), body(roof, m));
   }
   for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= mat(c), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side]);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= worn(mat(c, { vertexColors: true })), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side], p.type !== 'earth');
     if (wild && !p.plain && p.type === 'platform') seenLow(m.geometry);
     g.add(m, outline(m));
   }
@@ -1939,6 +1951,11 @@ function land(m, steep = !!(M.ground.hills || M.ground.caves)) {
     // land deep below the house shows the shadows of its picture only: the sun's own would lie beside them
     sh.vertexShader = 'varying vec3 vLand, vUp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLand = (modelMatrix * vec4(position, 1.0)).xyz; vUp = mat3(modelMatrix) * objectNormal;');
     sh.fragmentShader = 'varying vec3 vLand, vUp;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('receiveShadow )', 'receiveShadow && vLand.y > -4.5 )'));
+    // from close by the picture is too coarse: fine grain over it, which averages out with distance
+    sh.uniforms.grainMap = { value: GRAIN };
+    sh.fragmentShader = 'uniform sampler2D grainMap;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      vec3 bits = vec3(texture2D(grainMap, vLand.xz * .83).g, texture2D(grainMap, vLand.zx * .19).g, texture2D(grainMap, vLand.xz * .047 + .3).g) - .5;
+      diffuseColor.rgb *= 1. + dot(bits, vec3(.42, .5, .4));`);
     // the picture was taken from above and has little to say about a rock face: it gets the grain of rock
     if (steep) {
       sh.uniforms.rockMap = { value: ROCK() };
