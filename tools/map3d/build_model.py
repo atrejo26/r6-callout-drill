@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box as box_
-from shapely.affinity import rotate
+from shapely.affinity import rotate, translate
 from shapely.ops import nearest_points, unary_union
 from lxml import etree
 from PIL import Image
@@ -1343,6 +1343,37 @@ def split_windows(walls, gaps, mn, a):
     return win[lab].astype(np.uint8)
 
 
+def pin(fl):
+    """A flat box in mid-air that nothing carries hangs on the wall behind it: closes the gap (up to 0.3 m) that the estimate
+    of its height has left. What hangs higher than 1.8 m gets a bracket or rods in the viewer."""
+    wall = unary_union([Polygon(p[0], p[1:]).buffer(0) for key in ('walls', 'soft', 'facade', 'windows') for p in fl.get(key, [])])
+    if wall.is_empty:
+        return []
+    items = fl['props'].get('items', [])
+    area = lambda it: rotate(box_(it[1] - it[3] / 2, it[2] - it[4] / 2, it[1] + it[3] / 2, it[2] + it[4] / 2), -(it[5] or 0))
+    lift = lambda it: (it[9] or 0) if len(it) > 9 else 0
+    high = lambda it: tilt.top_of(it[0], it[7] if len(it) > 7 else None, lift(it))
+    solid = [(area(it), lift(it), high(it), it) for it in items]
+    solid += [(LineString(p['pts']).buffer(max(p.get('w') or 0, .05) / 2), 0, 9, None) for p in fl['props'].get('paths', []) if len(p['pts']) > 1 and len(p['pts'][0]) == 2]
+    done = []
+    for g, lo, hi, it in solid:
+        if it is None or it[0] != 'box' or not .3 <= lo < 1.8 or min(it[3:5]) > .4 or max(it[3:5]) < .25:
+            continue
+        if any(o is not it and a - .1 < lo < b + .12 and g.distance(q) < .05 for q, a, b, o in solid):
+            continue                                        # stands on something, or is part of it
+        t = np.radians(-(it[5] or 0)) + (0 if it[3] < it[4] else np.pi / 2)
+        best = None
+        for u in ((np.cos(t), np.sin(t)), (-np.cos(t), -np.sin(t))):
+            for d in np.arange(.02, .31, .01):
+                if translate(g, u[0] * d, u[1] * d).intersection(wall).area > .5 * max(it[3:5]) * .01:
+                    best = min(best or (9,), (d - .01, *u))
+                    break
+        if best and best[0] > .03:
+            it[1], it[2] = round(it[1] + best[1] * best[0], 3), round(it[2] + best[2] * best[0], 3)
+            done.append((it[0], round(best[0], 2)))
+    return done
+
+
 def main(work, mid, svg=None, hd=False):
     folder, floors = r6calls.MAPS[mid]
     svg = svg or os.path.join(work, 'svg', mid + '.svg')
@@ -1583,6 +1614,9 @@ def main(work, mid, svg=None, hd=False):
         if extras['street'].get('blank') or shots:      # what hangs over a cleaned place keeps its picture
             bands = [box_(*q) if len(q) == 4 else LineString(q[1]).buffer(q[0] / 2, cap_style=2, join_style=2) for q in extras['street'].get('blank', [])] + [Polygon(np.vstack(q)).convex_hull for q in shots]
             model['ground']['cleaned'] = [[[round(x * M, 2), round((H - y) * M, 2)] for x, y in b.exterior.coords[:-1]] for b in bands]
+    for fl in model['floors']:
+        if fl.get('props'):
+            pin(fl)
     if 'hills' in extras.get('street', {}):
         hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
     for fl in model['floors']:
