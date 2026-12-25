@@ -153,8 +153,9 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         if t < 1:
             t = t * t * (3 - 2 * t)
             own = cv2.GaussianBlur(np.median(im, 1).astype(np.float32)[:, None], (1, 9), 0)
-            im = cv2.GaussianBlur(im, (0, 0), sigmaX=1 + PER_M * .45 * (1 - t), sigmaY=1, borderType=cv2.BORDER_REPLICATE).astype(np.float32)
-            im = np.clip(own + (im - own) * (.4 + .6 * t), 0, 255).astype(np.uint8)
+            # as soft along the wall as it is coarse from top to foot: boards, posters and panels stay to be seen
+            im = cv2.GaussianBlur(im, (0, 0), sigmaX=1 + PER_M * .5 * top / strip * (1 - t) ** .5, sigmaY=1, borderType=cv2.BORDER_REPLICATE).astype(np.float32)
+            im = np.clip(own + (im - own) * (.6 + .4 * t), 0, 255).astype(np.uint8)
         index[where] = len(done)
         done.append(im)
     for room, c in colours.items():
