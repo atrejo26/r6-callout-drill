@@ -1757,6 +1757,10 @@ def main(work, mid, svg=None, hd=False):
         hold(fl)
         meet(fl)
         close(fl)
+        for x, y, h in extra.get('low', []):               # an opening lower than a door, such as a hearth one looks through
+            x, y = fit(*(leans[n].move_point(x, y) if n in leans else (x, y)))
+            mids = [[(min(v) + max(v)) / 2 for v in zip(*p[0])] for p in fl['doors']]
+            fl.setdefault('low', []).append([*(round(v, 3) for v in min(mids, key=lambda c: np.hypot(c[0] - x * M, c[1] - (H - y) * M))), h])
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(base(n), []) if own is None or part_at(p['x'], p['y'], base(n)) == n for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")

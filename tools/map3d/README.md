@@ -17,6 +17,7 @@ callouts.json's map ids). `build_model.py` turns R6Calls' floor art into a 3D mo
     node tools/map3d/walk.js page.html [open] [out.json]             # walks in from the spawns: rooms that cannot be reached
     python3 tools/map3d/crossed.py <work>/model/<map> ...            # outlines that cross themselves: must be 0
     python3 tools/map3d/blocked.py <work>/model/<map> ...            # rails or walls across the ends of stairs
+    python3 tools/map3d/reach.py <work>/model/<map> ...              # things in doorways, rooms nobody can walk into
     python3 tools/map3d/edit.py <map id> < edits                     # change props/<map id>.json and keep its layout
 
 `marks.js` reads the drawing's symbols (cameras, extinguishers, gas pipes, bomb sites, spawns, room names);
@@ -93,6 +94,7 @@ Per floor, all optional:
 | `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
 | `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
 | `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor. A gap without a strip has none |
+| `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
 | `drones` | `[x,y,degrees it faces]` mouth of a drone tunnel by hand, on the face of a wall that is only a path, or where the symbol is not found |
 | `no_drone` | `[x,y]` of a drone tunnel mouth to leave out: where a duct climbs to another floor instead of coming out |
 | `skip` | `true` leaves a level out |

@@ -252,14 +252,16 @@ function prism(polys, z0, z1, mats, shade = false) {
 }
 // how far along a wall's face (its direction: dx, dy) a point lies; a hair off straight counts as straight
 const across = (dx, dy, x, y) => Math.abs(dy) < 0.1 ? x : Math.abs(dx) < 0.1 ? y : (x * dx + y * dy) * Math.sign(dx);
+// How high a doorway is: a door's height, or its own, such as that of a hearth one looks through
+const tall = (f, p) => { const o = f.low && opening(p[0]); return o && f.low.find(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)?.[2] || DOOR_TOP; };
 // Where a wall ends at a door or a window only the jamb shows, and the piece over or under it has no end of its own there: such faces,
 // buried between two pieces, glimmer through as light lines: they only keep the sun out. Gives the heights over the floor at which a face is seen
 function joints(f) {
-  const cut = key => (f[key] || []).flatMap(p => p[0].map((a, i) => { const b = p[0][(i + 1) % p[0].length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; })).filter(e => e[2] < 1.2);
+  const cut = key => (f[key] || []).flatMap(p => p[0].map((a, i) => { const b = p[0][(i + 1) % p[0].length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1]), key === 'doors' ? tall(f, p) : 0]; })).filter(e => e[2] < 1.2);
   const doors = cut('doors'), windows = cut('windows'), walls = cut('walls');
   return (which, a, b) => {
-    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, l = Math.hypot(a[0] - b[0], a[1] - b[1]), at = list => l < 1.2 && list.some(e => Math.abs(e[0] - x) < 0.03 && Math.abs(e[1] - y) < 0.03 && Math.abs(e[2] - l) < 0.04);
-    return which !== 'walls' ? at(walls) ? [0, 0] : [0, WALL] : at(windows) ? [SILL, WIN_TOP] : at(doors) ? [0, DOOR_TOP] : [0, WALL];
+    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, l = Math.hypot(a[0] - b[0], a[1] - b[1]), at = list => l < 1.2 && list.find(e => Math.abs(e[0] - x) < 0.03 && Math.abs(e[1] - y) < 0.03 && Math.abs(e[2] - l) < 0.04);
+    return which !== 'walls' ? at(walls) ? [0, 0] : [0, WALL] : at(windows) ? [SILL, WIN_TOP] : at(doors) ? [0, at(doors)[3]] : [0, WALL];
   };
 }
 // Walls whose faces know which side they are on: polys and, for each ring, '1' where the face
@@ -304,7 +306,7 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow, seen) {
   }));
   for (const [y, up] of [[z1, 1], [z0, -1]]) {
     if (up < 0 && z0 <= floor) continue;        // stands on the floor
-    const g = new THREE.ShapeGeometry(shapes(polys)).toNonIndexed(), q = g.attributes.position;
+    const g = new THREE.ShapeGeometry(shapes(polys.filter(p => p.length))).toNonIndexed(), q = g.attributes.position;
     for (let i = 0; i < q.count; i += 3) for (const n of up > 0 ? [0, 1, 2] : [0, 2, 1]) groups[0].push([q.getX(i + n), y, -q.getY(i + n), 0, up, 0, q.getX(i + n), q.getY(i + n), 1]);
   }
   const g = new THREE.BufferGeometry(); let at = 0;
@@ -2074,7 +2076,7 @@ for (const f of M.floors) {
     if (f.out || f.glow) {
       const on = k => f.out?.[k] || [], seen = joints(f);
       add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
-      add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided, f.skin, 'doors', f.glow?.doors, seen));
+      for (const h of new Set(f.doors.map(p => tall(f, p)))) add(faces(f.doors.map(p => tall(f, p) === h ? p : []), on('doors'), z + h, z + WALL, z, sided, f.skin, 'doors', f.glow?.doors, seen));
       add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
       add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
     } else {
@@ -2091,7 +2093,7 @@ for (const f of M.floors) {
     const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
     if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
     for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
-    for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
+    for (const fr of [frames(f.low ? f.doors.filter(p => tall(f, p) === DOOR_TOP) : f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
