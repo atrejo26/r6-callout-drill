@@ -1081,9 +1081,9 @@ const BUILD = {
     k.raw(new THREE.SphereGeometry(1, 8, 6).scale(s * 0.1, s * 0.09, s * 0.42), c);
   },
   pipe(k, c, w, d) {   // lying along its depth, w across
-    const r = w / 2; k.raw(new THREE.CylinderGeometry(r, r, d, 20).rotateX(Math.PI / 2).translate(0, r, 0), c);
-    if (!k.plain) k.skin(new THREE.CylinderGeometry(r + 0.01, r + 0.01, d, 12, 1, true, -Math.PI / 2, Math.PI).toNonIndexed().rotateX(-Math.PI / 2).translate(0, r, 0));
-    for (let z = -d / 2; z < d / 2 + 0.1; z += Math.max(1.5, d / Math.max(1, Math.round(d / 3)))) k.raw(new THREE.CylinderGeometry(r * 1.06, r * 1.06, 0.12, 20).rotateX(Math.PI / 2).translate(0, r, z), c.clone().multiplyScalar(0.8));
+    const r = w / 2, n = r > 0.7 ? 40 : 20; k.raw(new THREE.CylinderGeometry(r, r, d, n).rotateX(Math.PI / 2).translate(0, r, 0), c);
+    if (!k.plain) k.skin(new THREE.CylinderGeometry(r + 0.01, r + 0.01, d, n / 2, 1, true, -Math.PI / 2, Math.PI).toNonIndexed().rotateX(-Math.PI / 2).translate(0, r, 0));
+    for (let z = -d / 2; z < d / 2 + 0.1; z += Math.max(1.5, d / Math.max(1, Math.round(d / 3)))) k.raw(new THREE.CylinderGeometry(r * 1.06, r * 1.06, 0.12, n).rotateX(Math.PI / 2).translate(0, r, z), c.clone().multiplyScalar(0.8));
   },
   capsule(k, c, w, d) {   // tank or missile with round ends, lying along its depth
     const r = w / 2, g = () => new THREE.CapsuleGeometry(r, Math.max(d - w, 0.01), 8, 20).rotateX(Math.PI / 2).translate(0, r, 0);

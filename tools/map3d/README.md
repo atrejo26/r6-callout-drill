@@ -116,6 +116,10 @@ and take the point nearest to all. A house painted from elsewhere takes its own 
 With a fourth figure, `[x, y, height, 1]`, it keeps a picture of its own in `crowns.webp`, and foot, walls and roof as painted go off the
 ground: for tall things that lean far over land that is seen (Fortress' towers). A tower's height is camera * (1 - 1 / ratio), ratio = drawn
 roof edge / foot, both measured from the camera's point.
+A fourth figure of 2 keeps the picture but leaves the ground alone: for a hoarding or the like that stands on another house's roof and is taken
+off that roof with `street.behind` `[[outline as painted, [dx, dy]], ...]`, which works like `street.clone` but only after house fronts and own pictures
+are cut out (Bank's billboard). Its foot and top both follow from the painted poster: the lower edge / the upper edge, from the camera's point,
+= (1 - top / camera's height) / (1 - foot / camera's height).
 Without a colour its hidden sides borrow the picture of a side that is seen well (`houses.py`); with one they are plain in it (a mural must
 not show twice). A lifted `house` (or `hip` with the camera as its last entry) on another's roof is a cornice, a ventilator or a hoarding. The camera's
 height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away (not towers slimmer than 5.8 m).
