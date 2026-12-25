@@ -1632,11 +1632,15 @@ function passes(o, a, x, y, z) {
   for (let k = 0; k < n; k++) { const p = o.ring[k], q = o.ring[(k + 1) % n], nx = p[1] - q[1], ny = q[0] - p[0]; clip(-((a.x - p[0]) * nx + (-a.z - p[1]) * ny), -(D[0] * nx - D[2] * ny)); }
   return u < v;
 }
+function adjoins(a, b) {
+  const mid = [0, 1].map(k => a.ring.reduce((s, p) => s + p[k], 0) / a.ring.length);
+  return a.ring.some((p, i) => { const q = a.ring[(i + 1) % a.ring.length]; return [0, 0.25, 0.5, 0.75].some(t => { const x = p[0] + (q[0] - p[0]) * t, y = p[1] + (q[1] - p[1]) * t, l = Math.hypot(x - mid[0], y - mid[1]); return encloses(b.ring, x + (x - mid[0]) / l * 0.4, y + (y - mid[1]) / l * 0.4); }); });
+}
 function fadeHouses(dt) {
   const a = camera.position, t = controls.target;
   const aims = free.on || state.floor === 'all' ? null : floorPlaces().filter(q => { seenPlace.set(...q).project(camera); return Math.abs(seenPlace.x) < 1 && Math.abs(seenPlace.y) < 1 && seenPlace.z < 1; });
-  houses.forEach((o, i) => {
-    let to = 1;
+  houses.forEach(o => {
+    let to = 1; o.to = 1;
     if (aims) to = aims.some(q => passes(o, a, ...q)) ? 0 : 1;
     else if (!free.on && !o.slim) for (const [ax, az] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const by = Math.min(12, o.hi * 0.5), dx = ax * by, dz = az * by;
@@ -1644,6 +1648,11 @@ function fadeHouses(dt) {
       if (a.y > o.hi && encloses(o.ring, t.x + dx, -t.z - dz)) continue;      // it is what is being looked at
       if (passes(o, a, t.x + dx, t.y, t.z + dz)) { to = 0; break; }
     }
+    o.to = to;
+  });
+  houses.forEach((o, i) => {
+    if (o.slim && o.part === undefined) o.part = houses.find(b => !b.slim && Math.abs(b.hi - o.hi) < 1.5 && adjoins(o, b)) || null;      // the corner of a wide house goes with it
+    const to = o.part ? Math.min(o.to, o.part.to) : o.to;
     if (o.on === to) return;
     o.on = to > o.on ? Math.min(to, o.on + dt * 4) : Math.max(to, o.on - dt * 4); shownHouses.value[i] = o.on; redraw();
   });
@@ -1826,8 +1835,8 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   const k = new Kit(z, wild);
   if (!photoMat) { k.crown = k.soft; k.spray = null; }
   // houses first: what stands on a roof fades out with the house
-  const list = f.props?.items || [], base = it => it[0] === 'house' && !((it[9] || 0) > 1), lists = [k.solid, k.photo, k.aloft];
-  const onRoof = (n, id) => { if (id >= 0) lists.forEach((l, i) => { for (const g of l.splice(n[i])) { g.setAttribute('house', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); k.fronts[[2, 0, 1][i]].push(g); } }); };
+  const list = f.props?.items || [], base = it => it[0] === 'house' && !((it[9] || 0) > 1), lists = [k.solid, k.photo, k.aloft, k.soft];
+  const onRoof = (n, id) => { if (id >= 0) lists.forEach((l, i) => { for (const g of l.splice(n[i])) { g.setAttribute('house', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); k.fronts[[2, 0, 1, 2][i]].push(g); } }); };
   const below = (x, y, z) => wild ? houses.findIndex(o => Math.abs(z - o.hi) < 1.6 && encloses(o.ring, x, y)) : -1;
   for (const it of wild ? [...list.filter(base), ...list.filter(it => !base(it))] : list) {
     const n = lists.map(l => l.length); BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
@@ -2593,7 +2602,7 @@ function setWalk(on) {
 // ---------- free camera ----------
 const free = { on: false, yaw: 0, pitch: -0.5, speed: 8, drag: null };
 const keys = new Map(), pressed = new Map();   // key: since when it is down; and how long it was held since the last picture, so that a slow computer loses no short press
-const modeEl = document.getElementById('mode');
+const modeEl = document.getElementById('mode'), fromAbove = () => controls.getPolarAngle() < 0.2 ? 'Overhead' : 'Angled';
 function setFree(on) {
   const walked = free.walk ? free.from : null;
   free.on = on; free.walk = false; free.from = null;
@@ -2603,7 +2612,7 @@ function setFree(on) {
   document.getElementById('bFree').classList.toggle('on', on);
   document.getElementById('helpOrbit').hidden = on;
   document.getElementById('helpFree').hidden = !on;
-  modeEl.textContent = on ? 'Freecam' : 'Overhead';
+  modeEl.textContent = on ? 'Freecam' : fromAbove();
   if (on) {
     const e = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
     free.yaw = e.y; free.pitch = e.x;
@@ -2729,6 +2738,7 @@ function tick() {
       camera.position.copy(controls.target).add(off);
     }
     controls.update();
+    const now = fromAbove(); if (modeEl.textContent !== now) modeEl.textContent = now;
   }
   for (const f of floors) for (const [list, on] of [[f.labels, state.labels], [f.spots, state.spots]])
     if (f.n === state.floor && on) for (const o of list) o.visible = !free.on || o.position.distanceTo(camera.position) < 11;
