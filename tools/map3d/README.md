@@ -243,6 +243,9 @@ false decides otherwise, and `"plain": true` leaves the treads in the plain `col
 Touch screens have no keyboard: in freecam and on foot a stick under the left thumb moves, a finger on the picture looks around, two buttons go up and
 down. The shining parts of lamps have a vertex colour above 1 (`lit` in `viewer.html`), so they look bright in any light without being a light.
 
+A device that draws fewer than 25 pictures a second gets a coarser picture while the view moves (down to 0.75 pixels per point, in steps) and the
+sharp one again once it stands still: `sharpness()` and the end of `tick()`. Each map starts sharp.
+
 ## Ground that is not flat
 
 - `street.hills` (hills.py): `points` [x, y, height above 1F in metres] wherever the art tells the height, `rest` for the
