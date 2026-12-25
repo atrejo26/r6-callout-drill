@@ -337,7 +337,7 @@ def apply(model, spec, to_m):
     pits = [[to_m(*q) for q in r] for r in spec.get('open', [])] + (ground.pop('open', []) if 'decks' in spec else [])
     whole = Polygon()
     if 'decks' in spec:
-        house = unary_union([Polygon(r).buffer(0.02) for r in rings + pits])
+        house = unary_union([Polygon(r).buffer(b) for q, b in ((rings, -0.02), (pits, 0.02)) for r in q])      # reaches a little under the house, or the sky shows through the seam in the cellar's ceiling
         whole = unary_union([Polygon([to_m(*q) for q in d[0]], [[to_m(*q) for q in h] for h in d[1:]]).buffer(0) for d in spec['decks']])
         hills.decks = whole
         paved = whole.difference(house)

@@ -2671,11 +2671,12 @@ function step(p, dx, dz) {                       // p: {x, y (feet), z}; the new
   return y === -Infinity || y - p.y > STEP_UP ? null : { x: p.x + dx, y, z: p.z + dz };
 }
 const underfoot = y => floors.filter(f => !f.isRoof).reduce((a, f) => Math.abs(elev(f.n) - y) < Math.abs(elev(a.n) - y) ? f : a);
-// nearest place to stand to a point: open floor, with room to move at least two ways
+// nearest place to stand to a point: open floor, with room to move at least two ways; not inside a thick wall, and on a table or a stair only if there is no floor close by
+const inWall = p => { const f = M.floors.find(f => f.n === underfoot(p.y).n); return ['walls', 'soft', 'windows', 'doors'].some(k => f[k]?.some(([o, ...holes]) => encloses(o, p.x, -p.z) && !holes.some(h => encloses(h, p.x, -p.z)))); };
 function standNear(x, feet, z) {
-  for (let r = 0; r < 14; r += 0.5) for (let i = 0; i < (r ? 12 : 1); i++) {
+  for (const [far, off] of [[3, 0.15], [14, 1.2]]) for (let r = 0; r < far; r += 0.5) for (let i = 0; i < (r ? 12 : 1); i++) {
     const p = { x: x + r * Math.cos(i * Math.PI / 6), z: z + r * Math.sin(i * Math.PI / 6) }; p.y = floorAt(p.x, feet + 0.3, p.z);
-    if (Math.abs(p.y - feet) < 1.2 && [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]].filter(([a, b]) => step(p, a, b)).length > 1) return p;
+    if (Math.abs(p.y - feet) < off && !inWall(p) && [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]].filter(([a, b]) => step(p, a, b)).length > 1) return p;
   }
   return { x, y: feet, z };
 }
