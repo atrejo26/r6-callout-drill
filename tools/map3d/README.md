@@ -103,6 +103,10 @@ Per floor, all optional:
 Beside the floor numbers, `floors.street` takes `items` and `paths` for what stands around the building
 (vehicles, trees, walls), on 1F's pixels, coloured from the street picture. Coordinates may be negative. What is taller than about 2.6 m, other than
 trees and vehicles, shows only in Whole map with the walls under it, so that it never hides a single floor.
+Vehicles without a colour of their own take a cut-out of the painting with them, in the sheet of crowns, and the ground
+under them is filled in from around them. Trucks come in five shapes: truck (flat nose, roof hatch, a box), lorry (the same
+with an open bed behind the cab), ambulance (a car's nose, a box), stepvan (the box begins at the windscreen) and snub (the
+same with a bonnet); the cab gets the colour painted at its place, the box its own.
 Trees and rocks wear the picture seen from above unless given a colour.
 
 `street.camera` `[x, y, height m]` is for maps whose surroundings are drawn in perspective: the place the street picture was taken

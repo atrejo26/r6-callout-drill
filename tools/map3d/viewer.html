@@ -617,10 +617,11 @@ const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v 
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
-  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.spray = []; this.farSpray = []; this.leafySpray = []; this.softSpray = []; this.glass = []; this.fronts = [[], [], [], []]; }
+  constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.cut = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.spray = []; this.farSpray = []; this.leafySpray = []; this.softSpray = []; this.glass = []; this.fronts = [[], [], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height,
-  //      or for a boulder the place where it is painted]
+  //      or for a boulder the place where it is painted, for a vehicle its part and what that shows: left, bottom, width, height from the item's middle,
+  //      a truck's two colours: cab and box]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.size = [it[3], it[4]]; return this; }
   place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
   raw(g, col, list = this.solid) {
@@ -651,7 +652,9 @@ class Kit {
     if (!this.plain) this.skin(g.toNonIndexed().rotateX(-Math.PI / 2).translate(lx, y + 0.006, lz));
   }
   // any surface seen from above, with the floor photo laid over it
-  skin(g, list = this.photo, near = 1) {     // near < 1: takes the picture from closer to the item's middle
+  // near < 1: takes the picture from closer to the item's middle; from: turns a place on the item, x across and z along it, into the one its cut-out shows there
+  skin(g, list = this.photo, near = 1, from) {
+    const cut = list !== this.crown && list !== this.far && this.pic?.length === 8, at = cut && from && Array.from({ length: g.attributes.position.count }, (_, i) => from(g.attributes.position.getX(i), g.attributes.position.getZ(i)));
     if (list === this.photo && aloft && (this.lift > 2.2 && cleaned(this.x, this.y) || near && !(this.x > near[0] && this.x < near[0] + near[2] && this.y > near[1] && this.y < near[1] + near[3]))) list = this.aloft;   // further out: the coarse picture
     g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
@@ -659,6 +662,14 @@ class Kit {
       const [l, b, w, h] = this.pic, on = v => 0.5 + THREE.MathUtils.clamp(v * near, -0.49, 0.49);
       for (let i = 0; i < p.count; i++) uv.setXY(i, l + w * on((p.getX(i) - this.x) / this.size[0]), b + h * on((-p.getZ(i) - this.y) / this.size[1]));
       (list === this.spray ? this.leafySpray : this.leafy).push(g); return;
+    }
+    if (cut) {      // a vehicle's cut-out: its part of the sheet, and what that shows from the item's middle
+      const [l, b, w, h, x0, y0, W, H] = this.pic, on = v => THREE.MathUtils.clamp(v, 0.004, 0.996), c = Math.cos(this.rot), s = Math.sin(this.rot);
+      for (let i = 0; i < p.count; i++) {
+        const [dx, dy] = at ? [at[i][0] * c + at[i][1] * s, at[i][0] * s - at[i][1] * c] : [p.getX(i) - this.x, -p.getZ(i) - this.y];
+        uv.setXY(i, l + w * on((dx - x0) / W), b + h * on((dy - y0) / H));
+      }
+      this.cut.push(g); return;
     }
     const [X, Y] = this.pic?.length === 2 ? this.pic : [this.x, this.y];
     for (let i = 0; i < p.count; i++) uv.setXY(i, X + (p.getX(i) - this.x) * near, Y + (-p.getZ(i) - this.y) * near);
@@ -741,7 +752,9 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
   g.clearGroups(); g.computeVertexNormals(); k.raw(g, c);
   const quad = (q, col, list) => {
     const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(), 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); m.computeVertexNormals();
-    if (list) k.skin(m); else k.raw(m, col);
+    if (!list) { k.raw(m, col); return; }
+    const zs = q.map(v => v[2]), mid = (Math.min(...zs) + Math.max(...zs)) / 2;      // the picture from a little further in, without the dark frames
+    k.skin(m, undefined, 1, (x, zz) => [x * 0.84, mid + (zz - mid) * 0.84]);
   };
   const strip = (t0, t1, y0, y1, x0, x1, col) => {        // across the car, sloping from t0 to t1
     const q = [[-x0, y0, z(t0)], [-x1, y1, z(t1)], [x1, y1, z(t1)], [x0, y0, z(t0)]];
@@ -751,7 +764,12 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
   strip(0.03, a, Yd(0.03), Yd(a), wb * 0.9, wb, c); strip(a, f, lid, lid, wb, wb, c);
   if (f < 0.95) strip(f, 0.985, Yd(f), Yd(0.985), wb, wb * 0.97, c);
   if (pickup) k.box(c, 0, belt, z(0.745), w * 0.98, 0.1 * s, l * 0.488, true);
-  strip(a, b, belt, roof, W0, W1, DARK); strip(b, e, roof, roof, W1, W1, c); strip(e, f, roof, belt, W1, W0, van ? c : DARK);
+  strip(a, b, belt, roof, W0, W1, DARK); strip(b, e, roof, roof, W1, W1, c); 
+  if (van) quad([[-W1, roof, z(e)], [-W0, belt, z(f)], [W0, belt, z(f)], [W1, roof, z(e)]], c); else strip(e, f, roof, belt, W1, W0, DARK);
+  // the glass itself, inside its painted frame
+  const pane = (t0, y0, x0, t1, y1, x1) => { const at = (u, s) => [s * (x0 + (x1 - x0) * u) * 0.9, y0 + (y1 - y0) * u + 0.012, z(t0 + (t1 - t0) * u)]; quad([at(0.08, -1), at(0.9, -1), at(0.9, 1), at(0.08, 1)], DARK); };
+  pane(a, belt, W0, b, roof, W1); if (!van) pane(f, belt, W0, e, roof, W1);
+  if (van) { for (const m of [-1, 1]) k.box(DARK, m * w * 0.2, belt + (roof - belt) * 0.3, z(0.99), w * 0.31, (roof - belt) * 0.5, 0.05); k.box(c.clone().multiplyScalar(0.45), 0, clear + 0.12, l / 2 - 0.004, 0.014, belt - clear - 0.12, 0.02); }
   for (const m of [-1, 1]) {
     const q = [[m * W0, belt, z(a)], [m * W0, belt, z(f)], [m * W1, roof, z(e)], [m * W1, roof, z(b)]];
     quad(m < 0 ? q : q.reverse(), van ? c.clone().multiplyScalar(0.85) : DARK);
@@ -762,7 +780,15 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
     }
     k.box(c, m * (rw + 0.05), belt + 0.02, z(a + 0.05), 0.12, 0.11 * s, 0.16);      // mirrors
   }
-  for (const m of [-1, 1]) for (const t of [-0.31, 0.31]) k.raw(new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(m * (w / 2 - 0.08), 0.31 * s, t * l), TYRE);
+  for (const m of [-1, 1]) {
+    for (const t of [-0.31, 0.31]) {
+      k.raw(new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(m * (w / 2 - 0.08), 0.31 * s, t * l), TYRE);
+      k.raw(new THREE.CylinderGeometry(0.17 * s, 0.17 * s, 0.02, 12).rotateZ(Math.PI / 2).translate(m * (w / 2 + 0.018), 0.31 * s, t * l), METAL_GREY);
+    }
+    const doors = van ? [b + 0.005, b + 0.165] : pickup ? [a + 0.03, e] : [a + 0.045, 0.55, 0.745], seam = c.clone().multiplyScalar(0.45);
+    for (const t of doors) k.box(seam, m * rw, clear + 0.1, z(t), 0.012, belt - clear - 0.14, 0.014);
+    for (const t of doors.slice(1)) k.box(METAL_GREY, m * (rw + 0.008), belt - 0.14, z(t) - 0.13, 0.02, 0.03, 0.13);      // handles
+  }
   if (police) {
     const t = van ? b + 0.07 : 0.52, side = police === 2 ? -1 : 1; k.box(DARK, 0, roof, z(t), w * 0.68, 0.05, 0.24);
     k.box(new THREE.Color(0xd8231c), -side * w * 0.19, roof + 0.05, z(t), w * 0.28, 0.1, 0.2); k.box(new THREE.Color(0x1f6fd8), side * w * 0.19, roof + 0.05, z(t), w * 0.28, 0.1, 0.2);
@@ -773,6 +799,66 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
     k.box(new THREE.Color(0xa01b16), m * w * 0.36, rear - 0.24 * s, l / 2 - 0.01, w * 0.16, 0.12 * s, 0.05);
   }
   k.box(DARK, 0, clear, -l / 2 + 0.02, w * 0.72, 0.16 * s, 0.05); k.box(DARK, 0, clear, l / 2 - 0.02, w * 0.72, 0.14 * s, 0.05);
+}
+// Trucks and delivery vans, nose at the back. Along the length (0 = nose): foot and top of the windscreen, back of the cab, front of the box;
+// then the height of the bonnet and of the cab (0 = up into the box) and the cab's part of the width.
+// truck: flat nose, a gap, a box; lorry: the same with an open bed behind the cab; ambulance: a car's nose; stepvan: the box begins at the windscreen; snub: the same with a bonnet
+const HAUL = { truck: [0.012, 0.04, 0.24, 0.3, 1.3, 2.3, 0.92], lorry: [0.012, 0.04, 0.23, 0.5, 1.35, 2.35, 0.92], ambulance: [0.165, 0.265, 0.41, 0.4, 1.08, 1.95, 0.86], stepvan: [0.07, 0.14, 0.2, 0.14, 1.15, 0, 0.94], snub: [0.2, 0.25, 0.3, 0.24, 1.15, 0, 0.92] };
+function haul(k, c, w, l, h, kind) {
+  const [a, b, e, t0, belt, top0, cw] = HAUL[kind], top = top0 || h - 0.22, z = t => (t - 0.5) * l, cab = k.sides ? sRGB(k.sides[0]) : c, body = k.sides ? sRGB(k.sides[1]) : c, seam = cab.clone().multiplyScalar(0.45);
+  const W0 = w * cw / 2, W1 = W0 * 0.92, clear = 0.4, floor = top0 ? 0.8 : 0.5, R = 0.42, RED = new THREE.Color(0xa01b16);
+  const quad = (q, col, photo) => {      // photo: [from, to along the length, half the part of the width] of the picture that lies on it
+    const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(), 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); m.computeVertexNormals();
+    if (!photo || k.plain) { k.raw(m, col); return; }
+    const [p0, p1, half] = photo, zs = q.map(v => v[2]), z0 = Math.min(...zs), z1 = Math.max(...zs), x1 = Math.max(...q.map(v => v[0]));
+    k.skin(m, undefined, 1, (x, zz) => [x / x1 * half * w, z(p0 + (p1 - p0) * (zz - z0) / (z1 - z0))]);
+  };
+  k.box(DARK, 0, 0.42, 0, w * 0.6, 0.3, l * 0.95);
+  // cab: up to the belt with rounded corners, the bonnet falling a little; above it the glass, leaning in
+  const hull = new THREE.Shape(), rc = Math.min(0.28, W0 * 0.3), n = -l / 2, m = z(e), drop = t => a > 0.05 ? Math.max(0, a - t) / a * 0.2 : 0;
+  hull.moveTo(-W0 + rc, n); hull.lineTo(W0 - rc, n); hull.quadraticCurveTo(W0, n, W0, n + rc); hull.lineTo(W0, m); hull.lineTo(-W0, m); hull.lineTo(-W0, n + rc); hull.quadraticCurveTo(-W0, n, -W0 + rc, n);
+  const g = new THREE.ExtrudeGeometry(hull, { depth: belt - clear, bevelEnabled: false, curveSegments: 4 }).rotateX(Math.PI / 2).translate(0, belt, 0), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > belt - 0.01) p.setY(i, belt - drop(p.getZ(i) / l + 0.5));
+  g.computeVertexNormals(); k.raw(g, cab);
+  if (a > 0.05) quad([[-W0 * 0.8, belt - drop(0.01) + 0.008, z(0.01)], [-W0 * 0.97, belt + 0.008, z(a)], [W0 * 0.97, belt + 0.008, z(a)], [W0 * 0.8, belt - drop(0.01) + 0.008, z(0.01)]], cab, [0.03, a - 0.02, 0.36]);
+  if (top0) quad([[-W1, top, z(b)], [-W1, top, z(e)], [W1, top, z(e)], [W1, top, z(b)]], cab, a > 0.05 ? [b + 0.01, e - 0.03, 0.36] : [0.07, 0.2, 0.32]);
+  quad([[-W0, belt, z(e)], [W0, belt, z(e)], [W1, top, z(e)], [-W1, top, z(e)]], cab);
+  quad([[-W0, belt, z(a)], [-W1, top, z(b)], [W1, top, z(b)], [W0, belt, z(a)]], cab);
+  const on = (s, u, t, out = 0.014) => [s * ((W0 + (W1 - W0) * u) + out), belt + (top - belt) * u, z(t)], lean = (x, u) => [x * (W0 + (W1 - W0) * u), belt + (top - belt) * u, z(a + (b - a) * u) - 0.016];
+  for (const [x0, x1] of [[-0.93, -0.02], [0.02, 0.93]]) quad([lean(x0, 0.06), lean(x0, 0.84), lean(x1, 0.84), lean(x1, 0.06)], DARK);
+  for (const s of [-1, 1]) {
+    quad([on(s, 0, a, 0), on(s, 0, e, 0), on(s, 1, e, 0), on(s, 1, b, 0)], cab);
+    const back = top0 ? e - 0.022 : t0 + 0.11, side = top0 ? 0.014 : w / 2 - W1 + 0.014, q = t => [on(s, 0.1, t, side), on(s, 0.84, t, side)];
+    if (top0) quad([on(s, 0.08, a + 0.022), on(s, 0.08, back), on(s, 0.84, back), on(s, 0.84, b + 0.018)], DARK);
+    else { const [q0, q1] = q(t0 + 0.012), [q2, q3] = q(back); for (const v of [q0, q1, q2, q3]) v[0] = s * (w / 2 + 0.014); quad([q0, q2, q3, q1], DARK); }
+    k.box(seam, s * (top0 ? W0 : w / 2), 0.55, z(back + 0.008), 0.02, belt - 0.6, 0.02); k.box(PALE, s * ((top0 ? W0 : w / 2) + 0.012), belt - 0.16, z(back - 0.02), 0.025, 0.03, 0.14);
+    k.box(DARK, s * (W0 + 0.14), belt + 0.28, z(a) + 0.02, 0.17, 0.36, 0.06); k.box(DARK, s * (W0 + 0.05), belt + 0.56, z(a) + 0.04, 0.16, 0.03, 0.03);     // mirrors
+    k.box(PALE, s * W0 * 0.72, 0.72, n - 0.005, W0 * 0.34, 0.14, 0.05); k.box(RED, s * w * 0.42, 0.62, l / 2 - 0.01, w * 0.1, 0.16, 0.05);
+    for (const t of kind === 'lorry' ? [0.13, 0.7, 0.85] : top0 && a < 0.05 ? [0.13, 0.76] : [0.15, 0.78]) {
+      k.raw(new THREE.CylinderGeometry(R, R, 0.26, 18).rotateZ(Math.PI / 2).translate(s * (w / 2 - 0.12), R, z(t)), TYRE);
+      k.raw(new THREE.CylinderGeometry(R * 0.5, R * 0.5, 0.02, 12).rotateZ(Math.PI / 2).translate(s * (w / 2 + 0.015), R, z(t)), METAL_GREY);
+      if (t > e) k.raw(new THREE.CylinderGeometry(R + 0.09, R + 0.09, 0.02, 18, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).translate(s * (w / 2 - 0.004), R, z(t)), DARK);
+    }
+  }
+  k.box(seam, 0, 0.62, n - 0.006, W0 * 0.95, 0.34, 0.03); k.box(DARK, 0, 0.36, n - 0.03, W0 * 1.9, 0.22, 0.14); k.box(DARK, 0, 0.42, l / 2 + 0.03, w * 0.92, 0.14, 0.1);      // grille, bumpers
+  // the box: picture on top, rails along its edges, doors at the tail
+  const zb = z((t0 + 1) / 2), lb = l * (1 - t0), rail = body.clone().multiplyScalar(0.7);
+  k.box(body.clone().multiplyScalar(1.04), 0, floor, zb, w, h - floor, lb);
+  quad([[-w / 2, h + 0.006, z(t0)], [-w / 2, h + 0.006, z(1)], [w / 2, h + 0.006, z(1)], [w / 2, h + 0.006, z(t0)]], body, { truck: [0.37, 0.96, 0.43], lorry: [0.58, 0.97, 0.44], ambulance: [0.41, 0.985, 0.455], stepvan: [0.25, 0.92, 0.4], snub: [0.35, 0.95, 0.43] }[kind]);
+  for (const s of [-1, 1]) {
+    k.box(rail, s * w / 2, floor, zb, 0.03, 0.09, lb + 0.02); k.box(rail, s * w / 2, h - 0.08, zb, 0.03, 0.07, lb + 0.02);
+    for (const t of [t0, 1]) k.box(rail, s * (w / 2 - 0.02), floor, z(t), 0.06, h - floor - 0.01, 0.03);
+    if (top0 && a < 0.05) k.box(PALE, s * w * 0.12, floor + 0.05, l / 2 + 0.02, 0.03, h - floor - 0.15, 0.03);       // locking bars
+    else k.box(DARK, s * w * 0.24, h - 1.05, l / 2 + 0.004, w * 0.34, 0.62, 0.02);
+  }
+  k.box(rail, 0, floor, l / 2 + 0.006, 0.02, h - floor - 0.1, 0.02);
+  if (kind === 'truck') { k.box(DARK, 0, top, z(0.105), 0.24, 0.05, 0.34); k.box(PALE, 0, 0.85, z((e + t0) / 2), w * 0.5, 0.7, l * (t0 - e) * 0.6); }       // roof hatch, tank behind the cab
+  if (kind === 'lorry') {
+    const zm = z((e + t0) / 2) + 0.03, lm = l * (t0 - e) - 0.06; k.box(rail, 0, floor, zm, w * 0.96, 0.16, lm);
+    for (const s of [-1, 1]) k.box(rail, s * w * 0.47, floor + 0.16, zm, 0.05, 0.3, lm);
+    for (let i = 0; i <= 4; i++) for (const s of [-1, 1]) k.box(rail, s * w / 2, floor, z(t0 + (1 - t0) * i / 4), 0.035, h - floor, 0.06);
+    k.raw(new THREE.CylinderGeometry(R, R, 0.24, 18).rotateZ(Math.PI / 2).translate(-(w / 2 + 0.06), 1.35, z(e + 0.01)), TYRE); k.raw(new THREE.CylinderGeometry(R * 0.5, R * 0.5, 0.26, 12).rotateZ(Math.PI / 2).translate(-(w / 2 + 0.06), 1.35, z(e + 0.01)), DARK);      // spare wheel
+  }
 }
 // a skin over rings [z, middle y, half width, half height] with rounded corners; a0 to a1: only that part of the way round (0 = right, .25 = top)
 function loft(rings, n = 20, a0 = 0, a1 = 1, r = 1) {
@@ -1446,13 +1532,7 @@ const BUILD = {
     ball(0.3, 0, 0.82, -l * 0.09, c, 0.5, 0.42, 1); ball(0.3, 0, 0.72, l * 0.14, TYRE, 0.55, 0.28, 1.05); ball(0.09, 0, 0.9, zf + 0.24, steel, 1, 1, 0.9);
     const y = 1.06, h = Math.max(w, 0.62) / 2; for (const x of [-1, 1]) { rod(0.016, [x * 0.08, 0.98, zf + 0.34], [x * h, y, zf + 0.5], steel); rod(0.024, [x * h * 0.72, y - 0.02, zf + 0.45], [x * h, y, zf + 0.5], TYRE); }
   },
-  truck(k, c, w, l, h = 2.9) {   // cab at the top, cargo box behind
-    const cab = l * 0.24, r = 0.45, z = -l / 2 + cab / 2;
-    k.box(DARK, 0, 0.45, 0, w * 0.8, 0.3, l * 0.96); k.box(c, 0, 0.5, z, w * 0.94, 1.7, cab, true);
-    k.box(DARK, 0, 1.35, -l / 2 - 0.01, w * 0.8, 0.65, 0.04); for (const a of [-1, 1]) k.box(DARK, a * w * 0.471, 1.35, z, 0.02, 0.6, cab * 0.6);
-    k.box(c.clone().multiplyScalar(1.05), 0, 0.75, cab / 2 + 0.06, w, h - 0.75, l - cab - 0.14, true);
-    for (const a of [-1, 1]) for (const b of [-0.37, 0.24, 0.38]) k.raw(new THREE.CylinderGeometry(r, r, 0.28, 16).rotateZ(Math.PI / 2).translate(a * (w / 2 - 0.16), r, b * l), TYRE);
-  },
+  ...Object.fromEntries(['truck', 'ambulance', 'stepvan', 'snub', 'lorry'].map(kind => [kind, (k, c, w, l, h = kind === 'truck' || kind === 'lorry' ? 2.9 : 2.6) => haul(k, c, w, l, h, kind)])),
 };
 const PROP = worn(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
@@ -1511,7 +1591,7 @@ function finishKit(k, photoMat) {
   if (k.leafySpray.length) add(k.leafySpray, leaved(leafy), true);
   if (k.farSpray.length) add(k.farSpray, leaved(aloft), true);
   if (photoMat) add(k.photo, photoMat, false);
-  add(k.aloft, aloft, false);
+  add(k.aloft, aloft, false); add(k.cut, leafy, false);
   k.fronts.forEach((l, i) => { const o = l.length && add(l, fading(i === 2 ? { vertexColors: true } : { map: [photoMat, aloft, , leafy][i].map }), false); if (o) o.receiveShadow = i === 2; });
   if (k.smoke.length) for (let n = 0; n < 3; n++) {        // puffs in three sizes, always facing the camera
     const l = k.smoke.filter(q => Math.min(2, Math.floor(q[3] * 3)) === n), o = new THREE.BufferGeometry();
@@ -2019,7 +2099,7 @@ if (M.ground) {
   }
   if (M.street?.crowns) leafy = mat(0xffffff, { map: tex(M.street.crowns, [0, 0, 1, 1]), roughness: 1 });
   // around the building; what is taller than a van would stand in the way of a single floor
-  const all = M.street?.items || [], soft = ['tree', 'bare', 'pine', 'palm', 'bush', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'rubble'];
+  const all = M.street?.items || [], soft = ['tree', 'bare', 'pine', 'palm', 'bush', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'ambulance', 'stepvan', 'snub', 'lorry', 'bike', 'rubble'];
   const high = all.filter(i => !soft.includes(i[0]) && (i[7] || 0) + (i[9] || 0) - Math.max(i[10] || 0, 0) > 2.6);
   // walls go with the roof that stands on them
   const under = i => !soft.includes(i[0]) && (i[7] || 0) > 1.4 && high.some(h => {
