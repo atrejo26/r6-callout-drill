@@ -34,7 +34,9 @@ def edges(shapes, sides, outer=False):
 
 def glow(art, K, shapes, sides, mk, m, step=1.2):
     """The light and colour that the painted floor throws on the walls, for walls without a picture of their own: along every
-    indoor edge a colour (rrggbb, 80 = no change) at both ends and about every step metres between, blurred over half a metre."""
+    indoor edge a colour (rrggbb, 80 = no change) at both ends and about every step metres between, blurred over half a metre;
+    then < when another wall stands forward at its first end, > for its last: a corner, where less light gets to."""
+    stands = cv2.erode(np.maximum.reduce([mk[k] for k in ('walls', 'soft', 'windows')]).astype(np.uint8), np.ones((3, 3), np.uint8))
     ok = (mk['slab'] & (1 - cv2.dilate(np.maximum.reduce([mk[k] for k in ('walls', 'soft', 'windows', 'doors')]), np.ones((5, 5), np.uint8)))).astype(np.float32)
     small = cv2.resize(art[..., :3], ok.shape[::-1], interpolation=cv2.INTER_AREA) if K > 1 else art[..., :3]
     light = (small / 255.).astype(np.float32) ** 2.2
@@ -54,6 +56,11 @@ def glow(art, K, shapes, sides, mk, m, step=1.2):
         if near[y, x].max() < .25:                                           # no floor there: the outside of a Basement wall
             continue
         out[key][i][j][q] = ''.join('%02x%02x%02x' % tuple(int(v) for v in np.clip(c * 128, 0, 255)) for c in tint[y, x])
+        d = (b - a) / max(np.hypot(*(b - a)), 1e-6)
+        for e, way, sign in (a, -d, '<'), (b, d, '>'):
+            c = np.round(e + way * .1 / m + n * .2 / m).astype(int)
+            if 0 <= c[0] < w and 0 <= c[1] < h and stands[c[1], c[0]]:
+                out[key][i][j][q] += sign
     return out
 
 

@@ -300,12 +300,16 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow, seen) {
         groups[3].push([p[0], h, -p[1], dy / l, 0, dx / l, at[p === a ? 0 : 1] / W, 1 - (y + 0.5 + (1 - (h - floor) / WALL) * (skin.rows - 1)) / H, 1]);
       return;
     }
-    const c = !out && tint ? tint.match(/../g).map(v => parseInt(v, 16) / 128) : [1, 1, 1], k = Math.max(1, c.length / 3 - 1);
-    const shade = (i, y) => { const j = 3 * Math.min(back ? k - i : i, c.length / 3 - 1), v = lit(y); return [c[j] * v, c[j + 1] * v, c[j + 2] * v]; };
-    const on = i => i === k ? b : [a[0] + dx * i / k, a[1] + dy * i / k];
-    for (let i = 0; i < k; i++) for (const [e, y] of [[i, lo], [i + 1, lo], [i + 1, hi], [i, lo], [i + 1, hi], [i, hi]]) {
-      const p = on(e);
-      groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), shade(e, y)]);
+    // places along the face: how far (0 to 1), and the light there; it falls off towards a corner with another wall
+    const c = !out && tint ? tint.match(/[0-9a-f]{2}/g).map(v => parseInt(v, 16) / 128) : [1, 1, 1], k = Math.max(1, c.length / 3 - 1), ends = !out && tint ? [tint.includes(back ? '>' : '<'), tint.includes(back ? '<' : '>')] : [], at = Array.from({ length: k + 1 }, (_, i) => i / k);
+    for (const m of [0.15, 0.6]) { if (ends[0] && m < l * (ends[1] ? 0.5 : 1)) at.push(m / l); if (ends[1] && m < l * (ends[0] ? 0.5 : 1)) at.push(1 - m / l); }
+    at.sort((p, q) => p - q);
+    const dim = m => m < 0.15 ? 0.66 + m / 0.15 * 0.17 : m < 0.6 ? 0.83 + (m - 0.15) / 0.45 * 0.17 : 1;
+    const light = at.map(t => { const s = (back ? 1 - t : t) * k, i = Math.min(Math.floor(s), k - 1), f = s - i, v = (ends[0] ? dim(t * l) : 1) * (ends[1] ? dim((1 - t) * l) : 1); return [0, 1, 2].map(n => (c.length > 3 ? c[i * 3 + n] * (1 - f) + c[i * 3 + 3 + n] * f : c[n]) * v); });
+    const on = at.map(t => t === 0 ? a : t === 1 ? b : [a[0] + dx * t, a[1] + dy * t]);
+    for (let i = 1; i < at.length; i++) if (at[i] - at[i - 1] > 1e-4) for (const [e, y] of [[i - 1, lo], [i, lo], [i, hi], [i - 1, lo], [i, hi], [i - 1, hi]]) {
+      const p = on[e], v = lit(y);
+      groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), light[e].map(q => q * v)]);
     }
   };
   // the end of a wall, in a doorway: no picture of its own, so it takes the colours at the corner of the face beside it
