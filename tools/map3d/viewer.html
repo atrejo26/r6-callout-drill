@@ -2523,8 +2523,8 @@ function hillside({ nx, ny, z, full, cut }, r, eye, apron) {
   const below = M.ground.hills.below, fold = (v, a, b) => a + Math.abs(((v - a) % (2 * (b - a)) + 2 * (b - a)) % (2 * (b - a)) - (b - a)), dark = new Map();
   const unseen = k => {
     if (!dark.has(k)) {
-      const [x, y3, y] = [pos[3 * k], pos[3 * k + 1], -pos[3 * k + 2]], lit = below[2] && x > below[2][0] && x < below[2][2] && y > below[2][1] && y < below[2][3], b = below[lit ? 3 : y3 < M.ground.hills.rest + 0.4 ? 1 : 0];
-      pos.push(x, y3, -y); nor.push(0, lit ? 1 : -1, 0); uv.push(fold(x, b[0], b[2]), fold(y, b[1], b[3])); dark.set(k, pos.length / 3 - 1);
+      const [x, y3, y] = [pos[3 * k], pos[3 * k + 1], -pos[3 * k + 2]], lit = below[2] && x > below[2][0] && x < below[2][2] && y > below[2][1] && y < below[2][3], sea = y3 < M.ground.hills.rest + 0.4, b = below[lit ? 3 : sea ? 1 : 0];
+      pos.push(x, y3, -y); nor.push(0, lit || sea ? 1 : -1, 0); uv.push(fold(x, b[0], b[2]), fold(y, b[1], b[3])); dark.set(k, pos.length / 3 - 1);
     }
     return dark.get(k);
   };

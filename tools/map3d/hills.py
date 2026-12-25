@@ -390,8 +390,8 @@ def apply(model, spec, to_m):
         ground['hills']['base'] += deck_walls(hills, unary_union([Polygon(r).buffer(0.3) for r in rings + pits]), spec.get('deck_thick', 99))
         if 'below' in spec:
             ground['hills']['below'] = [[*to_m(b[0], b[3]), *to_m(b[2], b[1])] for b in spec['below']]
-        ground['hills']['over'] = [[[[round(x, 2), round(y, 2)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *(q for q in p.interiors if Polygon(q).area > 30))]
-                                   for p in getattr(whole, 'geoms', [whole])]          # through a small gap the picture shows beams, not land
+        ground['hills']['over'] = [[[[round(x, 2), round(y, 2)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *(q for q in p.interiors if Polygon(q).area > 30 and 'seen' not in spec), *(Polygon([to_m(*c) for c in q]).exterior for q in spec.get('seen', [])))]
+                                   for p in (lambda w: getattr(w, 'geoms', [w]))(whole.buffer(spec['over'], join_style=2) if 'over' in spec else whole)]          # through a small gap the picture shows beams, not land
         ground['hills']['decks'] = [[[[round(x, 3), round(y, 3)] for x, y in list(r.coords)[:-1]] for r in (p.exterior, *p.interiors)]
                                     for p in getattr(paved, 'geoms', [paved]) if p.geom_type == 'Polygon' and p.area > 0.01]
     rim = rims(hills, rings)

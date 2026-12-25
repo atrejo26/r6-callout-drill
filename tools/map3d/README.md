@@ -123,6 +123,8 @@ Trees and rocks wear the picture seen from above unless given a colour.
 their tops then wear the picture where that camera saw them, they take their tone from there, and what is painted of them beside their foot is taken off the ground.
 A thing painted at (x, y) with its top at height h stands at camera + ((x, y) - camera) * (1 - h / camera's height), and is that much smaller. Palms and trees: their foot, the painted
 crown as tenth value. To check which of the two a piece was written at, slide its outline along the line to the camera and compare it with the painting's edges.
+`hills.over` (metres) widens the outline of a raised deck, as the camera saw it, so that its painted parapets do not lie on the land or water beside it; `hills.seen` are outlines of the
+land or water that the camera saw through openings in the deck. A `house` that runs past the sheet's edge gets no picture: split it there. `helicopter` narrower than 1 m across: without rotor.
 Land lower than the 1F level reaches past the sheet's edge as far as it was seen (`reach()` in the viewer).
 `street.camera` `[x, y, height m]` is for maps whose surroundings are drawn in perspective: the place the street picture was taken
 from. A `house` in `items` stands on its true foot and wears roof AND fronts as that camera saw them. Its foot is
