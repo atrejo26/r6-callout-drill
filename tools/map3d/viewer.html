@@ -280,7 +280,7 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow) {
   polys.forEach((p, i) => p.forEach((ring, j) => {
     const area = ring.reduce((t, a, n) => { const b = ring[(n + 1) % ring.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0);
     const turn = (area > 0) === (j === 0);      // walk with the solid on the left
-    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = !out && skin && (own(i, j, n) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.9 && beside(i, j, n, ring.length)); const tint = glow?.[i]?.[j]?.[n]; turn ? quad(a, b, out, strip, false, tint) : quad(b, a, out, strip, true, tint); });
+    ring.forEach((a, n) => { const b = ring[(n + 1) % ring.length]; const out = sides[i]?.[j]?.[n] === '1', strip = skin && (own(i, j, n) || !out && Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.9 && beside(i, j, n, ring.length)); const tint = glow?.[i]?.[j]?.[n]; turn ? quad(a, b, out, strip, false, tint) : quad(b, a, out, strip, true, tint); });
   }));
   for (const [y, up] of [[z1, 1], [z0, -1]]) {
     if (up < 0 && z0 <= floor) continue;        // stands on the floor

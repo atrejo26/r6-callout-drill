@@ -34,7 +34,8 @@ floor's picture to another's: `x1F = x * scale + dx`, then undo the other floor'
 
 On floors painted in perspective (`lean`, below) the art also shows the faces of the walls that look towards the
 camera. `skins.py` cuts them out, stretches them to size and packs them into `walls<floor>.webp`; walls that face
-away take the colours of the walls seen in the same room. On the other maps the inner walls are plain. Plain walls,
+away take the colours of the walls seen in the same room. Outer walls of 2.8 m and more whose face is seen wide enough
+wear their picture too; the others keep the map's facade. On the other maps the inner walls are plain. Plain walls,
 on every map, are tinted by the light and colour of the painted floor in front of them (`glow` in `skins.py`).
 
 The floor under and right beside the walls is painted over with the floor next to it (`flatten` in `lean.py`), as the

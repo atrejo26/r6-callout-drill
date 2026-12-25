@@ -1,4 +1,4 @@
-"""The look of the inner walls, taken from the floor pictures that are painted in perspective (lean.py).
+"""The look of the walls, taken from the floor pictures that are painted in perspective (lean.py).
 
 There every wall that faces the point the camera hangs over shows its face, squeezed into a strip between its foot and its
 top. straighten() cuts these strips out and stretches them to the wall's true size. A wall that faces away is not in the
@@ -11,11 +11,13 @@ import cv2
 import numpy as np
 
 PER_M, ROWS, WIDE = 56, 96, 2048          # strip pixels per metre along the wall and from top to foot; picture width
+OUTER = 20                                # an outer wall needs this many: the viewer's facade is no worse than a blur
+FRONT = 2.8                               # metres: shorter pieces of outer wall stay plain
 MIN, THIN, CLEAR = 11, 5, 32              # strips seen narrower than MIN picture pixels only lend the room their colours, under THIN nothing; from CLEAR on they are sharp
 
 
-def edges(shapes, sides):
-    """(key, polygon, ring, edge, a, b, normal out of the solid) of every indoor edge."""
+def edges(shapes, sides, outer=False):
+    """(key, polygon, ring, edge, a, b, normal out of the solid) of every indoor (or: outdoor) edge."""
     for key in shapes:
         for i, p in enumerate(shapes[key]):
             for j, ring in enumerate(p):
@@ -24,7 +26,7 @@ def edges(shapes, sides):
                 left = (np.sum(R[:, 0] * N[:, 1] - N[:, 0] * R[:, 1]) > 0) == (j == 0)      # the solid lies left of a -> b
                 for q, (a, b) in enumerate(zip(R, N)):
                     l = np.hypot(*(b - a))
-                    if l < .5 or (sides[key][i][j][q] if key in sides else '0') == '1':
+                    if l < .5 or ((sides[key][i][j][q] if key in sides else '0') == '1') != outer:
                         continue
                     u = (b - a) / l
                     yield key, i, j, q, a, b, np.array([u[1], -u[0]]) * (1 if left else -1)
@@ -71,16 +73,17 @@ def straighten(art, K, lean, shapes, sides, mk, m):
     top, high = lean.top, lean.top / lean.c                                  # of the walls, of the camera
     z = top * (1 - (np.arange(ROWS) + .5) / ROWS)
     seen, plain, looks = [], [], {}
-    for key, i, j, q, a, b, n in edges(shapes, sides):
+    for key, i, j, q, a, b, n, out in [(*e, False) for e in edges(shapes, sides)] + [(*e, True) for e in edges(shapes, sides, True)]:
         s = np.linspace(.1, .9, 7)[:, None]
         near = np.concatenate([at(rooms, a + (b - a) * s + n * d) for d in (3, 6, 10)])
         near = near[near > 0]
-        room = np.bincount(near).argmax() if len(near) else 0
+        room = -1 if out else np.bincount(near).argmax() if len(near) else 0
         mid, l = (a + b) / 2, np.hypot(*(b - a))
         strip = 0 if lean.stands(mid) else -((mid - lean.F) / (1 - lean.c) * lean.c) @ n
         where = (key, i, j, q)
-        if strip < THIN or l * m < .3:
-            plain.append((where, room))
+        if strip < (OUTER if out else THIN) or l * m < .3:
+            if not out:
+                plain.append((where, room))
             continue
         cols = max(4, int(round(l * m * PER_M)))
         foot = a + (b - a) * ((np.arange(cols) + .5) / cols)[:, None]
@@ -101,6 +104,10 @@ def straighten(art, K, lean, shapes, sides, mk, m):
             bad |= glare
         if im.shape[2] > 3:
             bad |= im[..., 3] < 200
+        if out:
+            if bad.mean() < .4:
+                seen.append((where, room, im[..., :3], bad, strip))
+            continue
         if bad.mean() > .65:
             plain.append((where, room))
             continue
@@ -109,6 +116,11 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         else:
             seen.append((where, room, im[..., :3], bad, strip))
         looks.setdefault(room, []).append((im[..., :3], bad))
+    # outdoors only whole walls, with the windows and doors in them: a short piece beside plain ones is a patch
+    span = lambda w: [np.asarray(shapes[w[0]][w[1]][w[2]][(w[3] + k) % len(shapes[w[0]][w[1]][w[2]])], float) for k in (0, 1)]
+    long = [span(f[0]) for f in seen if f[1] < 0 and np.hypot(*np.subtract(*span(f[0]))) * m >= FRONT]
+    beside = lambda w: any(np.hypot(*(p - q)) * m < .3 for p in span(w) for c in long for q in c)
+    seen = [f for f in seen if f[1] >= 0 or np.hypot(*np.subtract(*span(f[0]))) * m >= FRONT or f[0][0] != 'walls' and beside(f[0])]
     colours = {}
     for room, faces in looks.items():
         im, bad = np.concatenate([f[0] for f in faces], 1), np.concatenate([f[1] for f in faces], 1)
@@ -137,7 +149,7 @@ def straighten(art, K, lean, shapes, sides, mk, m):
             if room in colours:
                 far = np.clip(cv2.distanceTransform(cv2.copyMakeBorder(bad.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_REPLICATE), cv2.DIST_L2, 3)[1:-1, 1:-1] / 14, 0, 1)[..., None]
                 im = (im * (1 - far) + colours[room][:, None] * far).astype(np.uint8)
-        t = np.clip((strip - MIN) / (CLEAR - MIN), 0, 1)                      # a narrow strip stretched to a wall is all streaks: keep its tones only
+        t = np.clip((strip - MIN) / ((CLEAR if room >= 0 else .7 * CLEAR) - MIN), 0, 1)                      # a narrow strip stretched to a wall is all streaks: keep its tones only
         if t < 1:
             t = t * t * (3 - 2 * t)
             own = cv2.GaussianBlur(np.median(im, 1).astype(np.float32)[:, None], (1, 9), 0)
@@ -165,12 +177,19 @@ def straighten(art, K, lean, shapes, sides, mk, m):
         row[0] += im.shape[1]
     if not done:
         return None, None
-    lum = np.concatenate([d.reshape(-1, 3) for d in done]) @ np.array([.2126, .7152, .0722])
+    inside = [done[index[w]] for w, room, *_ in seen if room >= 0] + [done[index[c]] for c in colours]
+    lum = np.concatenate([d.reshape(-1, 3) for d in inside or done]) @ np.array([.2126, .7152, .0722])
     g = np.clip(np.log(.26) / np.log(np.clip(np.median(lum) / 255, .02, .95) ** .78), .6, 1) * .78
     out = (255 * ((out / 255. + .02) / 1.02) ** g).round().astype(np.uint8)   # the paintings are dark, some almost black
+    outdoors = [index[w] for w, room, *_ in seen if room < 0]
+    if outdoors:                                                               # beside the viewer's own facades: lifted out of their painted shade
+        cut = {i: np.s_[places[i][1] - rim:places[i][1] + ROWS + rim, places[i][0] - rim:places[i][0] + places[i][2] + rim] for i in outdoors}
+        lit = np.median(np.concatenate([out[c].reshape(-1, 3) for c in cut.values()]) @ np.array([.2126, .7152, .0722]))
+        for c in cut.values():
+            out[c] = np.clip(out[c] * np.clip(92 / max(lit, 1), 1, 1.6), 0, 255)
     skin = dict(size=[WIDE, out.shape[0]], rows=ROWS, strips=[places[i] for i in range(len(done))],
                 at={key: [[[-1] * len(r) for r in p] for p in shapes[key]] for key in shapes})
-    for (key, i, j, q), *_ in seen:
+    for (key, i, j, q), *_ in seen:                                            # an outer face without a picture keeps the viewer's facade
         skin['at'][key][i][j][q] = index[key, i, j, q]
     for (key, i, j, q), room in plain:
         skin['at'][key][i][j][q] = index.get(room, -1) if room else -1
