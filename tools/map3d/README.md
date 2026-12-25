@@ -74,7 +74,7 @@ Per floor, all optional:
 | key | value |
 |---|---|
 | `items` | `[type, cx, cy, width, depth, degrees clockwise, height m, "#rrggbb", lift m]`; all after depth optional (`null` skips one). A colour replaces the floor photo's; lift raises it off the floor |
-| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`, with `90, "#rrggbb"` behind it dense slats of that colour running west to east; `["garland", width, [[x,y,height],...], null, "#rrggbb"]` fir twigs with small lights, hung from point to point; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, poles, arches, a crane's arm (thickness 0: a round pipe or hose, bent smoothly at its points); `["wire", diameter, points, height, "#rrggbb", lift, bracket]` is a coil of barbed wire, held by brackets when a length for them is given; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["earth", 0, outline, height, "#rrggbb"]` is solid ground around a dug passage, rock on all sides, given where it truly stands; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. `["board", 5, [[x0,y0],[x1,y1]], 1.5, "#rrggbb", 1.0]` closes a window: give it on the wall as drawn, it stays exactly in that wall. A sixth entry on any path lifts it off the floor |
+| `paths` | `["counter" or "lowwall", thickness, [[x,y],...], height m, "#rrggbb"]` along a line (counter curves are smoothed); `["pergola", slat spacing, outline]`, with `90, "#rrggbb"` behind it dense slats of that colour running west to east; `["garland", width, [[x,y,height],...], null, "#rrggbb"]` fir twigs with small lights, hung from point to point; `["flag", 1, [[x,y,height],...], null, "#rrggbb"]` one stripe of a flag between two points on its pole and two at the loose end; `["girder", width, [[x,y,height],...], thickness, "#rrggbb"]` runs freely through points in space: beams, poles, arches, a crane's arm (thickness 0: a round pipe or hose, bent smoothly at its points); `["wire", diameter, points, height, "#rrggbb", lift, bracket]` is a coil of barbed wire, held by brackets when a length for them is given; `["platform", 0, outline, height]` is a solid of any shape with the picture on top; `["earth", 0, outline, height, "#rrggbb"]` is solid ground around a dug passage, rock on all sides, given where it truly stands; `["bars", thickness, points, height, "#rrggbb"]` is a row of upright bars. `["board", 5, [[x0,y0],[x1,y1]], 1.5, "#rrggbb", 1.0]` closes a window: give it on the wall as drawn, it stays exactly in that wall. A sixth entry on any path lifts it off the floor |
 | `stairs` | see below |
 | `voids` | `[x0,y0,x1,y1]` cut out of this floor: stairwells, small atria |
 | `void_polys` | the same as outlines. Also turns off the automatic opening search (2F and up), so list every opening |
@@ -155,7 +155,7 @@ stairwell and a `norail` box where the stair comes out. Outdoor stairs work the 
 
 Treads and landings wear the picture of the stairs and take the colour of their sides from it (`"color"` sets another).
 A stair outside 1F's floor picture wears the street's. Flights that climb less than 0.7 m get no handrail; `"rail"` true or
-false decides otherwise. An `arc` gets stone sides, a wooden rail and posts, and shows its `color` on the treads too (a carpet). `color` is `[r,g,b]` here, not `"#rrggbb"`.
+false decides otherwise, and `"plain": true` leaves the treads in the plain `color` (Labs' outdoor stair, whose picture is black). An `arc` gets stone sides, a wooden rail and posts, and shows its `color` on the treads too (a carpet). `color` is `[r,g,b]` here, not `"#rrggbb"`.
 
 ## Reading the art
 
@@ -183,6 +183,14 @@ false decides otherwise. An `arc` gets stone sides, a wooden rail and posts, and
 - Parts of a building that are closed off for good are plain white in the drawings. They become solid wall; the build gives
   their tops a hatched field (`closed` in `model.json`), so that nothing has to be entered for them.
 - Paper litter, rugs, floor stains and light patches are not furniture.
+- `antenna` is a microwave dish with a cone on its other side: `w` its width, `d` the length of the cone, `deg` where the rounded
+  side looks, the height its top. Tall things on a roof lean outwards in the drawing: Lair's two aerial masts look like a beam
+  lying on the roof with a red dot at its end, which is the warning light on top of the mast.
+- `pilaster` (street only) is a `box` that belongs to the outer wall. Other outdoor items near a wall are moved along with it;
+  this one stays at its true place (the pale pillars of Kafe's front).
+- A thin `box` in mid-air (lift .3 to 1.8 m, no thicker than .4 m) that touches nothing is moved up to .3 m onto the nearest wall.
+  Use a `girder` for flanges and other strips that must not move.
+- `glass` deeper than .4 m is a glass roof, the height its top.
 - Lamps hang under the ceiling or on a wall: `pendant`, `chandelier`, `globes`, `globe`, or a small `box` or `drum` in its own colour
   with a lift of 1.9 m or more. Their picture is wiped off the floor below. A round `bush` that hangs above 1.5 m is a hanging basket. A `box`, `drum`, `ball` or `bush` that hangs higher
   than 1.8 m and touches nothing gets a bracket to the wall beside it or a rod to the ceiling by itself (`hold` in `build_model.py`).

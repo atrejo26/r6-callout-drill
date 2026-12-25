@@ -823,7 +823,15 @@ const BUILD = {
     for (let i = 0; i <= n; i++) k.raw(slope(new THREE.BoxGeometry(0.08, 0.08, len)).translate((i / n - 0.5) * (w - 0.08), 0, 0), steel);
     k.glass.push(k.place(slope(new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2)).toNonIndexed()));
   },
-  glass(k, c, w, d, h = 2) {   // pane in a steel frame, w along it
+  glass(k, c, w, d, h = 2) {   // pane in a steel frame, w along it. Deeper than 0.4 m: a glass roof, h its top
+    if (d > 0.4) {
+      k.glass.push(k.place(new THREE.BoxGeometry(w - 0.06, 0.02, d - 0.06).toNonIndexed().translate(0, h - 0.05, 0)));
+      for (const a of [-1, 1]) { k.box(c, a * (w / 2 - 0.03), h - 0.08, 0, 0.06, 0.08, d); k.box(c, 0, h - 0.08, a * (d / 2 - 0.03), w, 0.08, 0.06); }
+      const n = Math.round(d / 1.4), m = Math.round(w / 0.6);
+      for (let i = 1; i < n; i++) k.box(c, 0, h - 0.08, (i / n - 0.5) * d, w, 0.08, 0.06);
+      for (let i = 1; i < m; i++) k.box(c, (i / m - 0.5) * w, h - 0.08, 0, 0.05, 0.08, d);
+      return;
+    }
     k.glass.push(k.place(new THREE.BoxGeometry(w, h - 0.12, 0.02).toNonIndexed().translate(0, h / 2, 0)));
     for (const y of [0, h - 0.06]) k.box(c, 0, y, 0, w, 0.06, d);
     for (const a of [-1, 1]) k.box(c, a * (w / 2 - 0.03), 0.06, 0, 0.06, h - 0.12, d);
@@ -852,6 +860,10 @@ const BUILD = {
     k.cyl(DARK, 0, 0, 0, 0.09, 0.06, h * 0.55);
     k.raw(new THREE.SphereGeometry(w * 0.72, 24, 8, 0, Math.PI * 2, 0, 0.77).rotateX(Math.PI).translate(0, w * 0.72, 0).rotateX(tip).translate(0, h * 0.45, 0), c);
     k.raw(new THREE.CylinderGeometry(0.02, 0.02, w * 0.5, 6).translate(0, w * 0.25, 0).rotateX(tip).translate(0, h * 0.45, 0), DARK);
+  },
+  antenna(k, c, w, d, h = w) {   // microwave dish: rounded on one side (deg: where that looks), a cone d long on the other. Height is its top
+    const r = w / 2, P = [[0.001, 0], [0.09, 0], [0.32, 0.28], [0.65, 0.54], [0.88, 0.76], [0.98, 0.92], [1, 1], [0.9, 1.07], [0.7, 1.13], [0.4, 1.18], [0.001, 1.2]];
+    k.raw(new THREE.LatheGeometry(P.map(([a, b]) => new THREE.Vector2(a * r, b * d)), 28).rotateX(-Math.PI / 2).translate(0, h - r, d / 2), c);
   },
   // overhead and rounded shapes. Height is the underside for beam and canopy, the total for dome and drum
   beam(k, c, w, d, h = 2.6) { k.box(c, 0, h, 0, w, 0.3, d, true); },
@@ -1440,6 +1452,15 @@ function garland(k, { pts, w, color }) {
   k.plain = was;
   for (let i = 0, n = Math.round(L / 0.16); i < n; i++) { way.getPointAt((i + 0.5) / n, v); const [s, t] = turn(); k.raw(new THREE.OctahedronGeometry(0.022).translate(v.x + s * w * 0.42, v.y + t * w * 0.42, v.z + s * w * 0.42), sRGB([[255, 214, 120], [214, 40, 34], [70, 110, 230], [255, 214, 120], [60, 190, 90]][i % 5])); }
 }
+// flag: one stripe of cloth between two points on the pole and two at its loose end, in folds
+function flag(k, { pts, color }) {
+  const [a, b, c, d] = pts, N = 10, V = [], at = (t, s) => {
+    const m = i => (a[i] + (b[i] - a[i]) * s) * (1 - t) + (d[i] + (c[i] - d[i]) * s) * t, sag = 0.12 * Math.sin(Math.PI * t), f = 0.05 * Math.sin(t * 9) * Math.min(1, t * 3);
+    return [m(0) + f * 0.4, m(2) - sag, -m(1) + f];
+  };
+  for (let i = 0; i < N; i++) for (const q of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) V.push(at((i + q[0]) / N, q[1]));
+  for (const back of [0, 1]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V.map((_, i) => V[back ? i - i % 3 + [0, 2, 1][i % 3] : i]).flat(), 3)); g.computeVertexNormals(); k.raw(g, sRGB(color), k.soft); }
+}
 function pergola(k, { pts, w, h, color }) {      // h = 90: slats from west to east
   const wood = h === 90 ? sRGB(color) : new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
   const edge = x => {   // lowest outline point at this x
@@ -1558,6 +1579,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   for (const p of (f.props?.paths || []).filter(p => p.type === 'wire')) coil(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'girder')) girder(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const p of (f.props?.paths || []).filter(p => p.type === 'garland')) garland(k.at([0, 0, 0, 0, 0, 0]), p);
+  for (const p of (f.props?.paths || []).filter(p => p.type === 'flag')) flag(k.at([0, 0, 0, 0, 0, 0]), p);
   for (const c of f.cloths || []) awning(k, c);
   const g = finishKit(k, photoMat), sides = {};
   const farOut = p => aloft && near && p.pts.some(([x, y]) => x < near[0] || x > near[0] + near[2] || y < near[1] || y > near[1] + near[3]);
@@ -1570,7 +1592,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
     const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0), wall = own[c.getHex()] ??= worn(mat(c, { vertexColors: true }));
     g.add(body(walls, wall), body(roof, m));
   }
-  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'garland', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
+  for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'garland', 'flag', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
     const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= worn(mat(c, { vertexColors: true })), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side], p.type !== 'earth');
     if (wild && !p.plain && p.type === 'platform') seenLow(m.geometry);
     g.add(m, outline(m));
@@ -1588,7 +1610,7 @@ function buildStairs(f, z, photoMat, out) {   // out: those that the street's pi
       for (let i = 0; i < p.count; i++) { const x = p.getX(i) * pw / wide, l = p.getZ(i) * pl / long; uv.setXY(i, px + x * c + l * n, py + x * n - l * c); }
       k.photo.push(k.place(g));
     };
-    const flat = (w, d, y, lz) => tread(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, y + 0.006, lz));
+    const flat = (w, d, y, lz) => s.plain || tread(new THREE.PlaneGeometry(w, d).toNonIndexed().rotateX(-Math.PI / 2).translate(0, y + 0.006, lz));
     if (s.kind === 'landing') { k.at([0, s.x, s.y, 0, 0, 0]).box(s.color ? sRGB(s.color) : STEP, 0, s.at * FH - 0.22, 0, s.w, 0.22, s.l); flat(s.w, s.l, s.at * FH, 0); continue; }
     const n = Math.round((s.to - s.from) * FH / 0.19), rise = (s.to - s.from) * FH / n, y0 = s.from * FH;
     const c = s.color ? sRGB(s.color) : STEP;

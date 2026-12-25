@@ -31,7 +31,7 @@ TOPS = dict(half=.75, desk=.76, table=.76, round=.75, counter=1.04, bench=.46, s
             palm=4, car=1.1, estate=1.5, pickup=1.4, van=1.8, swat=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, helicopter=1.6, trailer=.9, bicycle=.9, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
 ROUND = {'bin', 'chandelier', 'folded', 'globe', 'globes', 'pendant', 'round', 'barrel', 'pot', 'drum', 'dome', 'parasol', 'tree', 'bare', 'pine', 'palm', 'stool'}
-OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'mast', 'rubble', 'rock', 'bush', 'potted', 'heap', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
+OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'antenna', 'mast', 'rubble', 'rock', 'bush', 'potted', 'heap', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle'}
 OFF = {'chandelier', 'folded', 'globe', 'globes', 'leaves', 'palm', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 
@@ -313,6 +313,9 @@ def stand(extra, lean, mk, storey, ground=False):
     items = []
     for it in extra.get('items', []):
         t, x, y, w, d, deg, h, col, lift = (list(it) + [None] * 9)[:9]
+        if ground and t == 'pilaster':                      # part of the outer wall: given at its true place
+            items.append(['box', *it[1:]])
+            continue
         top = 0 if ground else top_of(t, h, lift)
         there = own and own.own_box([x, y, w, d, deg or 0])
         if there:
@@ -330,7 +333,7 @@ def stand(extra, lean, mk, storey, ground=False):
     out['items'] = items
     paths = []
     for t, w, pts, *r in extra.get('paths', []):
-        if t in ('girder', 'garland'):                      # points with heights
+        if t in ('girder', 'garland', 'flag'):                      # points with heights
             paths.append([t, w, [[*(round(float(v), 2) for v in (own.foot(p[:2], p[2]) if own else p[:2])), p[2]] for p in pts], *r])
             for p, q in zip(pts, pts[1:]) if t == 'garland' else ():      # it hangs clear of the floor: is only taken out of its picture
                 box = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, w + 4, float(np.hypot(q[0] - p[0], q[1] - p[1])) + 4, float(np.degrees(np.arctan2(q[1] - p[1], q[0] - p[0]))) - 90]
