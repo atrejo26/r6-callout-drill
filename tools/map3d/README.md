@@ -240,6 +240,9 @@ false decides otherwise, and `"plain": true` leaves the treads in the plain `col
 - Extinguishers and cameras are symbols on the map. One over a void belongs to the floor below and is left out above.
 - In the 1F view a `platform` lifted over an `open` part of the street is left out with the roofs.
 
+Touch screens have no keyboard: in freecam and on foot a stick under the left thumb moves, a finger on the picture looks around, two buttons go up and
+down. The shining parts of lamps have a vertex colour above 1 (`lit` in `viewer.html`), so they look bright in any light without being a light.
+
 ## Ground that is not flat
 
 - `street.hills` (hills.py): `points` [x, y, height above 1F in metres] wherever the art tells the height, `rest` for the

@@ -39,6 +39,7 @@ button { font: inherit; color: var(--text); background: transparent; border: 1px
 button:hover { background: var(--hover); }
 button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 #help { right: 12px; bottom: 12px; padding: 8px 12px; font-size: 12px; color: var(--muted); max-width: 300px; }
+#helpTouch { display: none; }
 #help b { color: var(--text); font-weight: 600; }
 #credit { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; }
 #mode { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); padding: 4px 12px; font-size: 12px; pointer-events: none; }
@@ -64,6 +65,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 @media (hover: none) and (pointer: coarse) {   /* no keyboard: a stick under the left thumb */
   body.free #stick { display: block; } body.free:not(.walk) #lift { display: flex; }
   body.free #mode { left: 50%; top: auto; bottom: 12px; transform: translateX(-50%); }
+  body.free #help, #helpOrbit { display: none; } #help #helpTouch { display: block; }
 }
 #bMore { display: none; }
 #touch { display: none; font-size: 12px; color: var(--muted); }
@@ -125,6 +127,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   <b>Shift</b> faster · <b>Wheel</b> speed · <b>F</b> back to overhead</div>
   <div id="helpWalk" hidden><b>Drag</b> look · <b>WASD</b> walk · <b>Shift</b> run<br>
   Stairs work on foot, and open hatches drop you down · <b>V</b> back to overhead</div>
+  <div id="helpTouch"><b>One finger</b> pan · <b>Two fingers</b> zoom and turn<br><b>Freecam</b> and <b>Walk</b>: the stick moves you, a finger looks around</div>
   <div id="credit">Map art by R6Calls (r6calls.com), built on Ubisoft's maps. Heights are estimates.</div>
 </div>
 
@@ -656,6 +659,8 @@ const SOFTFLOOR = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: tr
 const sRGB = (c, k = 1) => new THREE.Color().setRGB(...c.map(v => Math.min(1, v / 255 * k)), THREE.SRGBColorSpace);
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+// the shining part of a lamp: brighter than any light on it would make it; a lamp's own colour shines if it is a light one
+const lit = (c, k = 2.1) => new THREE.Color(c).multiplyScalar(k), shade = (c, much) => Math.max(...c.clone().convertLinearToSRGB().toArray()) > 0.76 ? lit(c, much) : c;
 class Kit {
   constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.cut = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.spray = []; this.farSpray = []; this.leafySpray = []; this.softSpray = []; this.glass = []; this.fronts = [[], [], [], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
@@ -1434,7 +1439,7 @@ const BUILD = {
   folded(k, c, w, d, h = 2.5) { k.cyl(DARK, 0, 0, 0, 0.22, 0.2, 0.08, 10); k.cyl(DARK, 0, 0, 0, 0.025, 0.025, 0.9, 6); k.cyl(c, 0, 0.8, 0, w * 0.5, w * 0.2, h - 1, 10); k.cyl(c, 0, h - 0.2, 0, w * 0.2, 0.02, 0.2, 8); },   // a closed parasol
   // hanging lamp, h: height of its bulbs over the floor
   chandelier(k, c, w, d, h = 2.05) {
-    const n = Math.max(5, Math.min(10, Math.round(w * 5))), brass = k.plain ? c : new THREE.Color(0x8a5a1c), bulb = new THREE.Color(0xfff4d6);
+    const n = Math.max(5, Math.min(10, Math.round(w * 5))), brass = k.plain ? c : new THREE.Color(0x8a5a1c), bulb = lit(0xfff0c8);
     k.cyl(brass, 0, h - 0.1, 0, 0.05, 0.09, 0.22, 10); k.cyl(brass, 0, h + 0.1, 0, 0.012, 0.012, Math.max(0.1, WALL - h - 0.1), 5);
     for (let i = 0; i < n; i++) {
       const a = i / n * 2 * Math.PI, R = w / 2 - 0.05;
@@ -1443,12 +1448,12 @@ const BUILD = {
     }
   },
   globes(k, c, w, d, h = 2.2) {   // hanging ring of six white globes, with one in the middle
-    const brass = k.plain ? c : new THREE.Color(0x3a2c1c), R = w * 0.4, ball = (x, z) => k.raw(new THREE.SphereGeometry(w * 0.12, 12, 8).translate(x, h, z), new THREE.Color(0xfff6e0));
+    const brass = k.plain ? c : new THREE.Color(0x3a2c1c), R = w * 0.4, ball = (x, z) => k.raw(new THREE.SphereGeometry(w * 0.12, 12, 8).translate(x, h, z), lit(0xfff0d0));
     k.cyl(brass, 0, h + w * 0.1, 0, 0.012, 0.012, Math.max(0.1, WALL - h - w * 0.1), 5); ball(0, 0);
     for (let i = 0; i < 6; i++) { const a = i / 6 * 2 * Math.PI; k.raw(new THREE.BoxGeometry(R, 0.02, 0.02).translate(R / 2, h + w * 0.1, 0).rotateY(a), brass); ball(Math.cos(a) * R, Math.sin(a) * R); }
   },
   globe(k, c, w, d, h = 2.2) {   // round lamp on a bracket (as long as d), turned with its back to the wall
-    k.raw(new THREE.SphereGeometry(w / 2, 14, 10).translate(0, h, 0), k.plain ? c : new THREE.Color(0xfff6e0));
+    k.raw(new THREE.SphereGeometry(w / 2, 14, 10).translate(0, h, 0), k.plain ? shade(c) : lit(0xfff0d0));
     k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, 0, 0.09, 0.07, 0.09); const l = d > w * 1.4 ? d : w * 0.9; k.box(new THREE.Color(0x8a5a1c), 0, h - w / 2 - 0.05, -l / 2, 0.05, 0.05, l);
   },
   // round door of a strongroom, standing open: w across, d thick, bolts all round and a wheel on its front
@@ -1461,15 +1466,15 @@ const BUILD = {
   },
   lamp(k, c, w, d, h = 1.6) {   // floor or table lamp with a lit shade
     const cyl = (r0, r1, t, y, col) => k.raw(new THREE.CylinderGeometry(r0, r1, t, 16).translate(0, y + t / 2, 0), col), s = Math.min(0.32, h * 0.4);
-    cyl(w * 0.35, w * 0.4, 0.03, 0, DARK); cyl(0.015, 0.015, h - s, 0, DARK); cyl(w * 0.32, w / 2, s, h - s, k.plain ? c : new THREE.Color(0xffe9bf));
+    cyl(w * 0.35, w * 0.4, 0.03, 0, DARK); cyl(0.015, 0.015, h - s, 0, DARK); cyl(w * 0.32, w / 2, s, h - s, k.plain ? shade(c, 1.6) : lit(0xffe0a8, 1.8));
   },
   pendant(k, c, w, d, h = 2) {   // lamp hanging on a cord, height = its lower edge
     const s = w * 0.45, cyl = (r0, r1, t, y, col) => k.raw(new THREE.CylinderGeometry(r0, r1, t, 16).translate(0, y + t / 2, 0), col);
-    cyl(w * 0.18, w / 2, s, h, k.plain ? c : new THREE.Color(0x2a2623)); cyl(w * 0.4, w * 0.4, 0.01, h - 0.005, new THREE.Color(0xfff0cc)); cyl(0.012, 0.012, Math.max(0.1, 3 - h - s), h + s, DARK);
+    cyl(w * 0.18, w / 2, s, h, k.plain ? shade(c, 1.5) : new THREE.Color(0x2a2623)); cyl(w * 0.4, w * 0.4, 0.01, h - 0.005, lit(0xffecc0, 2.4)); cyl(0.012, 0.012, Math.max(0.1, 3 - h - s), h + s, DARK);
   },
   lampion(k, c, w, d, h = 0.4) {   // hanging lantern: cap, thin frame and lit glass
     const cyl = (r0, r1, t, y, col, n) => k.raw(new THREE.CylinderGeometry(r1, r0, t, n).rotateY(Math.PI / n).translate(0, y + t / 2, 0), col), q = 0.7071, r = w * q, n = k.plain && w < 0.2 ? 6 : 4;
-    cyl(r * 0.72, r * 0.8, 0.03, 0, c, n); cyl(r * 0.62, r * 0.72, h * 0.62, 0.03, new THREE.Color(0xffdca0), n);
+    cyl(r * 0.72, r * 0.8, 0.03, 0, c, n); cyl(r * 0.62, r * 0.72, h * 0.62, 0.03, lit(0xffd590, 1.9), n);
     cyl(r, r * 0.28, h * 0.26, h * 0.62 + 0.03, c, n); cyl(r * 0.16, r * 0.16, Math.max(0.02, h * 0.12 - 0.03), h * 0.88 + 0.03, c, 6);
     for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * 6.2832; k.box(c, Math.sin(a) * r * 0.72, 0.03, Math.cos(a) * r * 0.72, 0.022, h * 0.62, 0.022); }
   },
@@ -2602,8 +2607,13 @@ function hit(x, y, z, dx, dy, dz, reach) {       // distance to the first surfac
     if (ray.intersectTriangle(A3.fromArray(t), B3.fromArray(t, 3), C3.fromArray(t, 6), false, H3)) best = Math.min(best, H3.distanceTo(ray.origin));
   } };
   test(grid.list);
-  const X0 = Math.floor(Math.min(x, x + dx * reach) / CELL), X1 = Math.floor(Math.max(x, x + dx * reach) / CELL), Z0 = Math.floor(Math.min(z, z + dz * reach) / CELL), Z1 = Math.floor(Math.max(z, z + dz * reach) / CELL);
-  for (let i = X0; i <= X1; i++) for (let j = Z0; j <= Z1; j++) test(grid.cells.get(i * 4096 + j));
+  // from cell to cell along the line, until something nearer than the next cell is found
+  const di = dx > 0 ? 1 : -1, dj = dz > 0 ? 1 : -1;
+  let i = Math.floor(x / CELL), j = Math.floor(z / CELL), ni = dx ? ((dx > 0 ? i + 1 : i) * CELL - x) / dx : Infinity, nj = dz ? ((dz > 0 ? j + 1 : j) * CELL - z) / dz : Infinity;
+  for (let t = 0; t <= Math.min(best, reach);) {
+    test(grid.cells.get(i * 4096 + j));
+    if (ni < nj) { t = ni; ni += CELL / Math.abs(dx); i += di; } else { t = nj; nj += CELL / Math.abs(dz); j += dj; }
+  }
   return best <= reach ? best : Infinity;
 }
 const floorAt = (x, feet, z) => feet + EYE - hit(x, feet + EYE, z, 0, -1, 0, 60);    // height of what is underfoot; -Infinity: nothing
