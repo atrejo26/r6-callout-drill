@@ -2673,10 +2673,21 @@ function step(p, dx, dz) {                       // p: {x, y (feet), z}; the new
 const underfoot = y => floors.filter(f => !f.isRoof).reduce((a, f) => Math.abs(elev(f.n) - y) < Math.abs(elev(a.n) - y) ? f : a);
 // nearest place to stand to a point: open floor, with room to move at least two ways; not inside a thick wall, and on a table or a stair only if there is no floor close by
 const inWall = p => { const f = M.floors.find(f => f.n === underfoot(p.y).n); return ['walls', 'soft', 'windows', 'doors'].some(k => f[k]?.some(([o, ...holes]) => encloses(o, p.x, -p.z) && !holes.some(h => encloses(h, p.x, -p.z)))); };
+const roomy = p => {      // somewhere to go from here without a drop: not shut in under a stair, not on a ledge
+  const been = new Set(), todo = [[p, 0, 0]];
+  while (todo.length && been.size < 45) {
+    const [q, i, j] = todo.pop(), k = i * 999 + j;
+    if (been.has(k)) continue;
+    been.add(k);
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = !been.has(k + a * 999 + b) && step(q, a * 0.4, b * 0.4); if (n && q.y - n.y < 0.5) todo.push([n, i + a, j + b]); }
+  }
+  return been.size >= 45;
+};
 function standNear(x, feet, z) {
-  for (const [far, off] of [[3, 0.15], [14, 1.2]]) for (let r = 0; r < far; r += 0.5) for (let i = 0; i < (r ? 12 : 1); i++) {
+  const near = p => { let out = false; for (let t = 0; t < 1; t += 0.05) if (!inWall({ x: x + (p.x - x) * t, y: feet, z: z + (p.z - z) * t })) out = true; else if (out) return false; return true; };      // no wall in between, but the one the point itself may lie in
+  for (const [far, off, free] of [[4, 0.15, 2], [9, 1.9, 2], [5, 1.2, 1], [14, 1.2, 1], [14, 1.2, 0]]) for (let r = 0; r < far; r += 0.5) for (let i = 0; i < (r ? 12 : 1); i++) {
     const p = { x: x + r * Math.cos(i * Math.PI / 6), z: z + r * Math.sin(i * Math.PI / 6) }; p.y = floorAt(p.x, feet + 0.3, p.z);
-    if (Math.abs(p.y - feet) < off && !inWall(p) && [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]].filter(([a, b]) => step(p, a, b)).length > 1) return p;
+    if (Math.abs(p.y - feet) < off && !inWall(p) && [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]].filter(([a, b]) => step(p, a, b)).length > 1 && (free < 2 || near(p)) && (!free || roomy(p))) return p;
   }
   return { x, y: feet, z };
 }
