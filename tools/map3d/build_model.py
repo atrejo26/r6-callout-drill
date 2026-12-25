@@ -276,6 +276,8 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
         t = area(q, -cw / 2, cw / 2, -cl / 2, cl / 2)
         lo, hi = shot_box(t)
         crowns.append(cv2.warpAffine(everything, np.float32([[1, 0, -lo[0] - X0], [0, 1, -lo[1] - Y0]]), tuple(int(v) for v in hi - lo), borderMode=cv2.BORDER_REPLICATE) if q[6] else None)
+        if q[5] and q[6]:                                            # the painted flares of its light bar: that is built
+            crowns[-1] = unlit(crowns[-1], area(q, -cw / 2, cw / 2, -cl / 2, cl / 2) - lo, m_px)
         cuts.append((crowns[-1], (lo - B[:, 2]) / km, km))
         frames.append(((lo - B[:, 2]) / km - q[:2], (hi - B[:, 2]) / km - q[:2]))
     for q in solid:
@@ -340,6 +342,33 @@ def palm_tints(img, palms):
         g = g * np.clip(g.max(), 82, 100) / g.max()
         out.append('#%02x%02x%02x' % tuple(int(v) for v in np.maximum(g, g.max() * 0.5)))
     return out
+
+
+def unlit(cut, ring_, m_px):
+    """A police car's cut-out without the red and blue flares of its lights: they are filled in along the car, from the roof before
+    and behind them. ring_: the car's corners in it, the nose first."""
+    lo, hi, (a, b, _, d) = cut.min(-1), cut.max(-1), np.float32(ring_)
+    w, l, by = np.linalg.norm(b - a), np.linalg.norm(d - a), 0.35 * m_px
+    u, v = (b - a) / w, (d - a) / l
+    A = np.float32([[u[0], v[0], a[0] - u[0] * by], [u[1], v[1], a[1] - u[1] * by]])        # the car upright, a little room beside it
+    size, how = (int(w + 2 * by), int(l)), cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+    tinted = cut[..., 1] < 1.12 * cut[..., ::2].max(-1)                                    # not the green of a car
+    flare, pale = (cv2.warpAffine((tinted & (hi > dim) & (hi - lo > d_) & (hi > f * lo + 12)).astype(np.uint8) * 255, A, size, flags=how) > 100 for d_, f, dim in ((38, 1.55, 0), (26, 1.12, 120)))
+    flare[:int(0.1 * l)] = flare[int(0.8 * l):] = pale[:int(0.1 * l)] = pale[int(0.8 * l):] = False      # those of the car behind, tail lights
+    if not 0.004 < flare.mean() < 0.45 or cv2.warpAffine(hi - lo, A, size, flags=how)[flare].max() < 100:
+        return cut
+    _, part = cv2.connectedComponents((flare | pale).astype(np.uint8))
+    if np.isin(part, np.unique(part[flare])).mean() < 0.45:                                # with the pale middle and rim that belong to it
+        flare = np.isin(part, np.unique(part[flare]))
+    hot = cv2.morphologyEx(flare.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((int(0.7 * m_px) | 1,) * 2, np.uint8))
+    hot = cv2.dilate(hot, np.ones((max(3, int(0.22 * m_px)) | 1,) * 2, np.uint8)) > 0
+    car, y = cv2.warpAffine(cut, A, size, flags=how, borderMode=cv2.BORDER_REPLICATE), np.arange(size[1])
+    for x in np.flatnonzero(hot.any(0) & ~hot.all(0)):
+        for c in range(3):
+            car[hot[:, x], x, c] = np.interp(y[hot[:, x]], y[~hot[:, x]], car[~hot[:, x], x, c])
+    back = lambda p: cv2.warpAffine(p, A, cut.shape[1::-1], flags=cv2.INTER_LINEAR)
+    m = back(cv2.GaussianBlur(hot.astype(np.float32), (0, 0), 1))[..., None]
+    return cut * (1 - m) + back(car) * m
 
 
 def crown_sheet(crowns, side=1024, most=()):
