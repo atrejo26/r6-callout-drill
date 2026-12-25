@@ -347,7 +347,7 @@ def stand(extra, lean, mk, storey, ground=False):
         if t == 'board':                                    # closes a window: given on the wall as drawn, and stays in it
             paths.append([t, w, [[round(float(a), 2) for a in (lean.foot(p) if lean else p)] for p in pts], *r])
             continue
-        h = 0 if ground or t == 'earth' else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
+        h = 0 if ground or t == 'earth' else 2.5 + (r[2] if len(r) > 2 else 0) if t == 'pergola' else top_of(t, *(r[i] if len(r) > i else None for i in (0, 2)))
         P = [own.foot(p, h) if own else np.array(p, float) for p in pts]
         if t not in ('pergola', 'platform', 'earth'):
             for i, j in ((0, 1), (-1, -2)):                 # ends drawn against a wall reach it

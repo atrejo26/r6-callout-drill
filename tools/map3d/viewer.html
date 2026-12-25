@@ -272,15 +272,17 @@ function prism(polys, z0, z1, mats, shade = false) {
 const across = (dx, dy, x, y) => Math.abs(dy) < 0.1 ? x : Math.abs(dx) < 0.1 ? y : (x * dx + y * dy) * Math.sign(dx);
 // How high a doorway is: a door's height, or its own, such as that of a hearth one looks through
 const tall = (f, p) => { const o = f.low && opening(p[0]); return o && f.low.find(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)?.[2] || DOOR_TOP; };
+// Lower and upper edge of a window, where the drawing shows that it isn't the usual one
+const sash = (f, p) => { const o = f.sash && opening(p[0]), q = o && f.sash.find(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3); return q ? [q[2], Math.min(q[3], WALL)] : [SILL, WIN_TOP]; };
 const hung = (f, p) => { const o = f.arch && opening(p[0]); return tall(f, p) === DOOR_TOP && !(o && f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)); };   // a door hangs in it, or could
 // Where a wall ends at a door or a window only the jamb shows, and the piece over or under it has no end of its own there: such faces,
 // buried between two pieces, glimmer through as light lines: they only keep the sun out. Gives the heights over the floor at which a face is seen
 function joints(f) {
-  const cut = key => (f[key] || []).flatMap(p => p[0].map((a, i) => { const b = p[0][(i + 1) % p[0].length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1]), key === 'doors' ? tall(f, p) : 0]; })).filter(e => e[2] < 1.2);
+  const cut = key => (f[key] || []).flatMap(p => p[0].map((a, i) => { const b = p[0][(i + 1) % p[0].length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1]), key === 'doors' ? tall(f, p) : 0, key === 'windows' && sash(f, p)]; })).filter(e => e[2] < 1.2);
   const doors = cut('doors'), windows = cut('windows'), walls = cut('walls');
   return (which, a, b) => {
     const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, l = Math.hypot(a[0] - b[0], a[1] - b[1]), at = list => l < 1.2 && list.find(e => Math.abs(e[0] - x) < 0.03 && Math.abs(e[1] - y) < 0.03 && Math.abs(e[2] - l) < 0.04);
-    return which !== 'walls' ? at(walls) ? [0, 0] : [0, WALL] : at(windows) ? [SILL, WIN_TOP] : at(doors) ? [0, at(doors)[3]] : [0, WALL];
+    return which !== 'walls' ? at(walls) ? [0, 0] : [0, WALL] : at(windows) ? at(windows)[4] : at(doors) ? [0, at(doors)[3]] : [0, WALL];
   };
 }
 // Walls whose faces know which side they are on: polys and, for each ring, '1' where the face
@@ -1488,17 +1490,17 @@ const BUILD = {
     }
   },
   palm(k, c, w, d, h = 5) {   // leaning trunk, a full crown of fronds
-    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, away = beyond(k), n = away ? 13 : 22, R = Math.min(w, d) / 2;
-    const leaf = k.plain ? c.getHSL({}) : { h: 0.225, s: 0.34, l: 0.283 };
+    const bark = new THREE.Color(0x7a6448), lean = (rnd() - 0.5) * 0.5, away = beyond(k), n = away ? 14 : 30, R = Math.min(w, d) / 2;
+    const leaf = k.plain ? c.getHSL({}) : { h: 0.232, s: 0.36, l: 0.245 };
     for (let i = 0; i < 6; i++) k.cyl(bark, lean * (i / 6) ** 2, h * i / 6, 0, 0.17 - i * 0.012, 0.13 - i * 0.012, h / 6, 9);
     const P = [], N = [], T = [], C = [], q = new THREE.Color(), E = away ? 4 : 6;
     for (let i = 0; i < n; i++) {      // each frond: a strip folded along its rib that rises and droops, the inner ones steeper, yellower to the tip
-      const k1 = (i + 0.5) / n, a = i * 2.4 + rnd() * 0.5, r = R * (0.62 + 0.36 * k1 + rnd() * 0.1), rise = R * (1.0 - 0.62 * k1 + rnd() * 0.12), droop = R * (0.62 + 0.55 * k1 + rnd() * 0.15), W = (0.2 + R * 0.22) * (0.9 + rnd() * 0.2), ca = Math.cos(a), sa = Math.sin(a), tone = rnd() * 0.05, deep = 0.72 + 0.28 * (1 - k1);
+      const k1 = (i + 0.5) / n, a = i * 2.4 + rnd() * 0.7, r = R * (0.74 + 0.32 * k1 + rnd() * 0.24), rise = R * (1.0 - 0.62 * k1 + rnd() * 0.12), droop = R * (0.62 + 0.55 * k1 + rnd() * 0.15), W = (0.2 + R * 0.22) * (away ? 0.8 : 0.44) * (0.9 + rnd() * 0.2), ca = Math.cos(a), sa = Math.sin(a), tone = rnd() * 0.05, deep = 0.72 + 0.28 * (1 - k1);
       const at = (t, o) => { const f = r * t * (1 - 0.12 * t * k1); return [ca * f - sa * o * W + lean, h - 0.05 + rise * t - droop * t * t - Math.abs(o) * W * 0.38, sa * f + ca * o * W]; };
       for (let e = 0; e < E; e++) for (const o of [-1, 0]) for (const [y, z] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
         const t = (e + z) / E, b = o + y; P.push(...at(t, b)); T.push(0.875 + b * 0.122, 0.004 + t * 0.985);
         N.push(ca * 0.55 - sa * b * 0.35, 0.9, sa * 0.55 + ca * b * 0.35);
-        q.setHSL(leaf.h - t * 0.035 + tone * 0.4, leaf.s + t * 0.06, (k.plain ? leaf.l * 1.15 : leaf.l) * (0.62 + 0.55 * t) * (0.85 + tone * 4) * (0.8 + deep * 0.25)); C.push(q.r, q.g, q.b);
+        q.setHSL(leaf.h + 0.03 - t * 0.075 + tone * 0.4, leaf.s + t * 0.06, (k.plain ? leaf.l * 1.15 : leaf.l) * (0.42 + 0.72 * t) * (0.72 + tone * 9) * (0.8 + deep * 0.25)); C.push(q.r, q.g, q.b);
       }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.normalizeNormals(); g.setAttribute('uv1', new THREE.Float32BufferAttribute(T, 2));
@@ -1852,17 +1854,17 @@ function flag(k, { pts, color }) {
   for (let i = 0; i < N; i++) for (const q of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) V.push(at((i + q[0]) / N, q[1]));
   for (const back of [0, 1]) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V.map((_, i) => V[back ? i - i % 3 + [0, 2, 1][i % 3] : i]).flat(), 3)); g.computeVertexNormals(); k.raw(g, sRGB(color), k.soft); }
 }
-function pergola(k, { pts, w, h, color }) {      // h = 90: slats from west to east
-  const wood = h === 90 ? sRGB(color) : new THREE.Color(0xb9ab92), H = 2.5, xs = pts.map(p => p[0]), top = pts[0][1];
+function pergola(k, { pts, w, h, color, z }) {      // h = 90: slats from west to east; with a lift: boards that nearly touch, held by the walls
+  const wood = h === 90 ? sRGB(color) : new THREE.Color(0xb9ab92), H = 2.5 + (z || 0), xs = pts.map(p => p[0]), top = pts[0][1];
   const edge = x => {   // lowest outline point at this x
     let y = top;
     pts.forEach((a, i) => { const b = pts[(i + 1) % pts.length]; if (Math.min(a[0], b[0]) <= x && Math.max(a[0], b[0]) >= x && a[0] !== b[0]) y = Math.min(y, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])); });
     return y;
   };
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...pts.map(p => p[1]));
-  if (h === 90) for (let y = y0 + w / 2; y < Math.max(...pts.map(p => p[1])); y += w) k.box(wood, (x0 + x1) / 2, H, -y, x1 - x0, 0.08, w * 0.72);
+  if (h === 90) for (let y = y0 + w / 2; y < Math.max(...pts.map(p => p[1])); y += w) k.box(wood, (x0 + x1) / 2, H, -y, x1 - x0, 0.08, w * (z ? 0.95 : 0.72));
   else for (let x = x0 + w / 2; x < x1; x += w) { const y = edge(x); k.box(wood, x, H, -(top + y) / 2, 0.07, 0.12, top - y); }
-  for (let i = 2; i < pts.length - 1; i++) {
+  if (!z) for (let i = 2; i < pts.length - 1; i++) {
     const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = Math.hypot(bx - ax, by - ay);
     k.raw(new THREE.BoxGeometry(L, 0.16, 0.1).rotateY(Math.atan2(by - ay, bx - ax)).translate((ax + bx) / 2, H - 0.06, -(ay + by) / 2), wood);
     for (const [px, py] of [[ax, ay], [bx, by]]) k.box(wood, px, 0, -py, 0.1, H, 0.1);
@@ -2089,21 +2091,21 @@ function opening(ring) {
 }
 const framed = o => o.l >= 0.5 && o.t <= 1.2 && o.l >= o.t;
 // one sheet of glass in the middle of each window, with a mullion about every 1.2 m
-function panes(polys, z) {
+function panes(polys, z, f) {
   const list = [];
   for (const p of polys) {
-    const o = opening(p[0]); if (!framed(o)) continue;
-    const g = new THREE.PlaneGeometry(o.l, WIN_TOP - SILL), n = Math.max(1, Math.round(o.l / 1.2)), uv = g.attributes.uv;
+    const o = opening(p[0]), [y0, y1] = sash(f, p); if (!framed(o)) continue;
+    const g = new THREE.PlaneGeometry(o.l, y1 - y0), n = Math.max(1, Math.round(o.l / 1.2)), uv = g.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * n * 1.2, uv.getY(i) * 1.5);
-    g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + (SILL + WIN_TOP) / 2, -o.y); list.push(g);
+    g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + (y0 + y1) / 2, -o.y); list.push(g);
   }
   return list.length ? new THREE.Mesh(mergeGeometries(list), GLASS) : null;
 }
-function frames(polys, z, parts, m) {
+function frames(polys, z, parts, m, f) {
   const list = [];
   for (const p of polys) {
     const o = opening(p[0]); if (!framed(o)) continue;
-    for (const [along, y, len, high, extra] of parts(o)) {
+    for (const [along, y, len, high, extra] of parts(o, f && sash(f, p))) {
       const g = new THREE.BoxGeometry(len, high, o.t + extra); g.translate(along, 0, 0);
       g.rotateY(Math.atan2(o.d[1], o.d[0])); g.translate(o.x, z + y + high / 2, -o.y); list.push(g);
     }
@@ -2112,13 +2114,14 @@ function frames(polys, z, parts, m) {
   const mesh = new THREE.Mesh(mergeGeometries(list), m); mesh.castShadow = mesh.receiveShadow = true; return mesh;
 }
 const doorParts = o => [[-o.l / 2 + 0.035, 0, 0.07, DOOR_TOP, 0.06], [o.l / 2 - 0.035, 0, 0.07, DOOR_TOP, 0.06], [0, DOOR_TOP - 0.07, o.l, 0.07, 0.06]];
-const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP - 0.03, o.l, 0.06, 0.05], [-o.l / 2 + 0.03, SILL, 0.06, WIN_TOP - SILL, 0.05], [o.l / 2 - 0.03, SILL, 0.06, WIN_TOP - SILL, 0.05]];
+const windowParts = (o, [y0, y1]) => [[0, y0 - 0.02, o.l + 0.1, 0.05, 0.16], [0, y1 - 0.03, o.l, 0.06, 0.05], [-o.l / 2 + 0.03, y0, 0.06, y1 - y0, 0.05], [o.l / 2 - 0.03, y0, 0.06, y1 - y0, 0.05]];
 
 // ---------- barricades ----------
 // the openings that lead outside and can be boarded up: [opening, side that faces out, lower and upper edge]
 function boarded(f, z) {
   const list = [];
-  for (const [k, y0, y1] of [['doors', 0.02, DOOR_TOP - 0.08], ['windows', SILL + 0.03, WIN_TOP - 0.06]]) (f[k] || []).forEach((p, i) => {
+  for (const k of ['doors', 'windows']) (f[k] || []).forEach((p, i) => {
+    const [y0, y1] = k === 'doors' ? [0.02, DOOR_TOP - 0.08] : [sash(f, p)[0] + 0.03, sash(f, p)[1] - 0.06];
     const edge = f.out?.[k]?.[i]?.[0]; if (!edge?.includes('1') || k === 'doors' && !hung(f, p)) return;
     const o = opening(p[0]); if (!framed(o) || o.l > 3.1 || k === 'windows' && f.fixed?.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)) return;
     let side = 0;
@@ -2284,8 +2287,11 @@ for (const f of M.floors) {
         const some = f.doors.map(p => tall(f, p) === h && !!open(p) === arch ? p : []);
         if (some.some(p => p.length)) add(faces(some, on('doors'), z + h, z + WALL, z, arch ? [HEADER_TOP, ...sided.slice(1)] : sided, f.skin, 'doors', f.glow?.doors, seen));
       }
-      add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
-      add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+      for (const e of new Set(f.windows.map(p => sash(f, p).join()))) {
+        const some = f.windows.map(p => sash(f, p).join() === e ? p : []), [y0, y1] = e.split(',').map(Number);
+        add(faces(some, on('windows'), z, z + y0, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+        if (y1 < WALL - 0.02) add(faces(some, on('windows'), z + y1, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+      }
     } else {
       add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
@@ -2300,9 +2306,9 @@ for (const f of M.floors) {
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
     const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
     if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
-    for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
+    for (const glass of [panes(f.windows, z, f), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
     outer.push(...boarded(f, z));
-    for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
+    for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT, f)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);

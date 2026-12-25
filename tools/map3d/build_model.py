@@ -1363,7 +1363,32 @@ METAL = dict(car=((.05, .21), (.45, .74), (.92, .97)), estate=((.05, .24), (.45,
              van=((.02, .1), (.27, .92), (.94, .97)), swat=((.04, .2), (.37, .92), (.94, .97)))      # bonnet, roof and boot of a car: painted metal without glass
 
 
-def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None, wide=None, cuts={}):
+def fronts_seen(lean, box, kind, h, others):
+    """The parts of the picture where the sides of a thing show, on a floor seen at an angle: what faces the middle, away from what is drawn over it."""
+    x, y, w, l, r = box
+    low = h[2] if len(h) > 2 and h[2] else 0
+    high = tilt.top_of(kind, h[0] if h else None, low)
+    P, out = cv2.boxPoints(((float(x), float(y)), (float(w), float(l)), float(r))), []
+    hide = unary_union([Polygon(cv2.boxPoints(((float(b[0]), float(b[1])), (b[2] + 2., b[3] + 2.), float(b[4] if len(b) > 4 and b[4] else 0)))) for b in others if math.hypot(b[0] - x, b[1] - y) < 260])
+    for p, q in zip(P, np.roll(P, -1, 0)):
+        n = (p + q) / 2 - (x, y)
+        n = n / max(np.hypot(*n), 1e-6)
+        if (lean.F - (p + q) / 2) @ n <= 0:
+            continue
+        p, q = p + (q - p) * .08, q + (p - q) * .08
+        a, b, c, d = (lean.drawn(v, low + (high - low) * f) for v, f in ((p, .94), (q, .94), (q, .08), (p, .08)))
+        if abs(((c + d) / 2 - (a + b) / 2) @ n) < 4:
+            continue
+        g = Polygon([a, b, c, d]).buffer(0) - hide
+        if g.area > .45 * abs(Polygon([a, b, c, d]).area):
+            out += [np.array(v.exterior.coords) for v in getattr(g, 'geoms', [g]) if v.geom_type == 'Polygon']
+    return out
+
+
+FRONTED = {'box', 'cabinet', 'counter', 'shelf', 'locker', 'rack', 'crate', 'partition', 'barrel', 'drum'}
+
+
+def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None, wide=None, cuts={}, lean=None):
     """Items from props/<map>.json -> metres, each tinted with the colour the
     floor photo shows inside its footprint (lifted, as the photos are dark), or with
     a colour of its own. on_pic takes layer pixels to the photo's; drawn: the boxes the
@@ -1400,6 +1425,11 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         if side:
             own = h[1] = None
         items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own or side) if own or side else tint(core, cuts.get(i)), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
+        if lean and t in FRONTED and not own and not side:      # seen at an angle: the tone of the front that shows, not of its top
+            q = fronts_seen(lean, (x, y, w, l, r), t, h, [drawn[j] for j in range(len(drawn)) if j != i])
+            q = [v for v in (v[v.max(1) > 0] for v in map(seen, q)) if len(v) > 60]
+            if q:
+                items[-1][6] = tint(np.vstack(q))
         a = np.radians(float(r))
         across = lambda p, q, v: np.array([[X + u * W * v * np.cos(a) - (z - .5) * L * np.sin(a), Y + u * W * v * np.sin(a) + (z - .5) * L * np.cos(a)] for u, z in ((-1, p), (1, p), (1, q), (-1, q))])
         if t in METAL and not own and not side:                 # a car in the colour of its metal
@@ -1677,6 +1707,8 @@ def signs(model, fl, pic):
             u, v = np.arange(-w * .3, w * .3, .02), np.arange(-t / 2, t / 2, .01)
             dark = (white(at(*np.meshgrid(u, v))) < 205).mean(1) > .6
             slots = [[round(float(v[i] + v[j - 1]) / 2, 3), round((j - i) * .01, 3)] for i, j in runs(dark) if j - i > 2 and i and j < len(v)]
+            if key == 'windows' and not slots and any(math.hypot(q[0] - x, q[1] - y) < .3 for q in fl.get('fixed', [])):
+                continue                                # the drawing shows plain wall over it
             ticks = []
             if key == 'doors':
                 u = np.arange(-w * .45, w * .45, .01)
@@ -1841,7 +1873,7 @@ def main(work, mid, svg=None, hd=False):
             if skin:
                 fl['skin'] = dict(texture=f'walls{tag}.webp', **skin)
                 save_webp(Image.fromarray(sheet), os.path.join(out_dir, fl['skin']['texture']), quality=80, method=6)
-        fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{base(n)}-pic.png'))[..., :3], extra, H, fit, k, drawn=[p[0] for p in pairs] if pairs else None)
+        fl['props'] = furniture(rgba(os.path.join(layer_dir, f'f{base(n)}-pic.png'))[..., :3], extra, H, fit, k, drawn=[p[0] for p in pairs] if pairs else None, lean=leans.get(n) if pairs else None)
         if kept.get('gamma', 1) < 1:                       # the sides of things are as bright as their tops
             for it in fl['props']['items']:
                 if len(it) < 9 or not it[8]:
@@ -1849,10 +1881,10 @@ def main(work, mid, svg=None, hd=False):
         hold(fl)
         meet(fl)
         close(fl)
-        for key in ('low', 'arch', 'fixed'):               # an opening lower than a door, such as a hearth one looks through; one without a door in it; a window nobody gets through
-            mids = [[(min(v) + max(v)) / 2 for v in zip(*p[0])] for p in fl['windows' if key == 'fixed' else 'doors']]
+        for key in ('low', 'arch', 'fixed', 'sash'):               # an opening lower than a door, such as a hearth one looks through; one without a door in it; a window nobody gets through
+            mids = [[(min(v) + max(v)) / 2 for v in zip(*p[0])] for p in fl['windows' if key in ('fixed', 'sash') else 'doors']]
             for x, y, *h in extra.get(key, []):
-                x, y = fit(*(leans[n].move_point(x, y) if n in leans else (x, y)))
+                x, y = fit(*(leans[n].foot((x, y)) if key == 'sash' and n in leans else leans[n].move_point(x, y) if n in leans else (x, y)))
                 near = min(mids, key=lambda c: np.hypot(c[0] - x * M, c[1] - (H - y) * M))
                 if np.hypot(near[0] - x * M, near[1] - (H - y) * M) > 1:
                     print(f'  !! {folder} floor {n}: no opening at the {key} place {x:.0f},{y:.0f}')
