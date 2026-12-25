@@ -96,6 +96,7 @@ Per floor, all optional:
 | `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor. A gap without a strip has none |
 | `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
 | `drones` | `[x,y,degrees it faces]` mouth of a drone tunnel by hand, on the face of a wall that is only a path, or where the symbol is not found |
+| `cam` | `[x,y,deg]` where the picture itself shows a camera: its foot on the wall and the way it looks. Takes the place of the drawing's mark within 2 m, which only stands near it |
 | `no_drone` | `[x,y]` of a drone tunnel mouth to leave out: where a duct climbs to another floor instead of coming out |
 | `skip` | `true` leaves a level out |
 | `raise` | `[height m, outline]`: part of a roof that lies higher. Items on it need the same lift (Bank) |

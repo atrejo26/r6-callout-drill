@@ -1100,9 +1100,11 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
             return x, y, 0
         _, d, x, y = best
         dist, lab = cv2.distanceTransformWithLabels((solid == 0).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
-        r = int(1.6 / M)
-        X0, Y0 = max(0, int(x) - r), max(0, int(y) - r)
-        ys, xs = np.nonzero(solid[Y0:Y0 + 2 * r, X0:X0 + 2 * r])
+        for r in (int(1.6 / M), int(3.5 / M)):          # no wall that near: rather a long way off than in mid-air
+            X0, Y0 = max(0, int(x) - r), max(0, int(y) - r)
+            ys, xs = np.nonzero(solid[Y0:Y0 + 2 * r, X0:X0 + 2 * r])
+            if len(xs):
+                break
         if len(xs):
             i = np.argmin((xs + X0 - x) ** 2 + (ys + Y0 - y) ** 2)
             wx, wy = xs[i] + X0, ys[i] + Y0
@@ -1124,6 +1126,9 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
         for kind, name in (('cam', 'cameras'), ('fe', 'extinguishers'), ('gp', 'pipes')):
             for e in got.get(kind, []):
                 x, y, d = wall(e, solid, leans.get(f['n']))
+                for u, v, t in extras.get(str(f['n']), {}).get('cam', []) if kind == 'cam' else []:       # seen in the art itself
+                    if np.hypot(u - x, v - y) * M < 2:
+                        x, y, d = u, v, t
                 if kind == 'fe' and hangs(f, *m(f['n'], x, y), np.radians(d)):         # over a void: it is the floor below's
                     continue
                 out.setdefault(name, []).append([*m(f['n'], x, y), round(float(d) % 360, 1)])
