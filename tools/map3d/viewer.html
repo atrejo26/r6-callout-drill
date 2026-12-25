@@ -245,7 +245,7 @@ function shapes(polys) {
 // what lies below 1F's level wears the street's picture as its camera saw it: nearer to the point under the camera
 function seenLow(g) {
   const p = g.attributes.position, q = g.attributes.normal, t = g.attributes.uv;
-  if (eye) for (let i = 0; i < p.count; i++) if (p.getY(i) < -0.1 && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
+  if (eye) for (let i = 0; i < p.count; i++) if ((p.getY(i) < -0.1 || M.ground.lifted && p.getY(i) > 0.1) && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
 }
 function prism(polys, z0, z1, mats, shade = false) {
   if (!polys.length || z1 <= z0) return null;
@@ -741,8 +741,9 @@ class Kit {
       }
       this.cut.push(g); return;
     }
-    const [X, Y] = this.pic?.length === 2 ? this.pic : [this.x, this.y];
+    const [X, Y] = this.pic?.length === 2 ? this.pic : [this.x, this.y], high = eye && this.wild && !this.pic && M.ground.lifted;
     for (let i = 0; i < p.count; i++) uv.setXY(i, X + (p.getX(i) - this.x) * near, Y + (-p.getZ(i) - this.y) * near);
+    if (high) for (let i = 0; i < p.count; i++) { const t = eye[2] / (eye[2] - p.getY(i)); uv.setXY(i, eye[0] + (uv.getX(i) - eye[0]) * t, eye[1] + (uv.getY(i) - eye[1]) * t); }
     list.push(g);
   }
   // a block w x d from y0 up to y0 + h, seen by the camera the street was drawn from (its x, y and height): the roof and the
@@ -1065,6 +1066,20 @@ const BUILD = {
     const a = w / 2, b = d / 2, e = Math.min(EAVE, h); roofBase(k, c, w, d, h);
     k.slopes(c, [[[-a, e, b], [a, e, b], [a, h, -b], [-a, h, -b]]]);
     const p = k.plain; k.plain = true; k.slopes(c.clone().multiplyScalar(0.85), [[[a, e, -b], [-a, e, -b], [-a, h, -b], [a, h, -b]], [[-a, e, -b], [-a, e, b], [-a, h, -b]], [[a, e, b], [a, e, -b], [a, h, -b]]]); k.plain = p;
+  },
+  // barrel roof of corrugated sheet over a passage, open below, its axis along the depth
+  arched(k, c, w, d, h = w * 0.3) {
+    const N = 10, b = d / 2, T = 0.05, V = [], I = [], at = (i, t) => { const a = Math.PI * i / N; return [-Math.cos(a) * (w / 2 - t), Math.sin(a) * (h - t)]; };
+    const quad = (to, ...q) => { for (const i of [0, 1, 2, 0, 2, 3]) to.push(...q[i]); };
+    for (let i = 0; i < N; i++) {
+      const [x0, y0] = at(i, 0), [x1, y1] = at(i + 1, 0), [u0, v0] = at(i, T), [u1, v1] = at(i + 1, T);
+      quad(V, [x0, y0, -b], [x0, y0, b], [x1, y1, b], [x1, y1, -b]);
+      quad(I, [u1, v1, -b], [u1, v1, b], [u0, v0, b], [u0, v0, -b]);
+      quad(I, [x0, y0, b], [u0, v0, b], [u1, v1, b], [x1, y1, b]); quad(I, [u0, v0, -b], [x0, y0, -b], [x1, y1, -b], [u1, v1, -b]);
+    }
+    const made = P => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); g.computeVertexNormals(); return g; };
+    k.plain ? k.raw(made(V), c) : k.skin(made(V)); k.raw(made(I), new THREE.Color(0x8b8f86));
+    for (const e of [-1, 1]) k.box(new THREE.Color(0x77705c), e * (w / 2 - 0.05), -0.12, 0, 0.1, 0.14, d);
   },
   // where two sheds meet at a corner of the house: highest at the bottom right
   corner(k, c, w, d, h = 1) {
@@ -1921,7 +1936,7 @@ function roofed(ring, y0, h, rise, eye) {
 }
 // barbed wire in coils along a line; p.w: its diameter, p.h: height of its middle, p.rise: length of the brackets that hold it
 function coil(k, p) {
-  const c = new THREE.Color(0x8d8a84), R = p.w / 2, P = [], TURN = 0.24, T = 0.011;
+  const c = new THREE.Color(0x8d8a84), R = p.w / 2, P = [], TURN = p.z > 2 ? 0.3 : 0.24, T = p.z > 2 ? 0.008 : 0.011;
   for (let i = 1; i < p.pts.length; i++) {
     const [ax, ay] = p.pts[i - 1], [bx, by] = p.pts[i], L = Math.hypot(bx - ax, by - ay), u = [(bx - ax) / L, (by - ay) / L], n = Math.round(L / TURN) * 7, y = (p.z || 0) + (p.h || 0.3);
     const at = (j, r) => { const a = j / 7 * 6.283, q = L * j / n, o = Math.cos(a) * r; return [ax + u[0] * q - u[1] * o, y + Math.sin(a) * r, -(ay + u[1] * q + u[0] * o)]; };
@@ -2386,8 +2401,14 @@ if (M.ground) {
   const clear = (pts, h) => { let b = 1e9; for (const [x, y] of pts) { b = Math.min(b, off(x, y)); if (b <= h * 1.5) return false; } return true; };
   const homes = all.filter(i => i[0] === 'house' && !((i[9] || 0) > 1) && clear(box(i), 0)).map(i => [i]);
   const atHome = (x, y, z) => homes.some(([i]) => { const a = THREE.MathUtils.degToRad(i[5]), dx = x - i[1], dy = y - i[2]; return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) <= i[3] / 2 + 0.1 && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) <= i[4] / 2 + 0.1 && z > 1 && z >= i[7] + (i[9] || 0) - 1.6; });
-  const keep = new Map(high.map(i => [i, !over(i) && (homes.some(h => h[0] === i) || atHome(i[1], i[2], i[9] || 0) || clear(box(i), over1(i)))]));
-  const stays = i => keep.has(i) ? keep.get(i) : !over(i) && !roomy(i) && clear(box(i), 4);
+  // a covered way stays whole, posts and all: it is hardly higher than a man
+  const ways = all.filter(i => i[0] === 'arched' && !over(i)), onWay = i => ways.some(w => {
+    if (w === i) return true;
+    const a = THREE.MathUtils.degToRad(w[5]), x = i[1] - w[1], y = i[2] - w[2], top = (i[7] || 0) + (i[9] || 0);
+    return i[0] === 'box' && Math.max(i[3], i[4]) < 0.4 && top < w[9] + 0.3 && top > w[9] - 1.8 && Math.abs(x * Math.cos(a) - y * Math.sin(a)) < w[3] / 2 + 0.2 && Math.abs(x * Math.sin(a) + y * Math.cos(a)) < w[4] / 2 + 0.3;
+  });
+  const keep = new Map(high.map(i => [i, !over(i) && (onWay(i) || homes.some(h => h[0] === i) || atHome(i[1], i[2], i[9] || 0) || clear(box(i), over1(i)))]));
+  const stays = i => keep.has(i) ? keep.get(i) : onWay(i) || !over(i) && !roomy(i) && clear(box(i), 4);
   const pathStays = p => { const h = p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) : (p.z || 0) + (p.h || 0); return p.type !== 'platform' && (p.pts.every(q => atHome(q[0], q[1], q[2] ?? p.z ?? 0)) || clear(p.pts.flatMap((q, k) => k ? [0.25, 0.5, 0.75, 1].map(t => [p.pts[k - 1][0] + (q[0] - p.pts[k - 1][0]) * t, p.pts[k - 1][1] + (q[1] - p.pts[k - 1][1]) * t]) : [q]), h)); };
   town = buildProps({ props: { items: all.filter(i => tall(i) && stays(i)), paths: paths.filter(p => up(p) && pathStays(p)) } }, -0.04, ground.material, true);
   town.traverse(o => { o.userData.casts = o.castShadow; });
@@ -2421,7 +2442,7 @@ function outskirts(q, wide, eye) {
   const strip = (X, Y) => {
     const o = pos.length / 3, w = X.length;
     Y.forEach((y, j) => X.forEach((x, i) => {
-      const z = h(x, y), t = eye && z < -0.2 ? eye[2] / (eye[2] - z) : 1;
+      const z = h(x, y), t = eye && (z < -0.2 || M.ground.lifted && z > 0.05) ? eye[2] / (eye[2] - z) : 1;
       pos.push(x, z, -y); nor.push(0, 1, 0); uv.push(eye ? eye[0] + (x - eye[0]) * t : x, eye ? eye[1] + (y - eye[1]) * t : y);
       if (i < w - 1 && j < Y.length - 1) { const a = o + j * w + i; idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w); }
     }));
@@ -2453,7 +2474,7 @@ function hillside({ nx, ny, z, full, cut }, r, eye, apron) {
     return dark.get(k);
   };
   const h = (i, j) => z[Math.min(Math.max(j, 0), ny) * (nx + 1) + Math.min(Math.max(i, 0), nx)] / 100;
-  const vert = (x, y, y3, sx, sy) => { const l = Math.hypot(sx, sy, 1); pos.push(x, y3, -y); nor.push(-sx / l, 1 / l, sy / l); uv.push(...(eye && y3 < -0.2 ? seenAt(x, y, y3) : [x, y])); return pos.length / 3 - 1; };
+  const vert = (x, y, y3, sx, sy) => { const l = Math.hypot(sx, sy, 1); pos.push(x, y3, -y); nor.push(-sx / l, 1 / l, sy / l); uv.push(...(eye && (y3 < -0.2 || M.ground.lifted && y3 > 0.05) ? seenAt(x, y, y3) : [x, y])); return pos.length / 3 - 1; };
   for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) vert(r[0] + i * dx, r[1] + j * dy, h(i, j), (h(i + 1, j) - h(i - 1, j)) / 2 / dx, (h(i, j + 1) - h(i, j - 1)) / 2 / dy);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (full[j * nx + i] === '1') {
     let q = [j * (nx + 1) + i]; q.push(q[0] + 1, q[0] + nx + 2, q[0] + nx + 1);

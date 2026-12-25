@@ -158,10 +158,10 @@ stair point up the image. 90 turns that to the right, 180 down, 270 left.
 
 Item types: desk table round(table) counter bench sofa armchair chair stool bed pooltable piano
 cabinet(0.9 m) shelf(2 m, with goods) rack(server) locker tall(fridge, wardrobe, vending; door on the side away
-from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink bath
+from the back) crate pallet barrel partition(1.35 m) box(any plain block, give a height) toilet sink(.6 m and more is a cupboard with doors; with a lift it is let into a counter) bath
 heap(clothes, rags: a soft mound under the picture) potted(house plant in a clay pot) bin(open waste bin or bucket) half(half-round, straight side at the back: a table on legs, or with a height a solid basin) tub(chair with a round seat and a curved back) urn(big urn lying on its side, mouth at the back) lampion(hanging lantern with lit glass) piano(the player sits at the front; deep = a grand, its straight side on their left, with a height its lid stands open that wide; shallow = an upright) trophy(stuffed animal's head, back to the wall) bare(tree without leaves: x, y is the foot of its trunk) cannon(old gun on a ship's carriage, muzzle at the top) pickup(short cab, covered bed) dish(satellite dish seen as an ellipse w x d from above: the flatter, the steeper it stands) glass(pane in a steel frame, w along it) ivy(wall or hanging board grown over with plants, back to the wall) chandelier(height = its bulbs over the floor) globes(hanging ring of six white globes) folded(a closed parasol, standing) globe(round wall lamp, back to the wall, height of its middle; a depth over 1.4 widths is the length of its bracket) lamp(floor or table lamp) pendant(hanging lamp, height of its lower edge) vault(round strongroom door standing open) broken(a lantern without its glass) capsule(tank or missile with round ends, lying along its depth) boat(inflatable, bow at the top) forklift(forks at the top) helicopter(x, y = the rotor's hub, width across the rotor, depth nose to tail, nose at the top) trailer(flat cart, drawbar at the top) bicycle(front wheel at the top) pot(clay) leaves(loose twigs and creepers, height = their spread; the floor shows through) monitor(on a desk) screen(on a wall) dome drum(cylinder) beam(raised slab, height = underside) canopy(beam on four posts) gable hip pyramid shed(roof slopes, height at the ridge; gable's ridge runs along the depth, shed is high at the back) ladder mast(steel lattice on spread feet) lantern(roof light: a box at the back, glass sloping down to the front) plant(box planter) bush tree pine palm(height of the trunk) rubble(debris heap) rock(mound; several make a cliff) pipe(lying along its depth) parasol car estate van truck swat(armoured police van) bike(motorbike) ball(plain sphere, for round bushes and fruit) vine(climber lying on a pergola or a roof edge) horn(loudspeaker lying down, mouth at the top) smoke(column rising from the bottom end of its box to the top end; height = rise). A police car's `height` says where its light bar has red: 1 left, 2 right. A pooltable's colour is its rim, the cloth keeps the picture. A dome wears its picture, ribs and all, unless given a colour.
 airframe(cabin of an aircraft, nose at the top) wing(w = span) pod(engine) container(shipping container, corrugated) cart(hand trolley, handle at its back) house(see `street.camera`)
-corner(roof where two `shed`s meet at a corner of the house, highest at the bottom right) 
+corner(roof where two `shed`s meet at a corner of the house, highest at the bottom right) arched(barrel roof of corrugated sheet, its axis along the depth: the height is its rise, the lift that of its eaves) 
 A `dome` outdoors in its own colour, taller than 1.5 times its width, is a cypress. Crates, cabinets, shelves, tables, stools, partitions,
 plants, rubble and baths also take a height; without one they have their usual size (the one in brackets, or `TOPS` in `lean.py`).
 For anything else use `box` with the right height. Flat tops show the floor photo, so an item placed
@@ -265,7 +265,15 @@ ending in `+` ("#86692a+") paints only the sides: the top still wears its own pi
   through `points`, `"free"` lets go again (a rock: its foot `"free"`, inside it its top with a height). `roll` (optional)
   makes the ground wave by so many metres. The house needs one land of height 0 under all its outer walls. Fortress, Labs,
   Chalet, Lair and Border use this. Heights come from shadows: how far one lies from what casts it, against a thing of
-  known height.
+  known height. Where that fails, use the picture's perspective (Border): modules of a wall jog sideways where the ground
+  steps up, and a straight roof looks bent wherever its height changes. A height may also be a list of points of its own,
+  `[[x, y, height], ...]`: a smooth surface through these alone, such as a climbing road. `step`: size of the near grid's
+  squares in metres (1 unless given).
+  `lifted: true` with `street.camera`: things and spawns are written down where they are painted and moved to where they
+  stand at the ground's height; the ground and all tops wear what the camera saw there. Things inside a `hang` outline keep
+  their place, so give their true foot. `lean`: outlines whose things tilt with the ground as one (a bus built of boxes).
+  `slopes`: `[[outline, metres risen per metre east, per metre north], ...]` tilts the things inside, whatever lies below
+  (a roof over a flight of steps). Vehicles standing alone need neither: they rest on their wheels by themselves.
   `street.camera` `[x, y, height]`: where the street's picture was taken from. Outlines are then given as drawn and moved to where
   they lie, and slopes wear the picture as that camera saw it. To measure it: the visible walls of small buildings point
   to x, y; how the shift between a thing and its shadow grows over the picture gives the height.

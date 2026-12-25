@@ -12,7 +12,7 @@ from shapely import affinity
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
-FLAT = {'beam', 'canopy', 'dome', 'gable', 'hip', 'pyramid', 'shed', 'dish', 'antenna'}
+FLAT = {'arched', 'beam', 'canopy', 'dome', 'gable', 'hip', 'pyramid', 'shed', 'dish', 'antenna'}
 
 
 def area(polys):

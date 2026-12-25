@@ -4,7 +4,7 @@
 the art tells it (steps, doors, ladders), on 1F's pixels. Above 1F's floor it is held back along 1F's edge;
 "covers" are outlines of paving that runs on over rooms of 1F, a storey up. A smooth surface runs through the points and settles
 at "rest" towards the picture's edge. With "lands" too, [[outline, height], ...], the ground is level inside each
-outline (null: as the points tell) and falls or climbs over bare rock between them, out to the end of the far picture. "decks", [[outline, hole, ...], ...], are
+outline (null: as the points tell; a list of points of its own: a smooth surface through these) and falls or climbs over bare rock between them, out to the end of the far picture. "decks", [[outline, hole, ...], ...], are
 paved level with 1F and end in a wall down to the land, or are "deck_thick" metres thick with the land running on below, in the colours of "below": [box of clean sloping ground, box of the lowest]; "hang" are outlines whose things belong to a deck though they stick out over
 its edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
 """
@@ -22,13 +22,15 @@ GROWS = ('pine', 'tree', 'bare', 'palm', 'bush', 'rock', 'boulder', 'gull')
 
 
 def spread(P, rest, rect, gx, gy):
-    """The smooth surface through the points, at the places gx, gy."""
+    """The smooth surface through the points, at the places gx, gy. Without a rect it does not settle at "rest"."""
     spline = lambda r2: 0.5 * r2 * np.log(np.maximum(r2, 1e-9))
     K = spline(((P[:, None, :2] - P[None, :, :2]) ** 2).sum(-1))
     A = np.block([[K, np.ones((len(P), 1)), P[:, :2]], [np.ones((1, len(P))), np.zeros((1, 3))], [P[:, :2].T, np.zeros((2, 3))]])
     w = np.linalg.solve(A, np.r_[P[:, 2], 0, 0, 0])
     z = sum(w[i] * spline((gx - x) ** 2 + (gy - y) ** 2) for i, (x, y, _) in enumerate(P))
     z = np.clip(z + w[-3] + w[-2] * gx + w[-1] * gy, P[:, 2].min(), P[:, 2].max())
+    if rect is None:
+        return z
     # away from the points, and at the picture's edge, settle
     lo, hi = P[:, :2].min(0), P[:, :2].max(0)
     out = np.hypot(np.maximum(np.maximum(lo[0] - gx, gx - hi[0]), 0), np.maximum(np.maximum(lo[1] - gy, gy - hi[1]), 0))
@@ -55,9 +57,9 @@ def lay(lands, smooth, rect, step=1.0, rock=1.0):
                 held[m > 0] = 0
                 continue
             held |= m
-            if height is None:
+            if height is None or isinstance(height, list):
                 gx, gy = np.meshgrid(rect[0] + np.arange(w) * rect[2] / (w - 1), rect[1] + np.arange(h) * rect[3] / (h - 1))
-                height = smooth(gx, gy)[m > 0]
+                height = (smooth(gx, gy) if height is None else spread(np.asarray(height, float), 0, None, gx, gy))[m > 0]
             at[m > 0] = height
         z = np.full((h, w), float(at[held > 0].mean())) if z is None else cv2.resize(z, (w, h), interpolation=cv2.INTER_LINEAR)
         for _ in range(1500 if n == 8 else 400):
@@ -70,7 +72,7 @@ def lay(lands, smooth, rect, step=1.0, rock=1.0):
         cv2.fillPoly(rolls, [np.int32(np.round([[16 * v for v in to(*q)] for q in ring]))], int(20 * bumps[0]) if bumps else 0, shift=4)
     soft = lambda s: (lambda b: b / (np.abs(b).max() + 1e-9))(cv2.GaussianBlur(rng.standard_normal(z.shape), (0, 0), s))
     z = z + cv2.GaussianBlur(rolls / 20.0, (0, 0), 2.5) * (soft(5 / step) + 0.45 * soft(2.2 / step))
-    rough = sum(k * cv2.GaussianBlur(rng.standard_normal(z.shape), (0, 0), s) * s * 3.5 for s, k in ((0.7, 0.35), (1.8, 0.7)))
+    rough = sum(k * cv2.GaussianBlur(rng.standard_normal(z.shape), (0, 0), s) * s * 3.5 for s, k in ((0.7 / step, 0.35), (1.8 / step, 0.7)))
     return z + rough * steep * rock
 
 
@@ -90,7 +92,7 @@ class Hills:
         self.nx, self.ny = int(np.ceil(rect[2] / step)), int(np.ceil(rect[3] / step))
         self.dx, self.dy = rect[2] / self.nx, rect[3] / self.ny
         if lands:
-            z, wide = lay(lands, lambda gx, gy: spread(P, rest, rect, gx, gy), far, step, rock), 2 * step
+            z, wide = lay(lands, lambda gx, gy: spread(P, rest, rect, gx, gy), far, step, rock), 2.0
             grid = lambda r, nx, ny: np.meshgrid(r[0] + np.arange(nx + 1) * r[2] / nx, r[1] + np.arange(ny + 1) * r[3] / ny)
             self.z = np.round(sample(z, far, *grid(rect, self.nx, self.ny)), 2)
             nx, ny = int(np.ceil(far[2] / wide)), int(np.ceil(far[3] / wide))
@@ -265,8 +267,9 @@ def shell(ring, points, lip, cliffs, step=1.3):
 WHEELS = ('car', 'swat', 'van', 'estate', 'pickup', 'truck', 'ambulance', 'stepvan', 'snub', 'lorry', 'trailer', 'cart', 'helicopter')
 
 
-def settle(street, hills):
-    """Put what stands in the street on the ground: things that touch each other share one height."""
+def settle(street, hills, leaning=(), slopes=(), lifted=False):
+    """Put what stands in the street on the ground: things that touch each other share one height, and those inside one of
+    the outlines "leaning" lean with the ground together, as a bus made of boxes does."""
     items = street['items']
     def foot(i):
         a = np.radians(-i[5])
@@ -277,6 +280,8 @@ def settle(street, hills):
         if i[0] in GROWS and hills.eye:
             if i[0] == 'boulder':                            # wears the picture of the spot where it is painted
                 i += [None, 0, 0, 0][len(i) - 7:] + [i[1:3]]
+            i[1:3] = [round(v, 3) for v in hills.stand(*i[1:3])]
+        elif lifted:                                         # and so does everything else, where raised ground is in plain view
             i[1:3] = [round(v, 3) for v in hills.stand(*i[1:3])]
     feet = [foot(i) for i in items]
     group = list(range(len(items)))
@@ -308,6 +313,20 @@ def settle(street, hills):
                 i[9:11] = [round(i[9] - i[10] + float(z), 3), round(float(z), 3)]
                 if max(abs(sx), abs(sy)) > 0.005:
                     i += [None] * (14 - len(i)) + [[round(float(sx), 3), round(float(sy), 3)]]
+    for ring in leaning:
+        inside = [n for n in solid if ring.contains(Point(items[n][1:3]))]
+        P = np.array([q for n in inside for q in list(feet[n].exterior.coords)[:4]])
+        (sx, sy, z), *_ = np.linalg.lstsq(np.c_[P, np.ones(len(P))], np.array([hills.at(*q) for q in P]), rcond=None)
+        for n in inside:
+            i, g = items[n], float(sx * items[n][1] + sy * items[n][2] + z)
+            i[9:11] = [round(i[9] - i[10] + g, 3), round(g, 3)]
+            i[14:] = []
+            i += [None] * (14 - len(i)) + [[round(float(sx), 3), round(float(sy), 3)]]
+    for ring, east, north in slopes:                         # and what slopes by itself, such as the roof over a flight of steps
+        for n in solid:
+            if ring.contains(Point(items[n][1:3])):
+                items[n][14:] = []
+                items[n] += [None] * (14 - len(items[n])) + [[east, north]]
     paths = []
     for p in street['paths']:
         P = [np.array(q[:2], float) for q in p['pts']]
@@ -342,12 +361,12 @@ def settle(street, hills):
 def apply(model, spec, to_m):
     """Add the hills to a built model."""
     points = [[*to_m(x, y), h] for x, y, h in spec.get('points', [])]
-    lands = [[[to_m(*q) for q in ring], h, *more] for ring, h, *more in spec.get('lands', [])]
+    lands = [[[to_m(*q) for q in ring], [[*to_m(x, y), z] for x, y, z in h] if isinstance(h, list) else h, *more] for ring, h, *more in spec.get('lands', [])]
     ground, first = model['ground'], next(f for f in model['floors'] if f['n'] == 1)
     eye = ground.get('camera') if lands else None
     if eye:                                                  # outlines are given as drawn: what lies lower is drawn nearer to the camera's foot
         lands = [[[[e + (v - e) * (1 - (h if isinstance(h, (int, float)) else 0) / eye[2]) for v, e in zip(q, eye)] for q in ring], h, *more] for ring, h, *more in lands]
-    hills = Hills(points, spec.get('rest', 0), ground['rect'], lands=lands, far=ground['far']['rect'], rock=spec.get('rock', 1.0))
+    hills = Hills(points, spec.get('rest', 0), ground['rect'], step=spec.get('step', 1.0), lands=lands, far=ground['far']['rect'], rock=spec.get('rock', 1.0))
     hills.eye = eye
     rings, parts = first.get('outer') or [p[0] for p in first['slab']], first.get('parts', [])
     pits = [[to_m(*q) for q in r] for r in spec.get('open', [])] + (ground.pop('open', []) if 'decks' in spec else [])
@@ -387,6 +406,11 @@ def apply(model, spec, to_m):
         ground['caves'] = [shell([to_m(*q) for q in c['pts']], [[*to_m(x, y), h] for x, y, h in c['z']], c.get('lip', 2.0),
                                  [[*to_m(b[0], b[3]), *to_m(b[2], b[1])] for b in c.get('cliffs', [])]) | ({'edge': c['edge']} if 'edge' in c else {})
                            for c in spec['caves']]
+    if spec.get('lifted'):
+        ground['lifted'] = True
+        for s in model.get('spawns', []):
+            s[2:4] = [round(v, 2) for v in hills.stand(*s[2:4])]
     if 'street' in model:
-        settle(model['street'], hills)
+        settle(model['street'], hills, [Polygon([to_m(*q) for q in r]) for r in spec.get('lean', [])],
+               [(Polygon([to_m(*q) for q in r]), a, b) for r, a, b in spec.get('slopes', [])], spec.get('lifted'))
     model['spawns'] = [[*s[:4], round(hills.at(s[2], s[3]), 2)] for s in model.get('spawns', [])]
