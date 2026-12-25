@@ -483,6 +483,18 @@ function grain(m, w, h) {
   };
   return m;
 }
+// the same on walls that wear a strip of picture or one of its colours: by the place on the wall, as a strip of one colour has no width
+function plaster(m) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.grainMap = { value: GRAIN };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wAt;').replace('#include <project_vertex>', '#include <project_vertex>\nwAt = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D grainMap; varying vec3 wAt;\nfloat spot(vec2 q) { return texture2D(grainMap, q).g - .5; }')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec3 wN = abs(cross(dFdx(wAt), dFdy(wAt))); vec2 wUv = wN.x > wN.z ? wAt.zy : wAt.xy;
+        diffuseColor.rgb *= 1. + .45 * (spot(wUv * .9) + spot(wUv * .23)) + .3 * spot(wUv * .037);`);
+  };
+  return m;
+}
 // plain painted things: fine grain, soft stains and faint streaks down their sides, so that large faces do not look like cut card
 const foot = t => 0.66 + 0.34 * Math.pow(THREE.MathUtils.clamp(t, 0, 1), 0.7);      // things get less light where they meet the ground
 function wear(sh) {
@@ -569,7 +581,7 @@ function leaved(m) {
 function skinMat(skin) {
   const t = tex(skin.texture, [0, 0, 1, 1]);
   // painted with their light, so the scene's own shading is given back
-  return grain(mat(new THREE.Color(1.4, 1.4, 1.4), { map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), skin.size[0] / 56, skin.size[1] / 32);
+  return plaster(mat(new THREE.Color(1.4, 1.4, 1.4), { map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
 }
 const drawn = { '': STONE };
 function finish({ facade = '', facade_color, wall_color, band_color, rail_color, cap_color, bank } = {}) {
