@@ -96,6 +96,7 @@ Per floor, all optional:
 | `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
 | `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor. A gap without a strip has none |
 | `arch` | `[[x, y], ...]` openings from `add.doors` that are plain archways (the drawing shows no door sign there): no frame, never boarded up |
+| `fixed` | `[[x, y], ...]` windows the drawing shows as solid wall: nobody gets through, so they are never boarded up |
 | `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
 | `drones` | `[x,y,degrees it faces]` mouth of a drone tunnel by hand, on the face of a wall that is only a path, or where the symbol is not found |
 | `hang` | `[kind,x,y,deg]` a camera (`cam`), extinguisher (`fe`) or gas pipe (`gp`) where the picture itself shows it: its foot on the wall and the way it faces. Takes the place of the drawing's mark within 2 m, which only stands near it |

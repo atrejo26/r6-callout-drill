@@ -1771,8 +1771,8 @@ def main(work, mid, svg=None, hd=False):
         hold(fl)
         meet(fl)
         close(fl)
-        mids = [[(min(v) + max(v)) / 2 for v in zip(*p[0])] for p in fl['doors']]
-        for key in ('low', 'arch'):                        # an opening lower than a door, such as a hearth one looks through; and one without a door in it
+        for key in ('low', 'arch', 'fixed'):               # an opening lower than a door, such as a hearth one looks through; one without a door in it; a window nobody gets through
+            mids = [[(min(v) + max(v)) / 2 for v in zip(*p[0])] for p in fl['windows' if key == 'fixed' else 'doors']]
             for x, y, *h in extra.get(key, []):
                 x, y = fit(*(leans[n].move_point(x, y) if n in leans else (x, y)))
                 near = min(mids, key=lambda c: np.hypot(c[0] - x * M, c[1] - (H - y) * M))

@@ -53,7 +53,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 [hidden] { display: none !important; }
 #loading button { pointer-events: auto; color: #fff; border-color: #6a707a; }
 @media (max-width: 640px) { #help { display: none; } }
-#top { max-width: min(410px, calc(100vw - 24px)); }
+#top { max-width: min(470px, calc(100vw - 24px)); }
 .panel { z-index: 5; }
 @media (max-width: 1040px) { #mode { left: 12px; top: auto; bottom: 12px; transform: none; } }
 @media (hover: none) and (pointer: coarse) { #bFree, #bWalk { display: none; } }  /* these need a keyboard */
@@ -1989,7 +1989,7 @@ function boarded(f, z) {
   const list = [];
   for (const [k, y0, y1] of [['doors', 0.02, DOOR_TOP - 0.08], ['windows', SILL + 0.03, WIN_TOP - 0.06]]) (f[k] || []).forEach((p, i) => {
     const edge = f.out?.[k]?.[i]?.[0]; if (!edge?.includes('1') || k === 'doors' && !hung(f, p)) return;
-    const o = opening(p[0]); if (!framed(o) || o.l > 3.1) return;
+    const o = opening(p[0]); if (!framed(o) || o.l > 3.1 || k === 'windows' && f.fixed?.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)) return;
     let side = 0;
     p[0].forEach((a, j) => { const b = p[0][(j + 1) % p[0].length]; if (edge[j] === '1') side += (((a[1] + b[1]) / 2 - o.y) * o.d[0] - ((a[0] + b[0]) / 2 - o.x) * o.d[1]) * Math.hypot(b[0] - a[0], b[1] - a[1]); });
     if (Math.abs(side) > 1e-4) list.push([o, Math.sign(side), z + y0, z + y1]);
