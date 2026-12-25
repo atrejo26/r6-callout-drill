@@ -302,6 +302,33 @@ function outline(m) {
   l.raycast = () => {};
   return l;
 }
+// a wall that goes on straight over a door or beside a window is one wall: its pieces (rings: their outlines) show no line where they meet
+function seamless(lines, rings) {
+  const near = new Map(), T = 0.025, spot = (x, y) => {       // the same corner in two pieces may be a hair apart
+    const i = Math.round(x / T), j = Math.round(y / T);
+    for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const c = near.get(a + ',' + b); if (c && Math.hypot(c.x - x, c.y - y) < T) return c; }
+    const c = { id: near.size, x, y, rays: [], open: false }; near.set(i + ',' + j, c); return c;
+  };
+  for (const ring of rings) ring.forEach((p, i) => {
+    const to = q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[0] - p[0]) / d, (q[1] - p[1]) / d]; }, dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+    const c = spot(...p), mine = [to(ring.at(i - 1)), to(ring[(i + 1) % ring.length])];
+    for (const o of c.rays) for (const a of [0, 1]) for (const b of [0, 1]) if (dot(mine[a], o[b]) > 0.98 && dot(mine[1 - a], o[1 - b]) < -0.9) c.open = true;
+    c.rays.push(mine);
+  });
+  const up = new Map(), flat = new Map(), all = lines.map(() => []);
+  lines.forEach((l, n) => { const v = l.geometry.attributes.position.array; for (let i = 0; i < v.length; i += 6) {
+    const e = Array.from(v.slice(i, i + 6)), a = spot(e[0], -e[2]), b = spot(e[3], -e[5]);
+    if (a === b && a.open) { if (!up.has(a)) up.set(a, []); up.get(a).push([Math.min(e[1], e[4]), Math.max(e[1], e[4]), n, e]); }
+    else if (a.open && b.open && Math.abs(e[1] - e[4]) < 0.01) { const k = [Math.min(a.id, b.id), Math.max(a.id, b.id), Math.round(e[1] * 50)].join(); if (!flat.has(k)) flat.set(k, []); flat.get(k).push([n, e]); }
+    else all[n].push(...e);
+  } });
+  for (const list of flat.values()) if (list.length === 1) all[list[0][0]].push(...list[0][1]);
+  for (const list of up.values()) {
+    const at = [...new Set(list.flatMap(q => [q[0], q[1]]))].sort((a, b) => a - b);
+    for (let i = 1; i < at.length; i++) { const on = list.filter(q => q[0] < at[i] - 1e-3 && q[1] > at[i - 1] + 1e-3); if (on.length === 1 && at[i] - at[i - 1] > 0.01) { const [, , n, e] = on[0]; all[n].push(e[0], at[i - 1], e[2], e[0], at[i], e[2]); } }
+  }
+  lines.forEach((l, n) => { l.geometry = new THREE.BufferGeometry(); l.geometry.setAttribute('position', new THREE.Float32BufferAttribute(all[n], 3)); });
+}
 // one mesh for all pieces of a group that look alike: a map would otherwise be drawn in some 500 steps.
 // Only for groups that are shown and hidden as a whole. Walls keep their own mesh: setFloor changes their top.
 function join(group) {
@@ -450,8 +477,17 @@ function wear(sh) {
 }
 const worn = m => { m.onBeforeCompile = wear; return m; };
 // other outside walls ("style" in a map's props): light grey drawings, tinted with the map's own colour
-const blots = (x, w, h, n, r, a) => { let q = 23; const f = () => (q = (q * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < n; i++) { x.fillStyle = f() < 0.6 ? `rgba(0,0,0,${a * f()})` : `rgba(255,255,255,${a * f()})`; x.beginPath(); x.ellipse(f() * w, f() * h, r * (0.3 + f()), r * (0.2 + f() * 0.6), f() * 3, 0, 7); x.fill(); } };
+// (the big ones fade out softly; what crosses the edge comes in again on the other side, so that the picture repeats without a seam)
+const blots = (x, w, h, n, r, a) => { let q = 23; const f = () => (q = (q * 16807) % 2147483647) / 2147483647, soft = r > 20;
+  for (let i = 0; i < n; i++) {
+    const c = f() < 0.6 ? 0 : 255, o = a * f() * (soft ? 1.5 : 1), X = f() * w, Y = f() * h, A = r * (0.3 + f()) * (soft ? 1.3 : 1), B = r * (0.2 + f() * 0.6) * (soft ? 1.3 : 1), t = f() * 3, R = Math.max(A, B);
+    for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
+      if (X + dx < -R || X + dx > w + R || Y + dy < -R || Y + dy > h + R) continue;
+      x.save(); x.translate(X + dx, Y + dy); x.rotate(t); x.scale(A, B); x.fillStyle = `rgba(${c},${c},${c},${o})`;
+      if (soft) { const g = x.createRadialGradient(0, 0, 0, 0, 0, 1); [[0, 1], [0.35, 0.8], [0.7, 0.28], [1, 0]].forEach(([k, v]) => g.addColorStop(k, `rgba(${c},${c},${c},${o * v})`)); x.fillStyle = g; }
+      x.beginPath(); x.arc(0, 0, 1, 0, 7); x.fill(); x.restore();
+    }
+  } };
 const paper = (x, w, h, c = '#f1f1f1') => { x.fillStyle = c; x.fillRect(0, 0, w, h); };
 const FINISH = {
   stone: () => canvasTex(256, 256, (x, w, h) => {
@@ -525,7 +561,7 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
   TERRACE_SIDE.map = bank ? ROCK() : STONE; TERRACE_SIDE.color.set(bank || '#b3a89c');            // what holds raised ground back: rock in this colour, or masonry
   DECK_SIDE.map = FACADE_SIDE.map;
   WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
-  SLAB_SIDE.color.set(facade_color || '#55524c'); if (facade_color) SLAB_SIDE.color.multiplyScalar(0.6);     // floor edges, as a band round the building
+  SLAB_SIDE.map = facade_color && !band_color ? FACADE_SIDE.map : null; SLAB_SIDE.color.set(facade_color || '#55524c'); SLAB_SIDE.needsUpdate = true;     // floor edges: part of the wall, or a band round the building
   if (band_color) { SLAB_SIDE.color.set(band_color); FACADE_TOP.color.set(band_color); WALL_CAP.color.set(band_color); }
   if (cap_color) COPING.color.set(cap_color); else COPING.color.copy(FACADE_TOP.color);
   RAIL.color.set(rail_color || 0x8a8d92); RAIL.metalness = rail_color ? 0 : 0.4; BARS.color.set(rail_color || 0xffffff); wooden = !!rail_color;      // wooden balusters in place of glass
@@ -533,7 +569,7 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
 const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 const GLASS_TOP = new THREE.MeshStandardMaterial({ color: 0x9cc8f0, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45, depthWrite: false });
 const METAL = mat(0x5d6168, { roughness: 0.45, metalness: 0.6 });
-const SLAB_SIDE = mat(0x55524c);
+const SLAB_SIDE = mat(0x55524c, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const RAIL = mat(0x8a8d92, { roughness: 0.5, metalness: 0.4 });
 const RAIL_PANE = new THREE.MeshStandardMaterial({ color: 0xb9cad8, transparent: true, opacity: 0.22, depthWrite: false });
 let wooden = false;
@@ -1533,7 +1569,7 @@ function awning(k, { pts, uv, h, sag, ropes }) {
   const mesh = (index, uvs) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(index); g.computeVertexNormals(); return g.toNonIndexed(); };
   k.crown.push(mesh(I, T), mesh(U, T));   // both faces show the picture
   for (const [i, x, y, z] of ropes || []) {   // from a corner to where it is tied
-    const a = new THREE.Vector3(pts[i * 2][0], k.z + h[i], -pts[i * 2][1]), v = new THREE.Vector3(x, k.z + z, -y).sub(a);
+    const a = new THREE.Vector3(pts[i * 2][0], h[i], -pts[i * 2][1]), v = new THREE.Vector3(x, z, -y).sub(a);
     k.raw(new THREE.CylinderGeometry(0.018, 0.018, v.length(), 5).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize())).translate(a.x + v.x / 2, a.y + v.y / 2, a.z + v.z / 2), ROPE);
   }
 }
@@ -1836,7 +1872,8 @@ for (const f of M.floors) {
     const m = new THREE.Mesh(g, SOFTFLOOR); m.renderOrder = 2;
     if (softfloor) softfloor.add(m); else group.add(softfloor = m);
   }
-  const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) walls.add(outline(m)); };
+  let lines = [];
+  const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) { const l = outline(m); walls.add(l); lines.push(l); } };
   if (part) {                                 // below the thresholds of doors that lead up, and below the higher floor's edge
     add(prism(f.under || [], z, z - part.dz - SLAB, [WALL_TOP, WALL_SIDE], true), false);
     for (const m of ledges(f.sides || [], z)) group.add(m);
@@ -1857,6 +1894,7 @@ for (const f of M.floors) {
       add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     }
+    seamless(lines, [f.walls, f.doors, f.windows].flat(2)); lines = [];
     add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
     add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
