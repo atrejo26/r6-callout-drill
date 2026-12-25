@@ -119,6 +119,11 @@ with an open bed behind the cab), ambulance (a car's nose, a box), stepvan (the 
 same with a bonnet); the cab gets the colour painted at its place, the box its own.
 Trees and rocks wear the picture seen from above unless given a colour.
 
+`street.tops: true` (with `street.camera`) is for a street whose raised things (boxes, low walls, canopies, sheds) are all written at their true FEET, as they should be:
+their tops then wear the picture where that camera saw them, they take their tone from there, and what is painted of them beside their foot is taken off the ground.
+A thing painted at (x, y) with its top at height h stands at camera + ((x, y) - camera) * (1 - h / camera's height), and is that much smaller. Palms and trees: their foot, the painted
+crown as tenth value. To check which of the two a piece was written at, slide its outline along the line to the camera and compare it with the painting's edges.
+Land lower than the 1F level reaches past the sheet's edge as far as it was seen (`reach()` in the viewer).
 `street.camera` `[x, y, height m]` is for maps whose surroundings are drawn in perspective: the place the street picture was taken
 from. A `house` in `items` stands on its true foot and wears roof AND fronts as that camera saw them. Its foot is
 camera + (drawn roof edge - camera) * (1 - its height / the camera's). The seam lines of the drawn fronts all point at (x, y): measure a few

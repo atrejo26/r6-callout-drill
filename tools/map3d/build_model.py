@@ -253,6 +253,9 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     def boxes(list_):
         m = np.zeros((h, w), np.uint8)                               # may lie outside 1F's picture
         for q in list_:
+            if isinstance(q, np.ndarray):                            # an outline
+                cv2.fillPoly(m, [np.int32(np.round(q * km + B[:, 2]))], 1)
+                continue
             if len(q) == 2:                                          # [width, points]: a band along a line
                 cv2.polylines(m, [np.int32(np.round(np.array(q[1], float) * km + B[:, 2]))], False, 1, max(1, int(round(q[0] * km))))
                 continue
@@ -1388,6 +1391,30 @@ def fronts_seen(lean, box, kind, h, others):
 FRONTED = {'box', 'cabinet', 'counter', 'shelf', 'locker', 'rack', 'crate', 'partition', 'barrel', 'drum'}
 
 
+def leaning_tops(street):
+    """Where a street with `tops` shows its raised things: what is painted of them leans away from the point under the camera.
+    Returns the outlines to take off the ground, and by item (or 'path n') that point and how much further out its top is drawn."""
+    if not street.get('tops'):
+        return [], {}
+    c, up, out, at = np.array(street['camera'][:2], float), street['camera'][2], [], {}
+    def put(key, foot, z, h):
+        k = up / (up - z - h)
+        if np.abs((foot - c) * (k - 1)).max() * M > .15:
+            at[key] = (c, k)
+            if z + h > .9:
+                out.append(cv2.convexHull(np.float32(np.vstack([c + (foot - c) * up / (up - z), c + (foot - c) * k])))[:, 0].astype(float))
+    for i, t in enumerate(street.get('items', [])):
+        if t[0] in hills.GROWS or t[0] in ('house', 'ball') or t[0] in ('car', 'estate', 'pickup', 'van', 'swat', *HAUL):
+            continue
+        h, z = (t[6] if len(t) > 6 else 0) or .9, (t[8] if len(t) > 8 else 0) or 0
+        put(i, cv2.boxPoints(((float(t[1]), float(t[2])), (float(t[3]), float(t[4])), float((t[5] if len(t) > 5 else 0) or 0))), z, h)
+    for j, (t, w, pts, *h) in enumerate(street.get('paths', [])):
+        if t == 'lowwall':
+            for a, b in zip(pts, pts[1:]):
+                put(f'path {j}', np.array(LineString([a, b]).buffer(w / 2, cap_style=3, join_style=2).exterior.coords[:-1]), (h[2] if len(h) > 2 else 0) or 0, h[0] or 1)
+    return out, at
+
+
 def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None, wide=None, cuts={}, lean=None):
     """Items from props/<map>.json -> metres, each tinted with the colour the
     floor photo shows inside its footprint (lifted, as the photos are dark), or with
@@ -1455,9 +1482,9 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
             x, y, up = items[-1].pop()
             items[-1] += [None, [*pt(x, y), up]]
     paths = []
-    for t, w, pts, *h in extra.get('paths', []):       # colour from its first point (a platform: from all of it), or its own
+    for j, (t, w, pts, *h) in enumerate(extra.get('paths', [])):       # colour from its first point (a platform: from all of it), or its own
         p = dict(type=t, w=round(w * px, 3), pts=[[*pt(*q[:2]), *q[2:]] for q in pts], h=h[0] if h else None,
-                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint([q[:2] for q in pts] if t in ('platform', 'earth', 'roofed', 'woods') else cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.))))
+                 color=hexed(h[1]) if len(h) > 1 and h[1] else tint([q[:2] for q in pts] if t in ('platform', 'earth', 'roofed', 'woods') else cv2.boxPoints(((float(pts[0][0]), float(pts[0][1])), (w * .6, w * .6), 0.)), cuts.get(f'path {j}')))
         if len(h) > 1 and h[1]:
             p['plain'] = 1
         if len(h) > 2:       # lift off the floor
@@ -1926,9 +1953,17 @@ def main(work, mid, svg=None, hd=False):
         if t[0] == 'house' and len(t) > 9 and t[9] and len(t[9]) > 3 and (own := t[9].pop()):
             foot, eye = cv2.boxPoints(((float(t[1]), float(t[2])), (float(t[3]), float(t[4])), float(t[5] or 0))), np.array(t[9][:2], float)
             kept.append(i); shots.append((foot, eye + (foot - eye) * t[9][2] / (t[9][2] - t[6] - (t[8] if len(t) > 8 and t[8] else 0)), own < 2))
-    bg, bg_box, far, (sheet, crowns, frames, tints, cuts, painted) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, t[0] not in HAUL and len(t) > 6 and t[6], not (len(t) > 7 and t[7])) for t in (around[i] for i in cars)],
+    leaning, lifted_at = leaning_tops(extras.get('street', {}))
+    def drawn_car(t):                      # a vehicle's middle as painted: its roof leans out
+        if not extras['street'].get('tops'):
+            return t[1:3]
+        (x, y, up), h = extras['street']['camera'], t[6] if len(t) > 6 and t[6] and t[6] > 2 else dict(car=1.4, estate=1.45, pickup=1.6, van=2.1, swat=2.5).get(t[0], 2.6)
+        return [x + (t[1] - x) * up / (up - h), y + (t[2] - y) * up / (up - h)]
+    if leaning:
+        extras['street']['blank'] = [*extras['street'].get('blank', []), *leaning]
+    bg, bg_box, far, (sheet, crowns, frames, tints, cuts, painted) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*drawn_car(t), *t[3:5], (t[5] if len(t) > 5 else 0) or 0, t[0] not in HAUL and len(t) > 6 and t[6], not (len(t) > 7 and t[7])) for t in (around[i] for i in cars)],
                                                                   extras.get('street', {}).get('clone', []), shots, extras.get('street', {}).get('lens', (0.5, 1.7)),
-                                                                  [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0) for i, t in enumerate(around) if i not in cars and t[0] not in hills.GROWS and not (len(t) > 7 and t[7]) and not (len(t) > 8 and (t[8] or 0) > 2.2)],
+                                                                  [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0) for i, t in enumerate(around) if i not in cars and i not in lifted_at and t[0] not in hills.GROWS and not (len(t) > 7 and t[7]) and not (len(t) > 8 and (t[8] or 0) > 2.2)],
                                                                   extras.get('street', {}).get('behind', []))
     for t, tint in zip((around[i] for i in trees if around[i][0] == 'palm'), tints):      # palms in the colour they are painted
         if tint and not (len(t) > 7 and t[7]):
@@ -1954,7 +1989,9 @@ def main(work, mid, svg=None, hd=False):
         coarse = (np.asarray(far), lambda p: ((p / PX + np.array(box[:2])) - np.array(whole[:2])) * sf)
         below = unary_union([rotate(box_(t[1] - t[3] / 2, t[2] - t[4] / 2, t[1] + t[3] / 2, t[2] + t[4] / 2), t[5] if len(t) > 5 and t[5] else 0) for t in (around['items'][i] for i in cars)] or [Polygon()])
         over = {i: coarse for i, t in enumerate(around['items']) if len(t) > 8 and (t[8] or 0) > 2.2 and i not in cars and below.contains(Point(t[1], t[2]))}      # above a vehicle: nothing left of it on the ground
-        model['street'] = furniture(np.asarray(bg), around, H, on_pic=to_bg, wide=coarse, cuts={**{i: (c, lambda p, lo=lo, f=f: (p - lo) * f) for i, (c, lo, f) in zip(cars, cuts) if c is not None}, **over})
+        car_at = {i: np.array(drawn_car(around['items'][i])) - around['items'][i][1:3] for i in cars}
+        over |= {i: (coarse[0], lambda p, k=k, c=c: coarse[1](c + (p - c) * k)) for i, (c, k) in lifted_at.items()}
+        model['street'] = furniture(np.asarray(bg), around, H, on_pic=to_bg, wide=coarse, cuts={**{i: (c, lambda p, lo=lo, f=f, d=car_at[i]: (p + d - lo) * f) for i, (c, lo, f) in zip(cars, cuts) if c is not None}, **over})
         ring = lambda q: q if len(q) != 3 or isinstance(q[0], list) else [[q[0] + q[2] * np.cos(a), q[1] + q[2] * np.sin(a)] for a in np.arange(20) * np.pi / 10]
         if sheet:                          # a tree's own picture, last in its item
             save_webp(sheet, os.path.join(out_dir, 'crowns.webp'), quality=80, method=6)
@@ -1977,6 +2014,8 @@ def main(work, mid, svg=None, hd=False):
         if extras['street'].get('camera'):     # where the street picture was taken from: x, y and height
             x, y, up = extras['street']['camera']
             model['ground']['camera'] = [round(x * M, 2), round((H - y) * M, 2), up]
+            if extras['street'].get('tops'):
+                model['ground']['tops'] = 1
             row = [it for it in model['street']['items'] if it[0] == 'house' and len(it) <= 11]
             for it, own in zip(row, houses.sides(row, model['ground']['camera'])):
                 it += [None, None, 0, None, None][len(it) - 7:] + [own]
@@ -1987,7 +2026,7 @@ def main(work, mid, svg=None, hd=False):
         for it, own in zip(row, houses.sides(row, row[0][11][:3]) if row else []):
             it += [own]
         if extras['street'].get('blank') or shots or cars:      # what hangs over a cleaned place keeps its picture
-            bands = [box_(*q) if len(q) == 4 else LineString(q[1]).buffer(q[0] / 2, cap_style=2, join_style=2) for q in extras['street'].get('blank', [])] + [Polygon(np.vstack(q[:2])).convex_hull for q in shots if q[2]] + [rotate(box_(x - w_ / 2, y - l_ / 2, x + w_ / 2, y + l_ / 2), (r_ or 0)) for _, x, y, w_, l_, r_ in ((*t[:5], t[5] if len(t) > 5 else 0) for t in (extras['street']['items'][i] for i in cars))]
+            bands = [Polygon(q) if isinstance(q, np.ndarray) else box_(*q) if len(q) == 4 else LineString(q[1]).buffer(q[0] / 2, cap_style=2, join_style=2) for q in extras['street'].get('blank', [])] + [Polygon(np.vstack(q[:2])).convex_hull for q in shots if q[2]] + [rotate(box_(x - w_ / 2, y - l_ / 2, x + w_ / 2, y + l_ / 2), (r_ or 0)) for _, x, y, w_, l_, r_ in ((*t[:5], t[5] if len(t) > 5 else 0) for t in (extras['street']['items'][i] for i in cars))]
             model['ground']['cleaned'] = [[[round(x * M, 2), round((H - y) * M, 2)] for x, y in b.exterior.coords[:-1]] for b in bands]
     for fl in model['floors']:
         if fl.get('props'):

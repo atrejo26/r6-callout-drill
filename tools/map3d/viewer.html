@@ -245,7 +245,7 @@ function shapes(polys) {
 // what lies below 1F's level wears the street's picture as its camera saw it: nearer to the point under the camera
 function seenLow(g) {
   const p = g.attributes.position, q = g.attributes.normal, t = g.attributes.uv;
-  if (eye) for (let i = 0; i < p.count; i++) if ((p.getY(i) < -0.1 || M.ground.lifted && p.getY(i) > 0.1) && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
+  if (eye) for (let i = 0; i < p.count; i++) if ((p.getY(i) < -0.1 || (M.ground.lifted || M.ground.tops) && p.getY(i) > 0.1) && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
 }
 function prism(polys, z0, z1, mats, shade = false) {
   if (!polys.length || z1 <= z0) return null;
@@ -750,7 +750,7 @@ class Kit {
       }
       this.cut.push(g); return;
     }
-    const [X, Y] = this.pic?.length === 2 ? this.pic : [this.x, this.y], high = eye && this.wild && !this.pic && M.ground.lifted;
+    const [X, Y] = this.pic?.length === 2 ? this.pic : [this.x, this.y], high = eye && this.wild && !this.pic && (M.ground.lifted || M.ground.tops);
     for (let i = 0; i < p.count; i++) uv.setXY(i, X + (p.getX(i) - this.x) * near, Y + (-p.getZ(i) - this.y) * near);
     if (high) for (let i = 0; i < p.count; i++) { const t = eye[2] / (eye[2] - p.getY(i)); uv.setXY(i, eye[0] + (uv.getX(i) - eye[0]) * t, eye[1] + (uv.getY(i) - eye[1]) * t); }
     list.push(g);
@@ -1994,8 +1994,8 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
     g.add(body(walls, wall), body(roof, m));
   }
   for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'garland', 'flag', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {
-    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= worn(mat(c, { vertexColors: true })), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1)) ? aloft : photoMat, side], p.type !== 'earth');
-    if (wild && !p.plain && p.type === 'platform') seenLow(m.geometry);
+    const h = p.h || (p.type === 'counter' ? 1.08 : 1.0), c = sRGB(p.color, p.type === 'counter' ? 0.75 : 1), n = c.getHex(), side = sides[n] ??= worn(mat(c, { vertexColors: true })), y = z + (p.z || 0), mid = q => p.pts.reduce((s, v) => s + v[q], 0) / p.pts.length, m = prism([['platform', 'earth'].includes(p.type) ? [p.pts] : strip(p)], y, y + h, p.type === 'earth' ? earth(c) : [p.plain ? side : wild && (M.ground.tops && y + h > 0.7 || (p.z || 0) - (p.g || 0) > 2.2 && cleaned(mid(0), mid(1))) ? aloft : photoMat, side], p.type !== 'earth');
+    if (wild && !p.plain && (p.type === 'platform' || M.ground.tops)) seenLow(m.geometry);
     g.add(m, outline(m));
   }
   return join(g);
@@ -2453,6 +2453,13 @@ if (M.ground) {
 }
 }
 
+// how far past each side of the sheet (W, S, E, N) painted land still lies: low land stands further out than it is painted
+function reach() {
+  const q = M.ground?.far?.rect, l = M.ground?.hills?.far, eye = M.ground?.camera; if (!q || !l?.z || !eye) return [0, 0, 0, 0];
+  const at = (i, j) => l.z[j * (l.nx + 1) + i] / 100, side = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i)).sort((a, b) => b - a)[Math.floor(n / 4)];
+  const low = [side(l.ny, j => at(0, j)), side(l.nx, i => at(i, 0)), side(l.ny, j => at(l.nx, j)), side(l.nx, i => at(i, l.ny))];
+  return [eye[0] - q[0], eye[1] - q[1], q[0] + q[2] - eye[0], q[1] + q[3] - eye[1]].map((v, i) => Math.max(0, -low[i]) * v / eye[2]);
+}
 // past the edge of the painting the ground goes on, its picture turned back over: what stands at the very edge has ground under it while all fades out
 function outskirts(q, wide, eye) {
   const hl = M.ground.hills, r = M.ground.rect, pos = [], nor = [], uv = [], idx = [];
@@ -2480,7 +2487,7 @@ function outskirts(q, wide, eye) {
       if (i < w - 1 && j < Y.length - 1) { const a = o + j * w + i; idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w); }
     }));
   };
-  const X = along(0), Y = along(1), [x0, x1, y0, y1] = [X[0], X.at(-1), Y[0], Y.at(-1)], W = grid(x0 - wide, x0, 4), E = grid(x1, x1 + wide, 4), S = grid(y0 - wide, y0, 4), N = grid(y1, y1 + wide, 4), all = [...W, ...X.slice(1, -1), ...E];
+  const X = along(0), Y = along(1), [x0, x1, y0, y1] = [X[0], X.at(-1), Y[0], Y.at(-1)], out = reach(), W = grid(x0 - wide - out[0], x0, 4), E = grid(x1, x1 + wide + out[2], 4), S = grid(y0 - wide - out[1], y0, 4), N = grid(y1, y1 + wide + out[3], 4), all = [...W, ...X.slice(1, -1), ...E];
   strip(all, S); strip(all, N); strip(W, Y); strip(E, Y);
   const g = new THREE.BufferGeometry();
   for (const [k, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
@@ -3041,7 +3048,7 @@ function show(model) {
   air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = free.day = L.ambient[2];
   free.earth = air.groundColor.clone(); free.bounce = air.color.clone().multiply(new THREE.Color(0.3, 0.27, 0.24)); free.indoors = 0;
   haze.set(L.horizon);
-  const q = M.ground?.far?.rect, wide = M.ground?.rim || RIM; rim.set(q ? [q[0] - wide, q[1] - wide, q[0] + q[2] + wide, q[1] + q[3] + wide, wide] : [-1e4, -1e4, 1e4, 1e4, RIM]);
+  const q = M.ground?.far?.rect, wide = M.ground?.rim || RIM, out = reach(); rim.set(q ? [q[0] - wide - out[0], q[1] - wide - out[1], q[0] + q[2] + wide + out[2], q[1] + q[3] + wide + out[3], wide] : [-1e4, -1e4, 1e4, 1e4, RIM]);
   const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
   const u = dome.material.uniforms; u.low.value = screen(L.horizon); u.high.value = screen(L.sky); u.glow.value = screen(L.sun[0]).multiplyScalar(L.glow ?? 0.5); u.to.value = to;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });
