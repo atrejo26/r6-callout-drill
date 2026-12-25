@@ -1414,6 +1414,7 @@ function fadeHouses(dt) {
     let to = 1;
     if (!free.on && !o.slim) for (const [ax, az] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const by = Math.min(12, o.hi * 0.5), dx = ax * by, dz = az * by;
+      if (dx * (t.x - a.x) + dz * (t.z - a.z) > 0.25 * by * Math.hypot(t.x - a.x, t.z - a.z)) continue;      // the far side of it: a front may stand there
       if (a.y > o.hi && encloses(o.ring, t.x + dx, -t.z - dz)) continue;      // it is what is being looked at
       // does the line of sight pass through it?
       let u = 0, v = 1; const clip = (p, d) => { if (Math.abs(d) < 1e-9) { if (p > 0) u = 2; return; } const k = -p / d; if (d > 0) v = Math.min(v, k); else u = Math.max(u, k); };    // p + d k <= 0 inside
@@ -1572,7 +1573,7 @@ function vines(p, y0, h) {
 }
 // a house further out: walls round an outline and a roof wearing its picture, flat or with a ridge from the middle of
 // the first side to the middle of the third. With a camera (street.camera) the walls it sees wear the picture too
-function roofed(ring, y0, h, rise) {
+function roofed(ring, y0, h, rise, eye) {
   const area = ring.reduce((s, a, i) => { const b = ring[(i + 1) % ring.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0);
   if (area < 0) ring = rise ? [ring[1], ring[0], ring[3], ring[2]] : [...ring].reverse();
   const W = [], R = [], U = [], eaves = y0 + h, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tri = (l, ...pts) => { for (const [p, y] of pts) { l.push(p[0], y, -p[1]); if (l === R) { const q = eye ? eye[2] / (eye[2] - y) - 1 : 0; U.push(p[0] + (p[0] - (eye?.[0] || 0)) * q, p[1] + (p[1] - (eye?.[1] || 0)) * q); } } };
@@ -1627,7 +1628,7 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
     const y = z + (p.z || 0), m = farOut(p) || p.type === 'woods' ? aloft : photoMat, c = sRGB(p.color);
     if (p.type === 'woods') { g.add(body(woods(p.pts, y, p.h || 5), m)); continue; }
     if (p.type === 'vines') { g.add(body(vines(p, y, p.h || 1.1), m)); continue; }
-    const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0), wall = own[c.getHex()] ??= worn(mat(c, { vertexColors: true }));
+    const [walls, roof] = roofed(p.pts, y, p.h, p.rise || 0, p.eye || eye), wall = own[c.getHex()] ??= worn(mat(c, { vertexColors: true }));
     g.add(body(walls, wall), body(roof, m));
   }
   for (const p of (f.props?.paths || []).filter(p => !['pergola', 'girder', 'garland', 'flag', 'bars', 'wire', 'woods', 'roofed', 'vines'].includes(p.type))) {

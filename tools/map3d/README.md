@@ -123,7 +123,7 @@ darkening towards its edges is lifted, `[0.5, 1.7]` if not given. `street.rim`: 
 Some kinds of `paths` are for the far surroundings: `["roofed", 0, outline, eaves height, "#walls", lift, rise]` is a house whose roof wears its
 picture, flat, or with a rise and four corners a ridge from the middle of the first side to the middle of the third; `["woods", 0, outline, height]`
 is a stretch of wood, crowns side by side under the picture; `["vines", width, points, height]` a row of vines or a rough hedge (Villa). With `street.camera`, given on its true foot, a `roofed` house also wears its
-picture on the walls that camera sees; the camera's height counts from the ground at 0, so do not use it for houses down in a valley.
+picture on the walls that camera sees (or give it a camera of its own `[x, y, height]` as the last entry, after lift and rise, and its outline as DRAWN: the build brings it to its foot, Clubhouse); the camera's height counts from the ground at 0, so do not use it for houses down in a valley.
 Neither is cut up on sloping land. Trees and palms beyond the near picture are built with far fewer leaves.
 
 `street.py` draws the street picture on those pixels with a grid and the items; `audit.py` lists likely

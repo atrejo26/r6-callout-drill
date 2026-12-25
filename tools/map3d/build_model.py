@@ -1240,6 +1240,11 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
             p['z'] = h[2]
         if len(h) > 3:       # its ridge over its eaves
             p['rise'] = h[3]
+        if len(h) > 4:       # a house painted from a place of its own: its outline as drawn, brought to its foot
+            x, y, up = h[4]
+            p['eye'] = [*pt(x, y), up]
+            f = 1 - ((p['h'] or 0) + (p.get('z') or 0)) / up
+            p['pts'] = [[round(e + (v - e) * f, 3) for v, e in zip(q, p['eye'])] for q in p['pts']]
         paths.append(p)
     stairs = []
     for e in extra.get('stairs', []):
