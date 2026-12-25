@@ -2306,8 +2306,9 @@ if (M.ground) {
   if (cellar) {      // a cellar that reaches out under the street has a ceiling there, too, and no sun
     const m = ceiling(cellar); m.side = THREE.BackSide;
     const lid = new THREE.Mesh(g, m); if (!hl) lid.position.z = 0.04 - SLAB; else lid.position.y = 0.04 - SLAB;
-    lid.castShadow = true; ground.add(lid);
-    if (hl?.decks) { const under = new THREE.Mesh(new THREE.ShapeGeometry(shapes(hl.decks)), m); under.rotation.x = -Math.PI / 2; under.position.y = 0.04 - SLAB; under.castShadow = true; ground.add(under); }
+    const cast = o => { const q = new THREE.Mesh(o.geometry, new THREE.MeshBasicMaterial({ side: THREE.BackSide, colorWrite: false, depthWrite: false })); q.position.copy(o.position); q.position[hl ? 'y' : 'z'] = -0.07; q.rotation.copy(o.rotation); q.castShadow = true; return q; };      // its shadow falls from just below the street: the ceiling itself lies too close to the walls' tops
+    ground.add(lid, cast(lid));
+    if (hl?.decks) { const under = new THREE.Mesh(new THREE.ShapeGeometry(shapes(hl.decks)), m); under.rotation.x = -Math.PI / 2; under.position.y = 0.04 - SLAB; ground.add(under, cast(under)); }
   }
   if (hl?.decks) { const d = new THREE.Mesh(new THREE.ShapeGeometry(shapes(hl.decks)), ground.material); d.rotation.x = -Math.PI / 2; d.receiveShadow = true; ground.add(d); }
   for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE], [2, TERRACE_SIDE], [3, DECK_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
