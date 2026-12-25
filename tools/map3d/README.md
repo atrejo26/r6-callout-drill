@@ -94,7 +94,7 @@ Per floor, all optional:
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
 | `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
-| `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor. A gap without a strip has none |
+| `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor; it wears the plaster and light of the walls beside it. A gap without a strip has none |
 | `arch` | `[[x, y], ...]` openings from `add.doors` that are plain archways (the drawing shows no door sign there): no frame, never boarded up |
 | `fixed` | `[[x, y], ...]` windows the drawing shows as solid wall: nobody gets through, so they are never boarded up |
 | `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
@@ -191,6 +191,9 @@ false decides otherwise, and `"plain": true` leaves the treads in the plain `col
   a double. A window is the same line without ticks. A plain gap in a wall is an open archway: leave it.
   Kafe's two street doors (Reception and Bakery) have no ticks; twice a window's width, with paving or a
   step outside. Run `walk.js` after changing openings: a map nobody can walk into has a door built as a window.
+- **Indoors on foot**: every ceiling is plaster lit by the colours of the floor below it (`ceiling()`); the drawings never show
+  one, so its look is assumed. The upper face of each floor, the roof and the ground keeps the sun out. Under a roof the light
+  rises and floors throw some back (`free.indoors`). Names, sites and cameras show only when nothing stands in between.
 - The same picture in several rooms, turned but otherwise identical and with furniture over its edges, is a
   rug, however solid it looks (Chalet's framed dark squares).
 - A strip that crosses over a counter, or joins another at a post, hangs overhead: a `beam`, not a `lowwall`.

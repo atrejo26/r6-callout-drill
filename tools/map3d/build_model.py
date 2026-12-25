@@ -1748,12 +1748,12 @@ def main(work, mid, svg=None, hd=False):
             shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',), edge=key in ('walls', 'facade', 'soft', 'windows', 'doors', 'headers'))
             if key in ('doors', 'windows'):
                 shapes = [oblong(p) for p in shapes]
-            if outside and key in ('walls', 'windows', 'doors', 'soft') and shapes:
+            if outside and key in ('walls', 'windows', 'doors', 'soft', 'headers') and shapes:
                 sides = [[face_sides(r, i > 0, *air) for i, r in enumerate(p)] for p in shapes]
                 shapes = [[pts for pts, _ in p] for p in sides]
                 fl.setdefault('out', {})[key] = [[s for _, s in p] for p in sides]
             fl[key] = [[to_m(r) for r in p] for p in shapes]
-            if key in ('walls', 'windows', 'doors', 'soft') and shapes:
+            if key in ('walls', 'windows', 'doors', 'soft', 'headers') and shapes:
                 inner[key] = shapes
         if inner:
             art = np.asarray(Image.open(os.path.join(pic_dir, f'f{base(n)}-pic.png')).convert('RGBA'))

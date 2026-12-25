@@ -296,7 +296,7 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow, seen) {
     }
   };
   // the end of a wall, in a doorway: no picture of its own, so it takes the colours at the corner of the face beside it
-  const own = (i, j, n) => skin.strips[skin.at[which][i][j][n]], inside = (i, j, n) => sides[i]?.[j]?.[n] !== '1';
+  const own = (i, j, n) => skin.strips[skin.at[which]?.[i][j][n]], inside = (i, j, n) => sides[i]?.[j]?.[n] !== '1';
   const beside = (i, j, n, m) => {
     const p = (n + m - 1) % m, q = (n + 1) % m, s = inside(i, j, p) && own(i, j, p), t = inside(i, j, q) && own(i, j, q);
     return s ? [s[0] + s[2] - 1, s[1], 1] : t ? [t[0], t[1], 1] : null;
@@ -308,8 +308,16 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow, seen) {
   }));
   for (const [y, up] of [[z1, 1], [z0, -1]]) {
     if (up < 0 && z0 <= floor) continue;        // stands on the floor
+    if (up < 0) {                               // the underside over a doorway: plaster like the wall's
+      polys.forEach((p, i) => {
+        if (!p.length) return;
+        const g = new THREE.ShapeGeometry(shapes([p])).toNonIndexed(), q = g.attributes.position, tint = glow?.[i]?.flat().find(t => t), c = tint ? tint.slice(0, 6).match(/../g).map(v => parseInt(v, 16) / 128) : [1, 1, 1];
+        for (let k = 0; k < q.count; k += 3) for (const n of [0, 2, 1]) groups[1].push([q.getX(k + n), y, -q.getY(k + n), 0, up, 0, q.getX(k + n) + q.getY(k + n), 1 - (y - floor), c]);
+      });
+      continue;
+    }
     const g = new THREE.ShapeGeometry(shapes(polys.filter(p => p.length))).toNonIndexed(), q = g.attributes.position;
-    for (let i = 0; i < q.count; i += 3) for (const n of up > 0 ? [0, 1, 2] : [0, 2, 1]) groups[0].push([q.getX(i + n), y, -q.getY(i + n), 0, up, 0, q.getX(i + n), q.getY(i + n), 1]);
+    for (let i = 0; i < q.count; i++) groups[0].push([q.getX(i), y, -q.getY(i), 0, up, 0, q.getX(i), q.getY(i), 1]);
   }
   const g = new THREE.BufferGeometry(); let at = 0;
   groups.forEach((list, m) => { g.addGroup(at, list.length, m); at += list.length; for (const v of list) { pos.push(v[0], v[1], v[2]); nor.push(v[3], v[4], v[5]); uv.push(v[6], v[7]); v[8].length ? col.push(...v[8]) : col.push(v[8], v[8], v[8]); } });
@@ -610,6 +618,22 @@ const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metal
 const GLASS_TOP = new THREE.MeshStandardMaterial({ color: 0x9cc8f0, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45, depthWrite: false });
 const METAL = mat(0x5d6168, { roughness: 0.45, metalness: 0.6 });
 const SLAB_UNDER = mat(0x55524c), SLAB_IN = mat(0xb0aaa0, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), SLAB_SIDE = mat(0x55524c, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+// each floor's picture once: its own floor wears it, and the ceiling above takes a little of its light
+const pics = new Map(), picture = f => { if (!pics.has(f)) pics.set(f, tex(f.texture, f.tex_rect)); return pics.get(f); };
+// a ceiling, seen when walking: plaster in the walls' colour, lit evenly, brighter over a bright floor
+function ceiling(f) {
+  const m = new THREE.MeshStandardMaterial({ map: picture(f), color: WALL_SIDE.color, roughness: 1 });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.grainMap = { value: GRAIN }; sh.uniforms.across = { value: new THREE.Vector2(f.tex_rect[2], f.tex_rect[3]) };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D grainMap; uniform vec2 across;')
+      .replace('#include <map_fragment>', `float lod = log2(float(textureSize(map, 0).x) / across.x) + .3; vec2 e = .6 / across, at = vMapUv; vec3 low = vec3(0.);
+        for (int i = 0; i < 4; i++) low += .25 * textureLod(map, at + e * vec2(float(i & 1) - .5, float(i >> 1) - .5) * 2., lod).rgb;
+        float l = dot(low, vec3(.3, .6, .1));
+        diffuseColor.rgb *= mix(vec3(1.), low / max(l, .02), .22) * (.45 + 1.1 * sqrt(l)) * (1. + .3 * (texture2D(grainMap, at * across * .9).g + texture2D(grainMap, at * across * .13).g - 1.));`)
+      .replace('#include <normal_fragment_maps>', 'normal = vec3(0.);');      // neither up nor down: half the sky's light, half the ground's, no sun
+  };
+  return m;
+}
 const RAIL = mat(0x8a8d92, { roughness: 0.5, metalness: 0.4 });
 const RAIL_PANE = new THREE.MeshStandardMaterial({ color: 0xb9cad8, transparent: true, opacity: 0.22, depthWrite: false });
 let wooden = false;
@@ -1172,7 +1196,9 @@ const BUILD = {
   bicycle(k, c, w, l) {   // front wheel at the top
     const R = l * 0.19, bar = (a, b, t = 0.028) => { const u = new THREE.Vector3(...b).sub(new THREE.Vector3(...a)), m = new THREE.CylinderGeometry(t / 2, t / 2, u.length(), 6); m.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), u.normalize())); k.raw(m.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), c); };
     const f = -l / 2 + R, b = l / 2 - R, m = l * 0.06, y = R * 2.35;
-    for (const z of [f, b]) { k.raw(new THREE.TorusGeometry(R, 0.025, 6, 22).rotateY(Math.PI / 2).translate(0, R + 0.02, z), TYRE); k.raw(new THREE.CylinderGeometry(R * 0.93, R * 0.93, 0.004, 18).rotateZ(Math.PI / 2).translate(0, R + 0.02, z), STEEL); }
+    for (const z of [f, b]) { k.raw(new THREE.TorusGeometry(R, 0.025, 6, 22).rotateY(Math.PI / 2).translate(0, R + 0.02, z), TYRE); k.raw(new THREE.TorusGeometry(R - 0.03, 0.012, 4, 22).rotateY(Math.PI / 2).translate(0, R + 0.02, z), STEEL); k.raw(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 8).rotateZ(Math.PI / 2).translate(0, R + 0.02, z), STEEL);
+      for (let i = 0; i < 7; i++) k.raw(new THREE.CylinderGeometry(0.0035, 0.0035, R * 2 - 0.05, 3).rotateX(Math.PI * i / 7).translate(0, R + 0.02, z), STEEL, k.soft); }
+    k.raw(new THREE.TorusGeometry(0.085, 0.01, 4, 16).rotateY(Math.PI / 2).translate(0.03, R * 0.9, m), STEEL);
     bar([0, R, f], [0, y + 0.1, f + R * 0.5]); bar([0, y, f + R * 0.45], [0, R * 0.9, m]); bar([0, y, f + R * 0.45], [0, y, m + R * 0.5]); bar([0, R * 0.9, m], [0, y + 0.08, m + R * 0.55]); bar([0, R, b], [0, R * 0.9, m]); bar([0, R, b], [0, y, m + R * 0.5]);
     bar([-w / 2, y + 0.12, f + R * 0.55], [w / 2, y + 0.12, f + R * 0.55]); k.box(DARK, 0, y + 0.08, m + R * 0.6, 0.13, 0.05, 0.24);
   },
@@ -2091,8 +2117,8 @@ for (const f of M.floors) {
   const walls = new THREE.Group(), asBuilt = new THREE.Group(), outer = [];
   let props, lids, softfloor = null;
   // a floor, and the parts of it that lie lower: these have their own height, walls and picture
-  const lay = (f, z, part) => {
-  const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
+  const { n } = f, lay = (f, z, part) => {
+  const topMat = grain(new THREE.MeshStandardMaterial({ map: picture(f), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
   // from below a slab is plain, not the floor's picture mirrored; and so are its edges round an open hall, which the floor below runs on past
   const under = isRoof ? [] : M.floors.filter(g => g.n === f.n - 1).flatMap(g => [g, ...g.parts || []]).flatMap(g => g.slab.map(p => p[0]));
   const plain = m => {
@@ -2107,9 +2133,11 @@ for (const f of M.floors) {
     g.clearGroups(); by.forEach((l, i) => { if (l.length) g.addGroup(at, l.length, i); at += l.length; });
     return m;
   };
-  const slab = plain(prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE, SLAB_UNDER, SLAB_IN]));
+  const room = M.floors.find(g => g.n === n - 1), over = room ? ceiling(room) : SLAB_UNDER;
+  topMat.shadowSide = THREE.FrontSide;      // a floor's upper face keeps the sun out below: its underside lies too close to the walls' tops
+  const slab = plain(prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE, over, SLAB_IN]));
   if (slab) {
-    slab.castShadow = !isRoof; group.add(slab);
+    group.add(slab);
   }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
   if (f.clean) group.add(underlay(f, z));
@@ -2135,7 +2163,7 @@ for (const f of M.floors) {
     for (const m of ledges(f.sides || [], z)) group.add(m);
   }
   if (!isRoof) {
-    add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE, SLAB_UNDER, SLAB_IN])), false);
+    add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE, over, SLAB_IN])), false);
     if (f.out || f.glow) {
       const on = k => f.out?.[k] || [], seen = joints(f);
       add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
@@ -2148,7 +2176,8 @@ for (const f of M.floors) {
       add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     }
-    add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
+    add(f.glow?.headers ? faces(f.headers, f.out?.headers || [], z + HEADER, z + WALL, z, [HEADER_TOP, ...sided.slice(1)], f.skin, 'headers', f.glow.headers, joints(f))
+      : prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
     add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
@@ -2213,6 +2242,13 @@ if (M.ground) {
   ground.position.y = -0.04;
   ground.receiveShadow = true;
   scene.add(ground);
+  const cellar = M.floors.find(f => f.n === 0);
+  if (cellar) {      // a cellar that reaches out under the street has a ceiling there, too, and no sun
+    const m = ceiling(cellar); m.side = THREE.BackSide;
+    const lid = new THREE.Mesh(g, m); if (!hl) lid.position.z = 0.04 - SLAB; else lid.position.y = 0.04 - SLAB;
+    lid.castShadow = true; ground.add(lid);
+    if (hl?.decks) { const under = new THREE.Mesh(new THREE.ShapeGeometry(shapes(hl.decks)), m); under.rotation.x = -Math.PI / 2; under.position.y = 0.04 - SLAB; under.castShadow = true; ground.add(under); }
+  }
   if (hl?.decks) { const d = new THREE.Mesh(new THREE.ShapeGeometry(shapes(hl.decks)), ground.material); d.rotation.x = -Math.PI / 2; d.receiveShadow = true; ground.add(d); }
   for (const [k, m] of [[1, FACADE_SIDE], [0, TERRACE_SIDE], [2, TERRACE_SIDE], [3, DECK_SIDE]]) { const w = hl?.base.filter(b => b[6] === k); if (w?.length) ground.add(baseWalls(w, m)); }
   if (M.ground.far) {                       // the rest of the world, coarser, melting into the haze
@@ -2455,7 +2491,7 @@ function floorButtons() {
   }));
 }
 function setFloor(id) {
-  redraw(); grid = null;
+  redraw(); grid = namedFrom = null;
   state.floor = id;
   for (const b of fbox.children) b.classList.toggle('on', String(b.dataset.id) === String(id));
   const top = id === 'all' ? Infinity : id;
@@ -2577,11 +2613,25 @@ function standNear(x, feet, z) {
   }
   return { x, y: feet, z };
 }
+// is there a ceiling over a point? (ring first, then its holes)
+const roofOver = (x, y, z) => M.floors.some(f => elev(f.n) > y + 1 && f.slab?.some(([o, ...holes]) => encloses(o, x, -z) && !holes.some(h => encloses(h, x, -z))));
 function whereAmI() {
   const p = free.at, f = underfoot(p.y);
   let best = 9, name = '';
   for (const o of f.labels) { const d = Math.hypot(o.position.x - p.x, o.position.z - p.z); if (d < best) { best = d; name = o.element.textContent; } }
+  if (!roofOver(p.x, p.y, p.z) && !M.floors.some(f => Math.abs(elev(f.n) - p.y) < 1 && f.slab?.some(r => encloses(r[0], p.x, -p.z)))) return 'Walk · Outside';
   return `Walk · ${f.name}${name ? ' · ' + name : ''}`;
+}
+// walking: what can be seen from here has its name, what a wall hides has none
+let namedFrom = null;
+function nameWhatIsSeen() {
+  const c = camera.position, here = underfoot(free.at.y), inside = roofOver(free.at.x, free.at.y, free.at.z);
+  if (namedFrom?.distanceTo(c) < 0.12) return;
+  if (!grid) walkGrid();
+  namedFrom = c.clone();
+  const open = p => { const x = p.x - c.x, y = p.y - c.y, z = p.z - c.z, l = Math.hypot(x, y, z); return l > 0.9 && l < 15 && hit(c.x, c.y, c.z, x / l, y / l, z / l, l - 0.35) === Infinity; };
+  for (const f of floors) for (const [list, on] of [[f.labels, state.labels], [f.spots, state.spots], [f.marks, state.sites]]) for (const o of list) o.visible = on && f === here && open(o.position);
+  for (const o of spawns) o.visible = state.sites && !inside && dome.visible;
 }
 function setWalk(on) {
   if (!on) { if (free.walk) setFree(false); return; }
@@ -2687,6 +2737,16 @@ function tick() {
   const dt = Math.min(clock.getDelta(), 0.05), held = heldKeys(), has = k => held.has(k), on = Math.max(0, ...['w', 'a', 's', 'd', 'q', 'e', 'c', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].map(k => held.get(k) || 0));   // on: how long a moving key was down
   const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
   if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
+  // eyes get used to the light: indoors it is as bright as in the drawings, though no sun comes in
+  if (free.day) {
+    const want = free.walk && roofOver(free.at.x, free.at.y, free.at.z) ? 1 : 0, t = free.indoors || 0;
+    if (t !== want) {
+      free.indoors = !free.walk || Math.abs(want - t) < 0.01 ? want : t + (want - t) * Math.min(1, dt * 3);
+      air.intensity = free.day * (1 + 0.4 * free.indoors);
+      air.groundColor.copy(free.earth).lerp(free.bounce, free.indoors);      // light thrown back by floor and walls
+      redraw();
+    }
+  }
   if (free.walk) {
     camera.quaternion.setFromEuler(new THREE.Euler(free.pitch, free.yaw, 0, 'YXZ'));
     fwd.set(-Math.sin(free.yaw), 0, -Math.cos(free.yaw)); right.set(-fwd.z, 0, fwd.x); v.set(0, 0, 0);
@@ -2743,6 +2803,7 @@ function tick() {
   for (const f of floors) for (const [list, on] of [[f.labels, state.labels], [f.spots, state.spots]])
     if (f.n === state.floor && on) for (const o of list) o.visible = !free.on || o.position.distanceTo(camera.position) < 11;
   if (houses.length && town?.visible) fadeHouses(dt);
+  if (free.walk) nameWhatIsSeen();
   camera.updateMatrixWorld();
   if (!seen.equals(camera.matrixWorld)) { seen.copy(camera.matrixWorld); redraw(); }
   if (dirty > 0) { dirty--; renderer.render(scene, camera); labelR.render(scene, camera); spread(); }
@@ -2787,7 +2848,7 @@ function clearMap() {
   });
   for (const f of floors) { scene.remove(f.group); drop(f.group); }
   for (const o of [ground, far, street, skyline, town, upper, ...patches, ...spawns]) if (o) { scene.remove(o); drop(o); }
-  floors.length = spawns.length = lows.length = patches.length = houses.length = 0; shownHouses.value.fill(1); ground = far = street = skyline = town = upper = aloft = eye = near = null; clean = []; lookedAt = '';
+  floors.length = spawns.length = lows.length = patches.length = houses.length = 0; pics.clear(); shownHouses.value.fill(1); ground = far = street = skyline = town = upper = aloft = eye = near = null; clean = []; lookedAt = '';
 }
 function show(model) {
   clearMap();
@@ -2800,7 +2861,8 @@ function show(model) {
   const to = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
   sun.color.set(L.sun[0]); sun.intensity = L.sun[1];
   sun.position.set(cx, 0, cz).addScaledVector(to, 120); sun.target.position.set(cx, 0, cz);
-  air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = L.ambient[2];
+  air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = free.day = L.ambient[2];
+  free.earth = air.groundColor.clone(); free.bounce = air.color.clone().multiply(new THREE.Color(0.3, 0.27, 0.24)); free.indoors = 0;
   haze.set(L.horizon);
   const q = M.ground?.far?.rect, wide = M.ground?.rim || RIM; rim.set(q ? [q[0] - wide, q[1] - wide, q[0] + q[2] + wide, q[1] + q[3] + wide, wide] : [-1e4, -1e4, 1e4, 1e4, RIM]);
   const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
