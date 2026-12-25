@@ -1078,8 +1078,9 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
     Things that hang on a wall come with the way they face, in degrees clockwise from north."""
     def px(e):
         return (e['x'] - box[0]) * PX, (e['y'] - box[1]) * PX
-    def wall(e, solid, lean):
-        """Foot of the nearest wall face, seen from the open side of the symbol, and its direction."""
+    def wall(e, solid, lean, shut):
+        """Foot of the nearest wall face, seen from the open side of the symbol, and its direction. shut: doors and
+        windows, where it cannot hang."""
         x, y = lean.foot(px(e)) if lean else px(e)      # drawn beside the wall's line
         h, w = solid.shape
         best = None
@@ -1102,7 +1103,7 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
         dist, lab = cv2.distanceTransformWithLabels((solid == 0).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
         for r in (int(1.6 / M), int(3.5 / M)):          # no wall that near: rather a long way off than in mid-air
             X0, Y0 = max(0, int(x) - r), max(0, int(y) - r)
-            ys, xs = np.nonzero(solid[Y0:Y0 + 2 * r, X0:X0 + 2 * r])
+            ys, xs = np.nonzero((solid & (1 - shut))[Y0:Y0 + 2 * r, X0:X0 + 2 * r])
             if len(xs):
                 break
         if len(xs):
@@ -1110,6 +1111,12 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
             wx, wy = xs[i] + X0, ys[i] + Y0
             if np.hypot(wx - x, wy - y) > 2:
                 d = np.degrees(np.arctan2(x - wx, -(y - wy)))
+            else:                                       # drawn on the wall itself: away from it, not along it
+                r = int(.4 / M)
+                Y, X = np.mgrid[max(0, wy - r):min(h, wy + r + 1), max(0, wx - r):min(w, wx + r + 1)]
+                free = (solid[Y, X] == 0) & (np.hypot(X - wx, Y - wy) <= r)
+                if free.any() and np.hypot(X[free].mean() - wx, Y[free].mean() - wy) > .15 * r:
+                    d = np.degrees(np.arctan2(X[free].mean() - wx, wy - Y[free].mean()))
             x, y = wx, wy
         return x, y, d
     def m(n, x, y):
@@ -1125,13 +1132,15 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
         out = {}
         for kind, name in (('cam', 'cameras'), ('fe', 'extinguishers'), ('gp', 'pipes')):
             for e in got.get(kind, []):
-                x, y, d = wall(e, solid, leans.get(f['n']))
-                for u, v, t in extras.get(str(f['n']), {}).get('cam', []) if kind == 'cam' else []:       # seen in the art itself
-                    if np.hypot(u - x, v - y) * M < 2:
+                x, y, d = wall(e, solid, leans.get(f['n']), (mk['windows'] | mk['doors']) if kind != 'cam' else np.zeros_like(solid))
+                for what, u, v, t in extras.get(str(f['n']), {}).get('hang', []):       # seen in the art itself
+                    if what == kind and np.hypot(u - x, v - y) * M < 2:
                         x, y, d = u, v, t
                 if kind == 'fe' and hangs(f, *m(f['n'], x, y), np.radians(d)):         # over a void: it is the floor below's
                     continue
-                out.setdefault(name, []).append([*m(f['n'], x, y), round(float(d) % 360, 1)])
+                it = [*m(f['n'], x, y), round(float(d) % 360, 1)]
+                if not any(np.hypot(it[0] - u, it[1] - v) < .5 and abs((it[2] - t + 180) % 360 - 180) < 60 for u, v, t in out.get(name, [])):       # drawn twice
+                    out.setdefault(name, []).append(it)
         for c in out.pop('cameras', []):
             again = any(np.hypot(c[0] - x, c[1] - y) < 1.2 for x, y in built)
             built.append(c[:2])
@@ -1707,7 +1716,7 @@ def main(work, mid, svg=None, hd=False):
         bb = [*fit(bb[0], bb[1]), *fit(bb[2], bb[3])]
         fl = dict(n=n, name=next((k for k, v in names.items() if v == base(n)), 'Roof'),
                   texture=tex, tex_rect=[bb[0] * M, (H - bb[3]) * M, (bb[2] - bb[0]) * M, (bb[3] - bb[1]) * M])
-        low = None if is_roof else beneath.patches(*kept['art'], masks[n] if own is None else dict(masks[n], slab=mk['slab']), extra, M * k)
+        low = None if is_roof else beneath.patches(*kept['art'], masks[n] if own is None else dict(masks[n], slab=mk['slab']), extra, M * k, extra.get('lean'))
         if low:              # clean floor under tables and chairs
             fl['clean'] = dict(texture=f'clean{tag}.webp', q=[[*to_m([q[:2]])[0], round(q[2] * M * k, 3), round(q[3] * M * k, 3), *q[4:]] for q in low[1]])
             save_webp(Image.fromarray(low[0], 'RGBA'), os.path.join(out_dir, fl['clean']['texture']), quality=78, method=6)

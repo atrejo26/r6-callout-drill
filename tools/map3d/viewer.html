@@ -1401,7 +1401,7 @@ const BUILD = {
     for (let i = 0; i < n; i++) {
       const a = i / n * 2 * Math.PI, R = w / 2 - 0.05;
       k.raw(new THREE.BoxGeometry(R, 0.025, 0.025).translate(R / 2, h - 0.03, 0).rotateY(a), brass);
-      for (const q of w > 0.7 ? [R, R * 0.68] : [R]) k.raw(new THREE.SphereGeometry(0.055, 8, 6).translate(q, h + 0.05, 0).rotateY(a), bulb);
+      for (const q of w > 0.7 ? [R, R * 0.68] : [R]) k.raw(new THREE.SphereGeometry(0.055, 11, 6).translate(q, h + 0.05, 0).rotateY(a), bulb);
     }
   },
   globes(k, c, w, d, h = 2.2) {   // hanging ring of six white globes, with one in the middle
@@ -1554,12 +1554,21 @@ const BUILD = {
       return [Math.cos(a) * q * w / 2, H + 0.05 + (h - H - 0.05) * t, Math.sin(a) * q * d / 2, Math.cos(a), 0.5 + t, Math.sin(a)];
     }, 1.1);
   },
+  frame(k, c, w, d, h = 0.7) {   // framed picture, hung from its back so that its top leans out from the wall: d is how far, c the canvas
+    const t = Math.min(0.035, d * 0.6), lean = Math.atan(Math.max(0, d - t) / h), m = Math.min(0.07, w * 0.12, h * 0.12), wood = new THREE.Color(0x6a5230);
+    const put = (g, col) => k.raw(g.rotateX(lean).translate(0, 0, -d / 2 + t / 2), col);
+    put(new THREE.BoxGeometry(w - m, h - m, t * 0.7).translate(0, h / 2, -t * 0.1), c);
+    for (const y of [m / 2, h - m / 2]) put(new THREE.BoxGeometry(w, m, t).translate(0, y, 0), wood);
+    for (const x of [-1, 1]) put(new THREE.BoxGeometry(m, h - 2 * m, t).translate(x * (w - m) / 2, h / 2, 0), wood);
+  },
   vine(k, c, w, d) {   // climber lying on a pergola or a roof edge, a few shoots hanging down
     foliageOn(k, c, Math.min(1500, w * d * 260), () => { const x = (rnd() - 0.5) * w, z = (rnd() - 0.5) * d, hang = rnd() < 0.12; return [x, hang ? -rnd() * 0.35 : rnd() * 0.16, z, (rnd() - 0.5) * 0.7, 1, (rnd() - 0.5) * 0.7]; }, 1.1);
   },
   ivy(k, c, w, d, h = 2.6) {   // wall grown over with plants, its back to the wall
-    k.box(c.clone().multiplyScalar(0.35), 0, 0, -d * 0.2, w, h, d * 0.6);
-    foliageOn(k, c, Math.min(1600, w * h * 210), () => [(rnd() - 0.5) * w * 1.02, rnd() * h, d * (0.12 + rnd() * 0.42), (rnd() - 0.5) * 0.6, 0.35, 1], 1.15);
+    const nx = Math.ceil(w / 0.5), ny = Math.ceil(h / 0.5), sx = w / nx, sy = h / ny;   // what grows behind the leaves: no board, but cushions with a ragged edge
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) k.raw(new THREE.IcosahedronGeometry(1, 1).rotateZ(rnd() * 6).scale(sx * (0.5 + 0.14 * rnd()), sy * (0.5 + 0.14 * rnd()), d * (0.3 + 0.2 * rnd())).translate((i + 0.5) * sx - w / 2, (j + 0.42) * sy, -d * 0.45), c.clone().multiplyScalar(0.45 + 0.15 * rnd()), k.soft);
+    let n = 0;   // evenly spread, so that nothing shows through bare
+    foliageOn(k, c, Math.min(1600, w * h * 210), () => [((++n * 0.7549 % 1) - 0.5) * w * 1.04, 0.08 + (n * 0.5698 % 1) * h, d * (0.05 + rnd() * 0.45), (rnd() - 0.5) * 0.6, 0.35, 1], 1.15);
   },
   bike(k, c, w, l) {   // motorbike, front at the top
     const R = 0.31, zf = -l / 2 + R, zr = l / 2 - R, steel = new THREE.Color(0x9aa0a5), ball = (r, x, y, z, col, sx, sy, sz) => k.raw(new THREE.SphereGeometry(r, 14, 10).scale(sx, sy, sz).translate(x, y, z), col);

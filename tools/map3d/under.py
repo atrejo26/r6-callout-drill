@@ -11,13 +11,20 @@ RIM = 4                # layer pixels a patch reaches past the thing
 WIDE = 1024
 
 
-def patches(a, K, mk, extra, M):
+def patches(a, K, mk, extra, M, lean=None):
     """a: the finished picture (RGBA) of a floor, K times the size of the masks mk; extra: what stands there, where it stands.
     -> the shared picture and per patch [x, y, w, d, deg, u0, v0, u1, v1], place and size in layer pixels; None if there is nothing."""
     size, boxes = mk['slab'].shape, []
     need, solid, shade = (np.zeros(size, np.uint8) for _ in range(3))
     for it in extra.get('items', []):
         kind, box, lift = it[0], [*map(float, it[1:5]), float((it[5] if len(it) > 5 else 0) or 0)], (it[8] if len(it) > 8 else 0) or 0
+        if kind == 'beam' and not lean and (it[6] or 0) >= 1.9 and min(box[2:4]) < 34:      # hangs over an archway, painted on the floor below it
+            box[2:4] = [v + 6 for v in box[2:4]]
+            m = tilt.shape(size, [*box[:2], box[2] + 2 * RIM, box[3] + 2 * RIM, box[4]], False)
+            if (mk['slab'] | mk['walls'])[m > 0].mean() > .97:  # and not over a stairwell
+                boxes.append(box)
+                need |= m
+            continue
         if tilt.off(it) or lift > 1.3:
             continue
         wide = tilt.shape(size, [*box[:2], box[2] + 2 * RIM, box[3] + 2 * RIM, box[4]], kind in tilt.ROUND)
