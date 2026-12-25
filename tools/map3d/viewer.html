@@ -2148,6 +2148,7 @@ if (M.ground) {
     if (!hl?.far) far.rotation.x = -Math.PI / 2;
     far.position.y = (hl?.far ? 0 : hl?.rest || 0) - 0.09; far.receiveShadow = true;
     scene.add(far);
+    const past = new THREE.Mesh(outskirts(q, M.ground.rim || RIM, seen), m); far.add(past); if (!hl?.far) { past.rotation.x = Math.PI / 2; }
   }
   // ground that a leaning house covers in the picture: a piece from beside it
   for (const [m, y] of [[ground.material, -0.036], [far?.material, -0.085]]) {
@@ -2211,6 +2212,39 @@ if (M.ground) {
 }
 }
 
+// past the edge of the painting the ground goes on, its picture turned back over: what stands at the very edge has ground under it while all fades out
+function outskirts(q, wide, eye) {
+  const hl = M.ground.hills, r = M.ground.rect, pos = [], nor = [], uv = [], idx = [];
+  const from = ({ nx, ny, z }, r, x, y) => {
+    const u = THREE.MathUtils.clamp((x - r[0]) / r[2] * nx, 0, nx - 1e-6), v = THREE.MathUtils.clamp((y - r[1]) / r[3] * ny, 0, ny - 1e-6), i = Math.floor(u), j = Math.floor(v), at = (i, j) => z[j * (nx + 1) + i] / 100;
+    return (at(i, j) * (1 - u + i) + at(i + 1, j) * (u - i)) * (1 - v + j) + (at(i, j + 1) * (1 - u + i) + at(i + 1, j + 1) * (u - i)) * (v - j);
+  };
+  const h = (x, y) => {      // that of the edge
+    x = THREE.MathUtils.clamp(x, q[0], q[0] + q[2]); y = THREE.MathUtils.clamp(y, q[1], q[1] + q[3]);
+    if (hl && x > r[0] - 0.1 && x < r[0] + r[2] + 0.1 && y > r[1] - 0.1 && y < r[1] + r[3] + 0.1) return from(hl, r, x, y) + 0.05;
+    return hl?.far ? from(hl.far, q, x, y) : 0;
+  };
+  // along the edge it has the same steps as the ground it joins
+  const grid = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n);
+  const along = k => {
+    const a = q[k], b = q[k] + q[k + 2], n = k ? 'ny' : 'nx';
+    const all = [...hl?.far ? grid(a, b, hl.far[n]) : [a, b], ...hl ? grid(r[k], r[k] + r[k + 2], hl[n]) : []].filter(v => v >= a && v <= b).sort((u, v) => u - v);
+    return all.filter((v, i) => !i || v - all[i - 1] > 1e-4);
+  };
+  const strip = (X, Y) => {
+    const o = pos.length / 3, w = X.length;
+    Y.forEach((y, j) => X.forEach((x, i) => {
+      const z = h(x, y), t = eye && z < -0.2 ? eye[2] / (eye[2] - z) : 1;
+      pos.push(x, z, -y); nor.push(0, 1, 0); uv.push(eye ? eye[0] + (x - eye[0]) * t : x, eye ? eye[1] + (y - eye[1]) * t : y);
+      if (i < w - 1 && j < Y.length - 1) { const a = o + j * w + i; idx.push(a, a + 1, a + w + 1, a, a + w + 1, a + w); }
+    }));
+  };
+  const X = along(0), Y = along(1), [x0, x1, y0, y1] = [X[0], X.at(-1), Y[0], Y.at(-1)], W = grid(x0 - wide, x0, 4), E = grid(x1, x1 + wide, 4), S = grid(y0 - wide, y0, 4), N = grid(y1, y1 + wide, 4), all = [...W, ...X.slice(1, -1), ...E];
+  strip(all, S); strip(all, N); strip(W, Y); strip(E, Y);
+  const g = new THREE.BufferGeometry();
+  for (const [k, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
+  g.setIndex(idx); return g;
+}
 // ground with heights (hills.py): a grid of them in centimetres, less the cells the building stands on
 function hillside({ nx, ny, z, full, cut }, r, eye, apron) {
   const dx = r[2] / nx, dy = r[3] / ny, pos = [], nor = [], uv = [], idx = [];
@@ -2320,6 +2354,8 @@ function land(m, steep = !!(M.ground.hills || M.ground.caves)) {
         float g = grain(0.23) * 0.5 + grain(0.071) * 0.5;
         diffuseColor.rgb = face.y < -0.9 ? mix(diffuseColor.rgb, vec3(0.13, 0.115, 0.09), 0.7) * 5.5 : diffuseColor.rgb * mix(1.0, 0.55 + 3.4 * (g - 0.45), sheer);   // ground under a deck: lit from around only`);
     }
+    // past the edge of the painting only its colours go on, no second copy of what is there
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv );\n#endif', `texture2D(map, vMapUv, 6.0 * smoothstep(0.0, 4.0, rim[4] - min(min(vRim.x - rim[0], rim[2] - vRim.x), min(-vRim.z - rim[1], rim[3] + vRim.z))));\n#endif`));
   };
   m.customProgramCacheKey = () => 'land' + steep;
 }
@@ -2683,7 +2719,7 @@ function show(model) {
   sun.position.set(cx, 0, cz).addScaledVector(to, 120); sun.target.position.set(cx, 0, cz);
   air.color.set(L.ambient[0]); air.groundColor.set(L.ambient[1]); air.intensity = L.ambient[2];
   haze.set(L.horizon);
-  const q = M.ground?.far?.rect; rim.set(q ? [q[0], q[1], q[0] + q[2], q[1] + q[3], M.ground.rim || RIM] : [-1e4, -1e4, 1e4, 1e4, RIM]);
+  const q = M.ground?.far?.rect, wide = M.ground?.rim || RIM; rim.set(q ? [q[0] - wide, q[1] - wide, q[0] + q[2] + wide, q[1] + q[3] + wide, wide] : [-1e4, -1e4, 1e4, 1e4, RIM]);
   const screen = c => { const q = new THREE.Color(c).convertLinearToSRGB(); return new THREE.Vector3(q.r, q.g, q.b); };   // the dome writes screen colours
   const u = dome.material.uniforms; u.low.value = screen(L.horizon); u.high.value = screen(L.sky); u.glow.value = screen(L.sun[0]).multiplyScalar(L.glow ?? 0.5); u.to.value = to;
   Object.assign(sun.shadow.camera, { left: -S, right: S, top: S, bottom: -S, near: 10, far: 300 });

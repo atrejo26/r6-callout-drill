@@ -176,6 +176,9 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     the roof as painted] of the houses that keep a picture of their own, after the trees' in the sheet: they go
     off the ground as well."""
     img = np.asarray(Image.open(art)).astype(np.float32)
+    for side in (img, img[:, ::-1], img.transpose(1, 0, 2), img.transpose(1, 0, 2)[:, ::-1]):      # an empty strip along the edge of the painting
+        k = next((k for k in range(40) if side[:, k].std(0).max() > .5), 0)
+        side[:, :k] = side[:, k:2 * k][:, ::-1].copy()
     s = img.shape[1] / rect[2]                                       # picture pixels per drawing unit
     # the art darkens towards its edges, as seen through a lens: lift that, gently (lens: how fully, and the most)
     t = 1 / 8
@@ -250,15 +253,16 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     tints = palm_tints(everything, [(x * km + B[0, 2] + X0, y * km + B[1, 2] + Y0, tw * km * 0.32) for t, x, y, tw, td, foot in trees if t == 'palm'])
     for foot, roof, wash in shots:
         q = np.vstack([foot, roof]) * km + B[:, 2]
-        near_ = (q.min(0) >= 0).all() and (q.max(0) < [w, h]).all()
+        near_, part = (q.min(0) >= 0).all() and (q.max(0) < [w, h]).all(), (q.max(0) > 0).all() and (q.min(0) < [w, h]).all()
         lo, hi = shot_box(q)
         crowns.append(cv2.warpAffine(everything, np.float32([[1, 0, -lo[0] - X0], [0, 1, -lo[1] - Y0]]), tuple(int(v) for v in hi - lo), borderMode=cv2.BORDER_REPLICATE))
         if not wash:
             frames.append(((lo - B[:, 2]) / km, (hi - B[:, 2]) / km)); continue
-        off, onto = (blank, q) if near_ else (gone, (q / s + [crop[0] - rect[0], crop[1] - rect[1]]) * kf)
         frames.append(((lo - B[:, 2]) / km, (hi - B[:, 2]) / km))
-        cv2.fillConvexPoly(off, cv2.convexHull(np.int32(np.round(onto))), 1)
-        cv2.polylines(off, [cv2.convexHull(np.int32(np.round(onto)))], True, 1, max(1, int(0.5 * m_px * (1 if near_ else kf / s))))
+        for off, onto, wide_ in [(blank, q, m_px)] * int(part) + [(gone, (q / s + [crop[0] - rect[0], crop[1] - rect[1]]) * kf, m_px * kf / s)] * int(not near_):      # over the edge between the two: off both
+            hull = [cv2.convexHull(np.int32(np.round(onto)))]
+            cv2.fillConvexPoly(off, hull[0], 1)
+            cv2.polylines(off, hull, True, 1, max(1, int(0.5 * wide_)))
     stands, under_, cuts = np.zeros((h, w), np.uint8), np.zeros((h, w), np.uint8), []
     def area(q, x0, x1, y0, y1):                                     # part of a thing's box, x across it and y along it from its middle; in street pixels
         a_, c = np.radians(q[4]), np.array([q[0], q[1]], float)
