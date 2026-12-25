@@ -52,15 +52,23 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   color: #e8eaee; background: rgba(10,12,16,.82); z-index: 6; white-space: nowrap; pointer-events: none; }
 [hidden] { display: none !important; }
 #loading button { pointer-events: auto; color: #fff; border-color: #6a707a; }
-@media (max-width: 640px) { #help { display: none; } }
+@media (max-width: 640px), (max-height: 480px) { #help { display: none; } }
 #top { max-width: min(470px, calc(100vw - 24px)); }
 .panel { z-index: 5; }
 @media (max-width: 1040px) { #mode { left: 12px; top: auto; bottom: 12px; transform: none; } }
-@media (hover: none) and (pointer: coarse) { #bFree, #bWalk { display: none; } }  /* these need a keyboard */
+#stick, #lift { display: none; position: fixed; bottom: calc(26px + env(safe-area-inset-bottom)); z-index: 5; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+#stick { left: calc(22px + env(safe-area-inset-left)); width: 120px; height: 120px; border-radius: 50%; background: rgba(10,12,16,.38); border: 1px solid rgba(255,255,255,.4); }
+#stick i { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px; border-radius: 50%; background: rgba(255,255,255,.62); pointer-events: none; }
+#lift { right: calc(22px + env(safe-area-inset-right)); flex-direction: column; gap: 10px; }
+#lift button { -webkit-tap-highlight-color: transparent; width: 52px; height: 52px; padding: 0; border-radius: 50%; font-size: 18px; color: #fff; background: rgba(10,12,16,.38); border-color: rgba(255,255,255,.4); touch-action: none; }
+@media (hover: none) and (pointer: coarse) {   /* no keyboard: a stick under the left thumb */
+  body.free #stick { display: block; } body.free:not(.walk) #lift { display: flex; }
+  body.free #mode { left: 50%; top: auto; bottom: 12px; transform: translateX(-50%); }
+}
 #bMore { display: none; }
 #touch { display: none; font-size: 12px; color: var(--muted); }
-@media (max-width: 640px) {           /* phones: the map first, the switches folded away */
-  #bMore { display: block; margin-left: auto; }
+@media (max-width: 640px), (max-height: 480px) {           /* phones: the map first, the switches folded away */
+  #bMore { display: block; position: absolute; right: 12px; top: 9px; } #pick { width: calc(100% - 84px); }
   #top:not(.more) .opts { display: none; }
   #top.more #touch { display: block; }
   #top .sub { display: none; }
@@ -105,9 +113,11 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     <button id="bWalk" title="Walk through the map at eye level (V)">Walk</button>
     <button id="bMore" aria-expanded="false" aria-controls="top">Options</button>
   </div>
-  <div id="touch">One finger moves the map, two fingers zoom and turn it.<br>Map art by R6Calls, built on Ubisoft's maps. Heights are estimates.</div>
+  <div id="touch">One finger moves the map, two fingers zoom and turn it.<br>In Freecam and Walk the stick moves you, a finger on the picture looks around.<br>Map art by R6Calls, built on Ubisoft's maps. Heights are estimates.</div>
 </div>
 <div id="mode" class="panel">Overhead</div>
+<div id="stick" aria-label="Move"><i></i></div>
+<div id="lift"><button id="bUp" aria-label="Up">▲</button><button id="bDown" aria-label="Down">▼</button></div>
 <div id="help" class="panel">
   <div id="helpOrbit"><b>Drag</b> pan · <b>Right-drag</b> rotate / tilt · <b>Wheel</b> zoom<br>
   <b>WASD</b> move · <b>Q/E</b> turn · <b>1-4</b> floors · <b>F</b> freecam · <b>V</b> walk</div>
@@ -2643,14 +2653,18 @@ function setWalk(on) {
   free.walk = true; free.from = from; walkGrid();
   free.at = standNear(x, y, z); ({ x, z } = free.at);
   free.pitch = 0; if (from === 'all') free.yaw = Math.atan2(-back.x, -back.z);
+  // not with the nose against a wall: turns the least that opens the view
+  const view = a => hit(x, free.at.y + EYE, z, -Math.sin(a), 0, -Math.cos(a), 15), far = from === 'all' ? 8 : 2.5, turns = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.1, -2.1, 2.6, -2.6, 3.1].map(t => free.yaw + t);
+  free.yaw = turns.find(a => view(a) > far) ?? turns.reduce((a, b) => view(b) > view(a) ? b : a);
   camera.position.set(x, free.at.y + EYE, z);
+  document.body.classList.add('walk');
   document.getElementById('bWalk').classList.add('on'); document.getElementById('bFree').classList.remove('on');
   document.getElementById('helpWalk').hidden = false; document.getElementById('helpFree').hidden = true;
   modeEl.textContent = whereAmI();
 }
 
 // ---------- free camera ----------
-const free = { on: false, yaw: 0, pitch: -0.5, speed: 8, drag: null };
+const free = { on: false, yaw: 0, pitch: -0.5, speed: 8, drag: null, stick: { x: 0, y: 0 } };
 const keys = new Map(), pressed = new Map();   // key: since when it is down; and how long it was held since the last picture, so that a slow computer loses no short press
 const modeEl = document.getElementById('mode'), fromAbove = () => controls.getPolarAngle() < 0.2 ? 'Overhead' : 'Angled';
 function setFree(on) {
@@ -2658,7 +2672,8 @@ function setFree(on) {
   free.on = on; free.walk = false; free.from = null;
   document.getElementById('bWalk').classList.remove('on');
   document.getElementById('helpWalk').hidden = true;
-  controls.enabled = !on;
+  controls.enabled = !on; free.drag = null; pushStick(0, 0);
+  document.body.classList.toggle('free', on); document.body.classList.remove('walk');
   document.getElementById('bFree').classList.toggle('on', on);
   document.getElementById('helpOrbit').hidden = on;
   document.getElementById('helpFree').hidden = !on;
@@ -2677,16 +2692,34 @@ function setFree(on) {
   }
 }
 renderer.domElement.addEventListener('pointerdown', e => {
-  if (!free.on) return;
-  free.drag = { x: e.clientX, y: e.clientY }; renderer.domElement.setPointerCapture(e.pointerId);
+  if (!free.on || free.drag) return;       // a second finger does not turn the head
+  free.drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; renderer.domElement.setPointerCapture(e.pointerId);
 });
 renderer.domElement.addEventListener('pointermove', e => {
-  if (!free.on || !free.drag) return;
-  free.yaw -= (e.clientX - free.drag.x) * 0.004;
-  free.pitch = THREE.MathUtils.clamp(free.pitch - (e.clientY - free.drag.y) * 0.004, -1.55, 1.55);
-  free.drag = { x: e.clientX, y: e.clientY };
+  if (!free.on || free.drag?.id !== e.pointerId) return;
+  const k = e.pointerType === 'touch' ? 0.006 : 0.004;
+  free.yaw -= (e.clientX - free.drag.x) * k;
+  free.pitch = THREE.MathUtils.clamp(free.pitch - (e.clientY - free.drag.y) * k, -1.55, 1.55);
+  free.drag.x = e.clientX; free.drag.y = e.clientY;
 });
-renderer.domElement.addEventListener('pointerup', () => { free.drag = null; });
+for (const end of ['pointerup', 'pointercancel']) renderer.domElement.addEventListener(end, e => { if (free.drag?.id === e.pointerId) free.drag = null; });
+// the stick for touch screens: how far it is pushed, -1 to 1 each way
+const stickEl = document.getElementById('stick');
+function pushStick(x, y) {
+  const l = Math.hypot(x, y), k = l > 1 ? 1 / l : 1;
+  stickEl.firstElementChild.style.transform = `translate(${x * k * 42}px, ${y * k * 42}px)`;
+  free.stick = l < 0.12 ? { x: 0, y: 0 } : { x: x * k, y: y * k };
+}
+const thumb = e => { const r = stickEl.getBoundingClientRect(); pushStick((e.clientX - r.left - r.width / 2) / 48, (e.clientY - r.top - r.height / 2) / 48); };
+stickEl.addEventListener('pointerdown', e => { e.preventDefault(); if (stickEl.thumb !== undefined) return; stickEl.thumb = e.pointerId; stickEl.setPointerCapture(e.pointerId); thumb(e); });
+stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickEl.thumb) thumb(e); });
+for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) stickEl.addEventListener(end, e => { if (e.pointerId === stickEl.thumb) { stickEl.thumb = undefined; pushStick(0, 0); } });
+for (const [id, k] of [['bUp', ' '], ['bDown', 'c']]) {      // up and down hold down the keys for it
+  const b = document.getElementById(id);
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); keys.set(k, performance.now()); });
+  for (const end of ['pointerup', 'pointercancel']) b.addEventListener(end, () => letGo(k));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
 renderer.domElement.addEventListener('wheel', e => {
   if (!free.on || free.walk) return;
   free.speed = THREE.MathUtils.clamp(free.speed * (e.deltaY > 0 ? 0.85 : 1.18), 1, 60);
@@ -2734,7 +2767,7 @@ document.getElementById('bWalk').onclick = () => setWalk(!free.walk);
 const clock = new THREE.Clock();
 const v = new THREE.Vector3(), fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function tick() {
-  const dt = Math.min(clock.getDelta(), 0.05), held = heldKeys(), has = k => held.has(k), on = Math.max(0, ...['w', 'a', 's', 'd', 'q', 'e', 'c', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].map(k => held.get(k) || 0));   // on: how long a moving key was down
+  const dt = Math.min(clock.getDelta(), 0.05), held = heldKeys(), has = k => held.has(k), { x: sx, y: sy } = free.stick, push = free.on ? Math.hypot(sx, sy) : 0, on = Math.max(push ? dt : 0, ...['w', 'a', 's', 'd', 'q', 'e', 'c', ' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].map(k => held.get(k) || 0));   // on: how long a moving key was down
   const near = free.on ? 0.1 : THREE.MathUtils.clamp(camera.position.distanceTo(controls.target) * 0.03, 0.1, 6);   // deeper views, finer depth steps
   if (Math.abs(near / camera.near - 1) > 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
   // eyes get used to the light: indoors it is as bright as in the drawings, though no sun comes in
@@ -2754,9 +2787,10 @@ function tick() {
     if (has('s') || has('arrowdown')) v.sub(fwd);
     if (has('d') || has('arrowright')) v.add(right);
     if (has('a') || has('arrowleft')) v.sub(right);
+    if (push) v.addScaledVector(fwd, -sy).addScaledVector(right, sx);
     if (v.lengthSq()) {
       if (!grid) walkGrid();
-      v.normalize().multiplyScalar(has('shift') ? 5.5 : 3.2);
+      v.normalize().multiplyScalar(push ? push * 4 : has('shift') ? 5.5 : 3.2);
       for (let left = on; left > 0; left -= 0.05) {   // small steps because of the walls
         const t = Math.min(left, 0.05), x = v.x * t, z = v.z * t, p = step(free.at, x, z) || step(free.at, x, 0) || step(free.at, 0, z);   // slide along what is in the way
         if (!p) break;
@@ -2776,7 +2810,8 @@ function tick() {
     if (has('a') || has('arrowleft')) v.sub(right);
     if (has(' ') || has('e')) v.y += 1;
     if (has('c') || has('q')) v.y -= 1;
-    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (has('shift') ? 3 : 1) * on);
+    if (push) v.addScaledVector(fwd, -sy).addScaledVector(right, sx);
+    if (v.lengthSq()) camera.position.addScaledVector(v.normalize(), free.speed * (push || (has('shift') ? 3 : 1)) * on);
   } else {
     // keyboard panning / turning in overhead mode
     const d = camera.position.distanceTo(controls.target);
