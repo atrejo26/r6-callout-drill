@@ -22,7 +22,7 @@ hatches and ladders drawn on), plus the street around the building.
 and ladders drawn at twice the size, photos sharpened, 2560 px on the long side. Larger
 gains nothing, since the art itself holds 1024 px a floor.
 """
-import base64, hashlib, io, json, os, re, subprocess, sys, urllib.request
+import base64, hashlib, io, json, math, os, re, subprocess, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -1348,6 +1348,26 @@ def split_windows(walls, gaps, mn, a):
     return win[lab].astype(np.uint8)
 
 
+def meet(fl, reach=.16):
+    """Doors and windows end exactly where the walls beside them end: the pictures give both to a pixel or two."""
+    ends = [(r[i - 1], r[i]) for key in ('walls', 'facade') for poly in fl.get(key) or [] for r in poly for i in range(len(r)) if math.dist(r[i - 1], r[i]) < 1.2]
+    for r in (poly[0] for key in ('doors', 'windows') for poly in fl.get(key) or [] if len(poly[0]) == 4):
+        across = math.dist(r[0], r[1]) + math.dist(r[2], r[3]) < math.dist(r[1], r[2]) + math.dist(r[3], r[0])
+        for i in (0, 2) if across else (1, 3):
+            p, q = r[i], r[(i + 1) % 4]
+            far, v, u = min(((max(math.dist(p, v), math.dist(q, u)), v, u) for u, v in ends), default=(9, p, q))
+            if far < reach and math.dist(u, v) > .05:
+                r[i], r[(i + 1) % 4] = list(v), list(u)
+            else:                                          # no such end: on until it touches what stands there
+                o, l = r[(i + 3) % 4], math.dist(p, r[(i + 3) % 4]) or 1
+                rest = unary_union([Polygon(w[0], w[1:]).buffer(0) for key in ('walls', 'facade', 'soft', 'doors', 'windows', 'headers') for w in fl.get(key) or [] if w[0] is not r])
+                for step in np.arange(0, .4, .01):
+                    dx, dy = ((a - b) / l * step for a, b in zip(p, o))
+                    if rest.buffer(.003).contains(LineString([(p[0] + dx, p[1] + dy), (q[0] + dx, q[1] + dy)]).centroid):
+                        r[i], r[(i + 1) % 4] = [round(p[0] + dx, 3), round(p[1] + dy, 3)], [round(q[0] + dx, 3), round(q[1] + dy, 3)]
+                        break
+
+
 def pin(fl):
     """A flat box in mid-air that nothing carries hangs on the wall behind it: closes the gap (up to 0.3 m) that the estimate
     of its height has left. What hangs higher than 1.8 m gets a bracket or rods in the viewer."""
@@ -1530,6 +1550,7 @@ def main(work, mid, svg=None, hd=False):
                 if len(it) < 9 or not it[8]:
                     it[6] = [int(round(255 * ((v / 255 + .012) / 1.012) ** kept['gamma'])) for v in it[6]]
         hold(fl)
+        meet(fl)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(base(n), []) if own is None or part_at(p['x'], p['y'], base(n)) == n for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")

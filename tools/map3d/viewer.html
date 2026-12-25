@@ -241,10 +241,16 @@ function prism(polys, z0, z1, mats, shade = false) {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   }
   g.translate(0, z0, 0);
+  if (mats[1] === FACADE_SIDE || mats[1] === SLAB_SIDE) {      // the front's pattern counts from the street, so that it runs on from storey to storey
+    const uv = g.attributes.uv, at = g.attributes.position, n = g.attributes.normal, { start, count } = g.groups.find(q => q.materialIndex === 1) || { start: 0, count: 0 };
+    for (let i = start; i < start + count; i++) uv.setXY(i, across(-n.getZ(i), -n.getX(i), at.getX(i), -at.getZ(i)), 1 - at.getY(i));
+  }
   const m = new THREE.Mesh(g, mats);
   m.castShadow = m.receiveShadow = true;
   return m;
 }
+// how far along a wall's face (its direction: dx, dy) a point lies; a hair off straight counts as straight
+const across = (dx, dy, x, y) => Math.abs(dy) < 0.1 ? x : Math.abs(dx) < 0.1 ? y : (x * dx + y * dy) * Math.sign(dx);
 // Walls whose faces know which side they are on: polys and, for each ring, '1' where the face
 // from a point to the next is outdoors. mats: cap, indoor face, outdoor face. Textures run on
 // from piece to piece: across by position, up from the floor (indoors) or the street (outdoors).
@@ -255,7 +261,7 @@ function faces(polys, sides, z0, z1, floor, mats, skin, which, glow) {
   const pos = [], nor = [], uv = [], col = [], groups = [[], [], [], []];
   const quad = (a, b, out, strip, back, tint) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-6) return;
-    const s = dx > 1e-6 || (Math.abs(dx) <= 1e-6 && dy > 0) ? 1 : -1, u = p => s * (p[0] * dx + p[1] * dy) / l;
+    const u = p => across(dx / l, dy / l, p[0], p[1]);
     const base = out ? 0 : floor, lit = y => { const h = (y - floor) / Math.min(z1 - floor, 2.6); return 0.62 + 0.38 * Math.min(1, Math.pow(Math.max(h, 0), 0.7)); };
     if (strip) {
       const [x, y, w] = strip, [W, H] = skin.size, at = back ? [x + w - 0.5, x + 0.5] : [x + 0.5, x + w - 0.5];
@@ -561,7 +567,7 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
   TERRACE_SIDE.map = bank ? ROCK() : STONE; TERRACE_SIDE.color.set(bank || '#b3a89c');            // what holds raised ground back: rock in this colour, or masonry
   DECK_SIDE.map = FACADE_SIDE.map;
   WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
-  SLAB_SIDE.map = facade_color && !band_color ? FACADE_SIDE.map : null; SLAB_SIDE.color.set(facade_color || '#55524c'); SLAB_SIDE.needsUpdate = true;     // floor edges: part of the wall, or a band round the building
+  SLAB_SIDE.map = band_color ? null : FACADE_SIDE.map; SLAB_SIDE.color.set(facade_color || '#ffffff'); SLAB_SIDE.needsUpdate = true;     // floor edges: part of the wall, or a band round the building
   if (band_color) { SLAB_SIDE.color.set(band_color); FACADE_TOP.color.set(band_color); WALL_CAP.color.set(band_color); }
   if (cap_color) COPING.color.set(cap_color); else COPING.color.copy(FACADE_TOP.color);
   RAIL.color.set(rail_color || 0x8a8d92); RAIL.metalness = rail_color ? 0 : 0.4; BARS.color.set(rail_color || 0xffffff); wooden = !!rail_color;      // wooden balusters in place of glass
@@ -1894,10 +1900,10 @@ for (const f of M.floors) {
       add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
     }
-    seamless(lines, [f.walls, f.doors, f.windows].flat(2)); lines = [];
     add(prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
     add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
+    seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
     for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
     for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
@@ -1988,7 +1994,7 @@ if (M.ground) {
   // a crown over an upper floor's rooms goes with the roofs too
   const roomy = i => ['tree', 'palm'].includes(i[0]) && M.floors.some(f => f.n > 1 && f.name !== 'Roof' && f.slab?.some(s => encloses(s[0], i[1], i[2])));
   const tall = i => high.includes(i) || under(i) || over(i) || roomy(i);
-  const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? Math.min(0, p.z || 0) : p.z || 0)) > 2.6;
+  const paths = M.street?.paths || [], up = p => p.type === 'platform' && p.z > 0.9 && inOpen(mean(p, 0), mean(p, 1)) || (p.type === 'girder' ? Math.max(...p.pts.map(q => q[2])) - (p.z || 0) : (p.h || 0) + (hl ? p.z - (p.g ?? Math.max(0, p.z)) || 0 : p.z || 0)) > 2.6;
   const level = i => !hl && i[0] === 'tree' && i[9] < 0 ? Object.assign([...i], { 9: 0 }) : i;
   // ground a storey up: what stands on it close to the building would hide 1F
   const rings = M.floors.filter(f => f.n === 1).flatMap(f => [f, ...f.parts || []]).flatMap(f => (f.slab || []).map(p => p[0]));
