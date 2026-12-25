@@ -128,6 +128,9 @@ The fronts that houses wear are laid flat from the full-size painting and kept i
 picture is; what another house hides is filled in from matching storeys of the same front. A front painted at so flat an angle that its storeys run into
 each other can have its windows set in clean: `street.panes` `[x, y, side ("n" "e" "s" "w"), columns, rows]`, where x, y is the house nearest and columns
 (from the left) and rows (from the top) are `[from, to]` in hundredths of the front. Only for windows that can be made out in the painting.
+Two more entries set a whole front in clean where it's too smeared to be used at all: the wall's colours `[[hundredths from the top, "#colour"], ...]`
+and what is on it, `[[from, to, upper, lower edge, "#colour"], ...]` in hundredths too (bands, piers, panels, panes). Measure both in the painting; what
+stands out from the wall (fire escape, air conditioners, dishes) is built as items instead. A hidden side that borrows a front takes as much of it as it is long.
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Past the edge of the painting the ground goes on for

@@ -102,9 +102,11 @@ def filled(t, hid):
     return t
 
 
-def glazed(t, cols, rows, h, L, P=14):
+def glazed(t, cols, rows, shades=None, parts=(), h=0, L=0, P=14):
     """A front painted at so flat an angle that its storeys run into each other: its dark panes set there again with clean edges,
-    in the colours painted. cols from the left and rows from the top, [from, to] in hundredths."""
+    in the colours painted. cols from the left and rows from the top, [from, to] in hundredths. shades: the wall's colours
+    as [hundredths from the top, colour], where so much hangs in front of it that they can't be found by themselves.
+    parts: what else is set in clean, [from, to, upper, lower edge, colour], in hundredths too: bands, piers, panels."""
     W, H = int(L * P), int(h * P)
     a = cv2.resize(t, (W, H), interpolation=cv2.INTER_CUBIC)
     box = [[round(v / 100 * n) for v in q] for q, n in [(q, W) for q in cols] + [(q, H) for q in rows]]
@@ -116,6 +118,11 @@ def glazed(t, cols, rows, h, L, P=14):
     free = cv2.erode(free, np.ones((5, 5), np.uint8)).astype(np.float32)
     k = dict(ksize=(0, 0), sigmaX=.35 * P, sigmaY=.5 * P)
     wall = cv2.GaussianBlur(a * free[..., None], **k) / np.maximum(cv2.GaussianBlur(free, **k), .02)[..., None]
+    if shades:
+        at, rgb = np.array([q[0] for q in shades], float) / 100 * H, np.array([[int(q[1][i:i + 2], 16) for i in (1, 3, 5)] for q in shades], np.float32)
+        grain = cv2.GaussianBlur(np.random.default_rng(1).normal(0, 9, (H, W, 1)).astype(np.float32), (0, 0), 1)
+        wall = np.stack([np.interp(np.arange(H), at, c) for c in rgb.T], -1)[:, None] + grain[..., None] * 2
+        a, free = np.zeros_like(wall) + (44, 50, 56), np.ones_like(free)      # dark glass
     out = np.where(cv2.dilate(1 - free, np.ones((3, 3)))[..., None] > 0, wall, a * .5 + wall * .5)
     for y0, y1 in rows:
         for x0, x1 in cols:
@@ -126,6 +133,11 @@ def glazed(t, cols, rows, h, L, P=14):
                 for top, f in ((0, .8), (.55, .9)):
                     cv2.rectangle(out, (u, y0 + int(top * (y1 - y0))), (v, y1 - 1), (c * f).tolist(), -1)
                 cv2.rectangle(out, (u, y0), (v, y0 + 1), (c * .5).tolist(), -1)
+    for x0, x1, y0, y1, c in parts:
+        (u, v), (y, z), c = (int(x0 / 100 * W), max(int(x1 / 100 * W) - 1, 0)), (int(y0 / 100 * H), max(int(y1 / 100 * H) - 1, 0)), np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], float)
+        out[y:z + 1, u:v + 1] = c + (out[y:z + 1, u:v + 1] - cv2.GaussianBlur(out[y:z + 1, u:v + 1], (0, 0), 3)) * .7
+        for q, f in (((u, y, v, y), 1.25), ((u, z, v, z), .6)):          # light on its upper edge, dark below
+            cv2.line(out, q[:2], q[2:], (c * f).clip(0, 255).tolist(), 1)
     return out
 
 
@@ -176,7 +188,7 @@ def fronts(items, camera, img, place, panes={}, wide=14, most=560, side=2048):
             if .01 < hid.mean() < .85:
                 t = filled(t, hid)
             if (n, j) in panes:
-                pics.append((n, j, glazed(t, *panes[n, j], h, L).clip(0, 255))); continue
+                pics.append((n, j, glazed(t, *panes[n, j], h=h, L=L).clip(0, 255))); continue
             soft = cv2.GaussianBlur(t, (0, 0), sigmaX=max(.6, .45 * W / (L * k)), sigmaY=.8 * H / strip)
             pics.append((n, j, (t + .55 * (t - soft)).clip(0, 255)))
     parts = [[None] * 4 for _ in items]

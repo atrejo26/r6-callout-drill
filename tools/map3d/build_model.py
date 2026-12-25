@@ -1866,7 +1866,7 @@ def main(work, mid, svg=None, hd=False):
     if model.get('street'):                    # the painted fronts of the houses, each laid flat
         row, (gx, gy, gw, gh) = [it for it in model['street']['items'] if it[0] == 'house'], model['ground']['far']['rect']
         near = lambda x, y: min(range(len(row)), key=lambda i: math.dist(row[i][1:3], (x * M, (H - y) * M)))
-        panes = {(near(x, y), 'senw'.index(s)): (cols, rows) for x, y, s, cols, rows in extras['street'].get('panes', [])}
+        panes = {(near(x, y), 'senw'.index(s)): rest for x, y, s, *rest in extras['street'].get('panes', [])}
         sheet, parts = houses.fronts(row, model['ground'].get('camera'), painted, [gx, gy + gh, painted.shape[1] / gw], panes)
         if sheet is not None:
             save_webp(Image.fromarray(sheet), os.path.join(out_dir, 'fronts.webp'), quality=76, method=6)
