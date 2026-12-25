@@ -8,6 +8,8 @@ outline (null: as the points tell) and falls or climbs over bare rock between th
 paved level with 1F and end in a wall down to the land, or are "deck_thick" metres thick with the land running on below, in the colours of "below": [box of clean sloping ground, box of the lowest]; "hang" are outlines whose things belong to a deck though they stick out over
 its edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
 """
+from collections import Counter
+
 import cv2
 import numpy as np
 from shapely import STRtree, delaunay_triangles, prepare
@@ -260,6 +262,9 @@ def shell(ring, points, lip, cliffs, step=1.3):
     return dict(v=[v for (x, y), z in zip(V, Z) for v in (x, y, z)], t=T, foot=foot)
 
 
+WHEELS = ('car', 'swat', 'van', 'estate', 'pickup', 'truck', 'ambulance', 'stepvan', 'snub', 'lorry', 'trailer', 'cart', 'helicopter')
+
+
 def settle(street, hills):
     """Put what stands in the street on the ground: things that touch each other share one height."""
     items = street['items']
@@ -292,6 +297,17 @@ def settle(street, hills):
         i += [None, 0, 0][len(i) - 7:]
         i[9] = round((0 if i[0] == 'tree' else i[9]) + lows[root(n)], 3)
         i[10:11] = [round(lows[root(n)], 3)]                 # the ground it stands on
+    alone = Counter(root(n) for n in range(len(items)))
+    for n, i in enumerate(items):                            # a vehicle by itself stands on its four wheels and leans with the ground
+        if i[0] in WHEELS and alone[root(n)] == 1:
+            a, (p, q) = np.radians(-i[5]), (0.12, 0.15) if i[0] == 'helicopter' else (0.42, 0.31)
+            u, v = np.array([np.cos(a), np.sin(a)]) * i[3] * p, np.array([-np.sin(a), np.cos(a)]) * i[4] * q
+            P = [q for q in (u + v, u - v, -u - v, v - u)]
+            (sx, sy, z), *_ = np.linalg.lstsq(np.array([[*q, 1] for q in P]), np.array([hills.at(*(q + i[1:3])) for q in P]), rcond=None)
+            if max(abs(z - i[10]), *(abs(sx * q[0] + sy * q[1]) for q in P)) > 0.02:
+                i[9:11] = [round(i[9] - i[10] + float(z), 3), round(float(z), 3)]
+                if max(abs(sx), abs(sy)) > 0.005:
+                    i += [None] * (14 - len(i)) + [[round(float(sx), 3), round(float(sy), 3)]]
     paths = []
     for p in street['paths']:
         P = [np.array(q[:2], float) for q in p['pts']]

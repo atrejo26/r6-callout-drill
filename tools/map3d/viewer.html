@@ -674,9 +674,14 @@ class Kit {
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
   //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height,
   //      or for a boulder the place where it is painted, for a vehicle its part and what that shows: left, bottom, width, height from the item's middle,
-  //      a truck's two colours: cab and box, or for a house the sides whose picture its four sides wear, and where each lies in the sheet of fronts]
-  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.parts = it[13]; this.size = [it[3], it[4]]; return this; }
-  place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
+  //      a truck's two colours: cab and box, or for a house the sides whose picture its four sides wear, and where each lies in the sheet of fronts,
+  //      for a vehicle on a slope how far the ground rises to the east and north, per metre]
+  at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.parts = it[13]; this.tilt = it[14]; this.size = [it[3], it[4]]; return this; }
+  place(g) {
+    g.rotateY(this.rot);
+    if (this.tilt) { const [a, b] = this.tilt, p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + a * p.getX(i) - b * p.getZ(i)); }      // leans with the ground
+    return g.translate(this.x, this.z + this.up, -this.y);
+  }
   raw(g, col, list = this.solid) {
     if (g.index) g = g.toNonIndexed();
     g.deleteAttribute('uv');
@@ -1360,7 +1365,11 @@ const BUILD = {
     for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, h - 0.2, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, h - 0.2, 0.02); }
     for (let i = 0; i < n; i++) { const p = -L / 2 + L * (i + (i % 2 ? 0.14 : n > 1 ? 0.86 : 0.8)) / n; x ? k.box(METAL_GREY, p, h - 0.3, 0, 0.018, 0.13, d + 0.05) : k.box(METAL_GREY, 0, h - 0.3, p, w + 0.05, 0.13, 0.018); }   // handles
   },
-  counter(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.03, 0.98, d - 0.03); k.box(c, 0, 0.98, 0, w, 0.06, d, true); },
+  counter(k, c, w, d) {
+    const x = w >= d, L = Math.max(w, d), n = Math.max(1, Math.round(L / 0.75)), dk = c.clone().multiplyScalar(0.36), thin = Math.min(w, d) < 0.3 ? 0.03 : 0.12;
+    k.box(dk, 0, 0, 0, w - thin, 0.1, d - thin); k.box(c.clone().multiplyScalar(0.7), 0, 0.1, 0, w - 0.03, 0.88, d - 0.03); k.box(c, 0, 0.98, 0, w, 0.06, d, true);
+    for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.13, 0, 0.014, 0.82, d - 0.024) : k.box(dk, 0, 0.13, p, w - 0.024, 0.82, 0.014); }      // joints between the panels
+  },
   shelf(k, c, w, d, H = 1.99) {
     const x = w >= d, L = Math.max(w, d), D = Math.min(w, d), f = c.clone().multiplyScalar(0.75), n = Math.max(1, Math.round(L / 1.1)), m = Math.max(2, Math.round((H - 0.07) / 0.48)), e = (H - 0.07) / m;
     const b = (col, along, y, len, h, dep) => x ? k.box(col, along, y, 0, len, h, dep) : k.box(col, 0, y, along, dep, h, len);
@@ -1601,7 +1610,12 @@ const BUILD = {
     turn([[0.001, 0], [0.62, 0], [0.55, 0.12], [0.66, 0.24], [0.94, 0.36], [0.94, 0.39], [1, 0.39], [1, 0.42], [0.66, 0.42], [0.62, 0.39]], PALE); turn([[0.62, 0.39], [0.45, 0.24], [0.001, 0.2]], PALE.clone().multiplyScalar(0.72));
     k.box(PALE, 0, 0, -d / 2 + 0.16, w * 0.4, 0.36, 0.2);
   },
-  sink(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.04, 0.78, d - 0.04); k.box(PALE, 0, 0.78, 0, w, 0.08, d, true); k.cyl(METAL_GREY, 0, 0.86, -d / 2 + 0.06, 0.016, 0.014, 0.2, 10); k.raw(new THREE.CylinderGeometry(0.012, 0.012, Math.min(0.16, d * 0.35), 10).rotateX(Math.PI / 2 + 0.2).translate(0, 1.045, -d / 2 + 0.06 + Math.min(0.08, d * 0.175)), METAL_GREY); },
+  sink(k, c, w, d) {
+    const side = c.clone().multiplyScalar(0.7), dk = c.clone().multiplyScalar(0.3);
+    if (k.lift > 0.1) { k.box(PALE, 0, 0.845, 0, w, 0.015, d, true); }      // let into a counter
+    else if (Math.max(w, d) < 0.6) { k.pad(PALE, 0, 0.6, 0, w - 0.03, 0.2, d - 0.03, 0.07); k.cyl(PALE, 0, 0, -d * 0.1, 0.1, 0.07, 0.62, 14); }      // a small basin on its foot
+    else { k.box(dk, 0, 0, 0, w - 0.12, 0.1, d - 0.12); k.box(side, 0, 0.1, 0, w - 0.04, 0.68, d - 0.04); k.box(dk, 0, 0.13, 0, 0.014, 0.6, d - 0.032); }      // on a cupboard with two doors
+    if (!(k.lift > 0.1)) k.box(PALE, 0, 0.78, 0, w, 0.08, d, true); k.cyl(METAL_GREY, 0, 0.86, -d / 2 + 0.06, 0.016, 0.014, 0.2, 10); k.raw(new THREE.CylinderGeometry(0.012, 0.012, Math.min(0.16, d * 0.35), 10).rotateX(Math.PI / 2 + 0.2).translate(0, 1.045, -d / 2 + 0.06 + Math.min(0.08, d * 0.175)), METAL_GREY); },
   bath(k, c, w, d, h = 0.55) {   // hollow, with round corners: a rim, and the bottom lower down
     const t = Math.min(0.09, Math.min(w, d) * 0.12), P = k.plain ? c : c.clone().lerp(PALE, 0.4);
     const oval = (a, b, q) => { const P = []; for (let i = 0; i < 4; i++) for (let j = 0; j <= 5; j++) { const u = (i + j / 5) * Math.PI / 2; P.push(new THREE.Vector2((a / 2 - q) * [1, -1, -1, 1][i] + q * Math.cos(u), (b / 2 - q) * [1, 1, -1, -1][i] + q * Math.sin(u))); } return P; };
