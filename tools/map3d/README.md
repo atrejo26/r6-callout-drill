@@ -16,6 +16,7 @@ callouts.json's map ids). `build_model.py` turns R6Calls' floor art into a 3D mo
     python3 tools/map3d/openings.py <work> <map id> <floor> out.png  # every door and window beside the art
     node tools/map3d/walk.js page.html [open] [out.json]             # walks in from the spawns: rooms that cannot be reached
     python3 tools/map3d/crossed.py <work>/model/<map> ...            # outlines that cross themselves: must be 0
+    python3 tools/map3d/blocked.py <work>/model/<map> ...            # rails or walls across the ends of stairs
     python3 tools/map3d/edit.py <map id> < edits                     # change props/<map id>.json and keep its layout
 
 `marks.js` reads the drawing's symbols (cameras, extinguishers, gas pipes, bomb sites, spawns, room names);
