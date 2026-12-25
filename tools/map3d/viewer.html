@@ -95,6 +95,7 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     <button id="bSoft" title="Breakable floors (B)">Soft floors</button>
     <button id="bYellow" class="on" title="Breakable walls in yellow; off: as they look in the game (U)">Soft walls</button>
     <button id="bHatch" title="Open the floor hatches (H)">Hatches</button>
+    <button id="bBoards" title="Outer doors and windows boarded up, as when a round starts (X)">Barricades</button>
     <button id="bShadows" class="on" title="Shadows">Shadows</button>
   </div>
   <div class="row">
@@ -254,6 +255,7 @@ function prism(polys, z0, z1, mats, shade = false) {
 const across = (dx, dy, x, y) => Math.abs(dy) < 0.1 ? x : Math.abs(dx) < 0.1 ? y : (x * dx + y * dy) * Math.sign(dx);
 // How high a doorway is: a door's height, or its own, such as that of a hearth one looks through
 const tall = (f, p) => { const o = f.low && opening(p[0]); return o && f.low.find(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)?.[2] || DOOR_TOP; };
+const hung = (f, p) => { const o = f.arch && opening(p[0]); return tall(f, p) === DOOR_TOP && !(o && f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3)); };   // a door hangs in it, or could
 // Where a wall ends at a door or a window only the jamb shows, and the piece over or under it has no end of its own there: such faces,
 // buried between two pieces, glimmer through as light lines: they only keep the sun out. Gives the heights over the floor at which a face is seen
 function joints(f) {
@@ -1936,7 +1938,9 @@ function buildFixtures(f, z) {
   const red = new THREE.Color(0xb3261e), brass = new THREE.Color(0xc8922a), lens = new THREE.Color(0x2f6fb5), top = Math.min(WALL - 0.35, 2.9);
   for (const c of f.marks?.cameras || []) { if (c[3]) continue; at(c); k.box(PALE, 0, top - 0.05, 0.05, 0.16, 0.22, 0.1); k.box(DARK, 0, top, 0.2, 0.13, 0.13, 0.26); k.cyl(lens, 0, top + 0.03, 0.34, 0.045, 0.045, 0.07, 10); }
   for (const c of f.marks?.extinguishers || []) { at(c); k.cyl(red, 0, 0.75, 0.11, 0.08, 0.08, 0.44, 12); k.cyl(red, 0, 1.19, 0.11, 0.03, 0.08, 0.06, 12); k.box(DARK, 0, 1.25, 0.12, 0.05, 0.07, 0.14); k.box(PALE, 0, 0.92, 0.19, 0.1, 0.12, 0.01); }
-  for (const c of f.marks?.pipes || []) { at(c); k.cyl(brass, 0, 0, 0.1, 0.045, 0.045, WALL - 0.1, 10); k.box(brass, 0, 1.15, 0.1, 0.16, 0.16, 0.14); k.cyl(red, 0, 1.2, 0.24, 0.1, 0.1, 0.05, 12); }
+  const beneath = M.floors.filter(g => g.n === f.n - 1).flatMap(g => [g, ...g.parts || []]).flatMap(g => g.marks?.pipes || []);
+  for (const c of f.marks?.pipes || []) { const b = beneath.find(b => Math.hypot(b[0] - c[0], b[1] - c[1]) < 0.4), on = b ? SLAB + 0.1 : 0; at(b ? [b[0], b[1], c[2]] : c);      // one pipe through two storeys
+    k.cyl(brass, 0, -on, 0.1, 0.045, 0.045, WALL - 0.1 + on, 10); k.box(brass, 0, 1.15, 0.1, 0.16, 0.16, 0.14); k.cyl(red, 0, 1.2, 0.24, 0.1, 0.1, 0.05, 12); }
   // drone tunnels: a dark mouth in a steel frame at the foot of the wall
   for (const c of f.marks?.drones || []) { at(c); const w = c[3], h = 0.4, e = 0.05; k.box(HOLE, 0, 0, 0, w, h, 0.08);
     for (const a of [-1, 1]) k.box(STEEL, a * (w + e) / 2, 0, 0, e, h + e, 0.13); k.box(STEEL, 0, h, 0, w, e, 0.13); }
@@ -1978,6 +1982,47 @@ function frames(polys, z, parts, m) {
 }
 const doorParts = o => [[-o.l / 2 + 0.035, 0, 0.07, DOOR_TOP, 0.06], [o.l / 2 - 0.035, 0, 0.07, DOOR_TOP, 0.06], [0, DOOR_TOP - 0.07, o.l, 0.07, 0.06]];
 const windowParts = o => [[0, SILL - 0.02, o.l + 0.1, 0.05, 0.16], [0, WIN_TOP - 0.03, o.l, 0.06, 0.05], [-o.l / 2 + 0.03, SILL, 0.06, WIN_TOP - SILL, 0.05], [o.l / 2 - 0.03, SILL, 0.06, WIN_TOP - SILL, 0.05]];
+
+// ---------- barricades ----------
+// the openings that lead outside and can be boarded up: [opening, side that faces out, lower and upper edge]
+function boarded(f, z) {
+  const list = [];
+  for (const [k, y0, y1] of [['doors', 0.02, DOOR_TOP - 0.08], ['windows', SILL + 0.03, WIN_TOP - 0.06]]) (f[k] || []).forEach((p, i) => {
+    const edge = f.out?.[k]?.[i]?.[0]; if (!edge?.includes('1') || k === 'doors' && !hung(f, p)) return;
+    const o = opening(p[0]); if (!framed(o) || o.l > 3.1) return;
+    let side = 0;
+    p[0].forEach((a, j) => { const b = p[0][(j + 1) % p[0].length]; if (edge[j] === '1') side += (((a[1] + b[1]) / 2 - o.y) * o.d[0] - ((a[0] + b[0]) / 2 - o.x) * o.d[1]) * Math.hypot(b[0] - a[0], b[1] - a[1]); });
+    if (Math.abs(side) > 1e-4) list.push([o, Math.sign(side), z + y0, z + y1]);
+  });
+  return list;
+}
+let BOARDS = null;
+// rough planks nailed across, held by two battens on the outside; a wide opening takes two of them side by side
+function barricades(list) {
+  BOARDS ??= mat(0xffffff, { vertexColors: true, roughness: 0.9, map: (() => {
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 512; c.height = 64; g.fillStyle = '#e9e4da'; g.fillRect(0, 0, 512, 64);
+    for (let i = 0; i < 90; i++) { const y = Math.random() * 64, a = Math.random() * 6.3; g.strokeStyle = `rgba(70,44,20,${0.05 + Math.random() * 0.16})`; g.lineWidth = 0.5 + Math.random() * 1.6; g.beginPath(); for (let x = 0; x <= 512; x += 32) g.lineTo(x, y + Math.sin(x / 90 + a) * 2.4); g.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; })() });
+  const parts = []; let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (const [o, side, y0, y1] of list) {
+    const n = o.l > 1.65 ? 2 : 1, w = o.l / n, turn = Math.atan2(o.d[1], o.d[0]), out = -side * Math.max(0, o.t / 2 - 0.05);
+    const put = (g, x, y, deep, tone) => {
+      const c = new Float32Array(g.attributes.position.count * 3), uv = g.attributes.uv, u = rnd(), v = rnd();
+      for (let i = 0; i < c.length; i += 3) { c[i] = 0.74 * tone; c[i + 1] = 0.50 * tone; c[i + 2] = 0.27 * tone; }
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.7 + u, uv.getY(i) * 0.5 + v);
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      parts.push(g.translate(x, y, deep).rotateY(turn).translate(o.x, 0, -o.y));
+    };
+    for (let k = 0; k < n; k++) {
+      const x = (k - (n - 1) / 2) * w, rows = Math.round((y1 - y0) / 0.29), h = (y1 - y0) / rows;
+      for (let r = 0; r < rows; r++) put(new THREE.BoxGeometry(w - 0.03, h - 0.015 - rnd() * 0.012, 0.03).rotateZ((rnd() - 0.5) * 0.012), x, y0 + (r + 0.5) * h, out, 0.8 + rnd() * 0.36);
+      for (const a of [-1, 1]) { const g = new THREE.BoxGeometry(y1 - y0 - 0.1, 0.1, 0.03); put(g.rotateZ(Math.PI / 2), x + a * w * 0.33, (y0 + y1) / 2, out - side * 0.03, 0.72 + rnd() * 0.2); }
+    }
+  }
+  if (!parts.length) return new THREE.Group();
+  const m = new THREE.Mesh(mergeGeometries(parts), BOARDS); m.castShadow = m.receiveShadow = true; return m;
+}
 
 // ---------- build floors ----------
 const floors = [];   // {n, name, group, walls, labels:[], spots:[]}
@@ -2034,7 +2079,7 @@ function buildFloors() {
 for (const f of M.floors) {
   const isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
-  const walls = new THREE.Group(), asBuilt = new THREE.Group();
+  const walls = new THREE.Group(), asBuilt = new THREE.Group(), outer = [];
   let props, lids, softfloor = null;
   // a floor, and the parts of it that lie lower: these have their own height, walls and picture
   const lay = (f, z, part) => {
@@ -2102,7 +2147,8 @@ for (const f of M.floors) {
     const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
     if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
     for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
-    for (const fr of [frames(f.low ? f.doors.filter(p => tall(f, p) === DOOR_TOP) : f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
+    outer.push(...boarded(f, z));
+    for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
@@ -2143,7 +2189,7 @@ for (const f of M.floors) {
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
   for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
   scene.add(group);
-  floors.push({ marks, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
+  floors.push({ outer, marks, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
 // street / surroundings, at ground level
 if (M.ground) {
@@ -2388,7 +2434,7 @@ function buildSpawns() {
 }
 
 // ---------- floor selection ----------
-const state = { floor: 'all', sites: true, labels: true, spots: false, ground: true, soft: false, yellow: true, props: true, hatch: false };
+const state = { floor: 'all', sites: true, labels: true, spots: false, ground: true, soft: false, yellow: true, props: true, hatch: false, boards: false };
 const fbox = document.getElementById('floors');
 function floorButtons() {
   choices = [{ id: 'all', name: 'Whole map' }, ...floors.filter(f => !f.isRoof).map(f => ({ id: f.n, name: f.name }))];
@@ -2414,6 +2460,8 @@ function setFloor(id) {
     f.props.visible = state.props;
     for (const m of f.yellow) m.visible = state.yellow;
     f.asBuilt.visible = !state.yellow;
+    if (state.boards && !f.boards) f.group.add(f.boards = barricades(f.outer));
+    if (f.boards) f.boards.visible = state.boards;
     if (f.lids) f.lids.visible = !state.hatch;
     if (f.softfloor) f.softfloor.visible = state.soft && (id === 'all' ? false : f.n === top);
   }
@@ -2437,7 +2485,7 @@ const toggle = (btn, key, fn) => {
   b.onclick = () => { state[key] = !state[key]; b.classList.toggle('on', state[key]); fn ? fn() : setFloor(state.floor); };
   return b;
 };
-toggle('bLabels', 'labels'); toggle('bSites', 'sites'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bYellow', 'yellow'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
+toggle('bLabels', 'labels'); toggle('bSites', 'sites'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bYellow', 'yellow'); toggle('bProps', 'props'); toggle('bHatch', 'hatch'); toggle('bBoards', 'boards');
 state.shadows = true;
 toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; relight(); });
 
@@ -2604,6 +2652,7 @@ addEventListener('keydown', e => {
   else if (k === 'h') document.getElementById('bHatch').click();
   else if (k === 'b') document.getElementById('bSoft').click();
   else if (k === 'u') document.getElementById('bYellow').click();
+  else if (k === 'x') document.getElementById('bBoards').click();
   else if (/^[1-9]$/.test(k) && choices[+k - 1]) setFloor(choices[+k - 1].id);
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
 });

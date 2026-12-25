@@ -40,6 +40,7 @@ away take the colours of the walls seen in the same room. Outer walls of 2.8 m a
 wear their picture too; the others keep the map's facade. On the other maps the inner walls are plain. Plain walls,
 on every map, are tinted by the light and colour of the painted floor in front of them (`glow` in `skins.py`).
 Breakable walls have both looks: yellow panels, and with the button "Soft walls" (U) off the same pictures as their neighbours, as in the game.
+"Barricades" (X), off by default, boards up every outer door and window as at the start of a round; archways (`arch`), openings lower than a door (`low`) and those wider than 3.1 m stay open.
 
 The floor under and right beside the walls is painted over with the floor next to it (`flatten` in `lean.py`), as the
 walls' white lines in the art reach a little past the walls.
@@ -94,6 +95,7 @@ Per floor, all optional:
 | `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
 | `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
 | `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor. A gap without a strip has none |
+| `arch` | `[[x, y], ...]` openings from `add.doors` that are plain archways (the drawing shows no door sign there): no frame, never boarded up |
 | `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
 | `drones` | `[x,y,degrees it faces]` mouth of a drone tunnel by hand, on the face of a wall that is only a path, or where the symbol is not found |
 | `hang` | `[kind,x,y,deg]` a camera (`cam`), extinguisher (`fe`) or gas pipe (`gp`) where the picture itself shows it: its foot on the wall and the way it faces. Takes the place of the drawing's mark within 2 m, which only stands near it |
