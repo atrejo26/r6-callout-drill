@@ -314,7 +314,7 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
     img = img * (1 - 0.42 * np.exp(-gap / 0.7))[..., None]
     img = Image.fromarray(img.clip(0, 255).astype(np.uint8))
     side = 3072 if hd else 2048
-    return (img if max(img.size) <= side else limit(img, side)), crop, far, (*crown_sheet(crowns, most=[200] * len(trees) + [420] * len(shots) + [240 if hd else 180] * len(cars)), frames, tints, cuts)
+    return (img if max(img.size) <= side else limit(img, side)), crop, far, (*crown_sheet(crowns, most=[200] * len(trees) + [420] * len(shots) + [240 if hd else 180] * len(cars)), frames, tints, cuts, everything.clip(0, 255).astype(np.uint8))
 
 
 def palm_tints(img, palms):
@@ -1756,7 +1756,7 @@ def main(work, mid, svg=None, hd=False):
         if t[0] == 'house' and len(t) > 9 and t[9] and len(t[9]) > 3 and t[9].pop():
             foot, eye = cv2.boxPoints(((float(t[1]), float(t[2])), (float(t[3]), float(t[4])), float(t[5] or 0))), np.array(t[9][:2], float)
             kept.append(i); shots.append((foot, eye + (foot - eye) * t[9][2] / (t[9][2] - t[6] - (t[8] if len(t) > 8 and t[8] else 0))))
-    bg, bg_box, far, (sheet, crowns, frames, tints, cuts) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, t[0] not in HAUL and len(t) > 6 and t[6], not (len(t) > 7 and t[7])) for t in (around[i] for i in cars)],
+    bg, bg_box, far, (sheet, crowns, frames, tints, cuts, painted) = street_picture(art, whole, box, pic_dir, masks[1], hd, *(extras.get('street', {}).get(k, []) for k in ('art', 'blank')), crowned, [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0, t[0] not in HAUL and len(t) > 6 and t[6], not (len(t) > 7 and t[7])) for t in (around[i] for i in cars)],
                                                                   extras.get('street', {}).get('clone', []), shots, extras.get('street', {}).get('lens', (0.5, 1.7)),
                                                                   [(*t[1:5], (t[5] if len(t) > 5 else 0) or 0) for i, t in enumerate(around) if i not in cars and t[0] not in hills.GROWS and not (len(t) > 7 and t[7]) and not (len(t) > 8 and (t[8] or 0) > 2.2)])
     for t, tint in zip((around[i] for i in trees if around[i][0] == 'palm'), tints):      # palms in the colour they are painted
@@ -1824,6 +1824,17 @@ def main(work, mid, svg=None, hd=False):
             pin(fl)
     if 'hills' in extras.get('street', {}):
         hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
+    if model.get('street'):                    # the painted fronts of the houses, each laid flat
+        row, (gx, gy, gw, gh) = [it for it in model['street']['items'] if it[0] == 'house'], model['ground']['far']['rect']
+        near = lambda x, y: min(range(len(row)), key=lambda i: math.dist(row[i][1:3], (x * M, (H - y) * M)))
+        panes = {(near(x, y), 'senw'.index(s)): (cols, rows) for x, y, s, cols, rows in extras['street'].get('panes', [])}
+        sheet, parts = houses.fronts(row, model['ground'].get('camera'), painted, [gx, gy + gh, painted.shape[1] / gw], panes)
+        if sheet is not None:
+            save_webp(Image.fromarray(sheet), os.path.join(out_dir, 'fronts.webp'), quality=76, method=6)
+            model['street']['fronts'] = 'fronts.webp'
+            for it, part in zip(row, parts):
+                if any(part):
+                    it += [None, None, 0, None, None, None][len(it) - 7:] + [part]
     for fl in model['floors']:
         n = fl['n']
         k, fx, fy = fits[n]

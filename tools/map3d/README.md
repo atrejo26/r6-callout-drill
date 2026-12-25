@@ -119,6 +119,10 @@ roof edge / foot, both measured from the camera's point.
 Without a colour its hidden sides borrow the picture of a side that is seen well (`houses.py`); with one they are plain in it (a mural must
 not show twice). A lifted `house` (or `hip` with the camera as its last entry) on another's roof is a cornice, a ventilator or a hoarding. The camera's
 height comes from storeys: 3 to 4 m each. In the round view the houses that stand between the camera and what it looks at fade away (not towers slimmer than 5.8 m).
+The fronts that houses wear are laid flat from the full-size painting and kept in `fronts.webp`, so they stay sharp however coarse the ground's
+picture is; what another house hides is filled in from matching storeys of the same front. A front painted at so flat an angle that its storeys run into
+each other can have its windows set in clean: `street.panes` `[x, y, side ("n" "e" "s" "w"), columns, rows]`, where x, y is the house nearest and columns
+(from the left) and rows (from the top) are `[from, to]` in hundredths of the front. Only for windows that can be made out in the painting.
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Towards the edge of the painted world everything, houses
