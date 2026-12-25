@@ -1442,10 +1442,16 @@ const BUILD = {
     }
     k.box(dk, 0, h * 0.38, 0, w + 0.01, 0.02, d + 0.01); k.box(PALE, w * 0.36, h * 0.45, d / 2 + 0.015, 0.03, h * 0.25, 0.03);
   },
-  bed(k, c, w, d) {   // headboard at the back
-    const wood = new THREE.Color(0x5f4a38);
-    k.shade(w + 0.1, d + 0.1); k.box(wood, 0, 0.12, 0, w, 0.18, d); legs(k, wood, w, d, 0.12, 0.08);
-    k.box(c.clone().multiplyScalar(1.05), 0, 0.3, 0.03, w - 0.06, 0.24, d - 0.08, true); k.box(wood, 0, 0, -d / 2 + 0.03, w + 0.04, 1.05, 0.07);
+  bed(k, c, w, d) {   // its head at the back: a wide one with a headboard and two pillows, a narrow one as an iron bedstead
+    const wide = w > 1.2, frame = wide ? new THREE.Color(0x5f4a38) : METAL_GREY.clone().multiplyScalar(0.6), n = wide ? 2 : 1, soft = c.clone().multiplyScalar(1.05);
+    k.shade(w + 0.1, d + 0.1); k.box(frame, 0, wide ? 0.12 : 0.26, 0, w, wide ? 0.18 : 0.05, d);
+    k.box(soft, 0, wide ? 0.3 : 0.31, 0.03, w - 0.06, wide ? 0.24 : 0.17, d - 0.08, true);
+    for (let i = 0; i < n; i++) k.box(soft, (i - (n - 1) / 2) * w * 0.46, wide ? 0.54 : 0.48, -d / 2 + 0.27, w * (wide ? 0.42 : 0.72), 0.09, 0.34, true);
+    if (wide) { legs(k, frame, w, d, 0.12, 0.08); k.box(frame, 0, 0, -d / 2 + 0.03, w + 0.04, 1.05, 0.07); return; }
+    for (const [z, h] of [[-d / 2 + 0.02, 0.86], [d / 2 - 0.02, 0.62]]) {      // bent tubes at both ends
+      for (const m of [-1, 1]) k.box(frame, m * (w / 2 - 0.02), 0, z, 0.04, h, 0.04);
+      k.box(frame, 0, h - 0.04, z, w, 0.04, 0.04); for (const q of [-0.25, 0, 0.25]) k.box(frame, q * w, 0.3, z, 0.02, h - 0.34, 0.02);
+    }
   },
   bench(k, c, w, d) { k.box(c, 0, 0.4, 0, w, 0.06, d, true); legs(k, DARK, w - 0.06, d - 0.04, 0.4, 0.06); },
   pooltable(k, c, w, d) {
@@ -1453,7 +1459,25 @@ const BUILD = {
     k.shade(w, d); k.box(wood, 0, 0.55, 0, w, 0.28, d, true); legs(k, wood, w - 0.1, d - 0.1, 0.55, 0.14);
     for (const s of [-1, 1]) { k.box(wood, s * (w / 2 - 0.05), 0.83, 0, 0.1, 0.05, d); k.box(wood, 0, 0.83, s * (d / 2 - 0.05), w, 0.05, 0.1); }
   },
-  piano(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0.3, 0, w, 0.7, d, true); legs(k, DARK, w - 0.1, d - 0.1, 0.3, 0.1); k.box(PALE, 0, 0.7, d / 2 + 0.08, w * 0.86, 0.05, 0.16); },
+  piano(k, c, w, d, lid) {   // the player sits at the front; a deep one is a grand, its straight side on their left, with a height its lid stands open
+    const dk = c.clone().multiplyScalar(0.7);
+    if (d < w * 0.8) {      // upright: a tall case, the keys on a shelf in front of it
+      const b = d * 0.56, z = -d / 2 + b / 2;
+      k.box(dk, 0, 0, z, w, 1.22, b, true); k.box(c, 0, 1.22, z, w + 0.03, 0.03, b + 0.02, true); k.box(dk, 0, 0.6, b / 2, w, 0.12, d - b, true);
+      k.box(PALE, 0, 0.72, b / 2 + 0.01, w - 0.16, 0.025, (d - b) * 0.62); k.box(DARK, 0, 0.745, b / 2 - (d - b) * 0.12, w - 0.18, 0.012, (d - b) * 0.3);
+      for (const m of [-1, 1]) { k.box(dk, m * (w / 2 - 0.04), 0, d / 2 - 0.06, 0.07, 0.6, 0.07); k.box(dk, m * (w / 2 - 0.03), 0.72, b / 2, 0.06, 0.07, d - b); } return;
+    }
+    const key = 0.17, y = d - key, curve = [[1, 0], [0.99, 0.14], [0.96, 0.24], [0.88, 0.33], [0.72, 0.44], [0.62, 0.53], [0.57, 0.62], [0.545, 0.74], [0.525, 0.88], [0.48, 0.96], [0.4, 1], [0, 1]];
+    const ring = curve.map(([a, b]) => [w * (a - 0.5), d / 2 - key - b * y]), o = new THREE.Shape([[-w / 2, d / 2 - key], ...ring].map(([a, b]) => new THREE.Vector2(a, -b)));
+    k.shade(w, d); k.raw(new THREE.ExtrudeGeometry(o, { depth: 0.32, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, 0.68, 0), dk); k.top(new THREE.ShapeGeometry(o), 0, 1, 0);
+    k.box(dk, 0, 0.62, d / 2 - key / 2, w, 0.1, key); k.box(PALE, 0, 0.72, d / 2 - key / 2 - 0.01, w - 0.16, 0.025, key - 0.04); k.box(DARK, 0, 0.745, d / 2 - key + 0.045, w - 0.18, 0.012, 0.075);
+    for (const m of [-1, 1]) { k.box(dk, m * (w / 2 - 0.035), 0.72, d / 2 - key / 2, 0.07, 0.16, key); k.cyl(dk, m * (w / 2 - 0.12), 0, d / 2 - key - 0.12, 0.04, 0.07, 0.7, 10); }
+    k.cyl(dk, -w * 0.22, 0, -d / 2 + 0.22, 0.04, 0.07, 0.7, 10); k.box(dk, 0, 0.1, d / 2 - key - 0.2, 0.22, 0.05, 0.12); for (const m of [-1, 1]) k.box(dk, m * 0.07, 0.15, d / 2 - key - 0.22, 0.03, 0.55, 0.03);      // three legs and the pedals
+    if (lid) {      // stands up along the straight side, leaning outwards
+      const g = new THREE.ExtrudeGeometry(o, { depth: 0.025, bevelEnabled: false }).translate(w / 2, 0, 0); g.scale(lid / w, 1, 1);
+      k.raw(g.rotateX(-Math.PI / 2).rotateZ(Math.PI / 2 + 0.28).translate(-w / 2, 1, 0), dk);
+    }
+  },
   pot(k, c, w, d, h = w * 1.1) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.62, r * 0.95, h * 0.86, 16); k.cyl(c, 0, h * 0.84, 0, r, r, h * 0.16, 16); k.cyl(new THREE.Color(0x3a2a1e), 0, h * 0.99, 0, r * 0.84, r * 0.84, 0.012, 16); },   // clay pot with earth in it
   half(k, c, w, d, h) {   // half-round, its straight side at the back: a table against the wall; with a height of its own a solid counter or basin
     const o = new THREE.Shape(Array.from({ length: 25 }, (_, i) => { const t = i / 24 * Math.PI; return new THREE.Vector2(Math.cos(t) * w / 2, d / 2 - Math.sin(t) * d); }));
@@ -1470,12 +1494,19 @@ const BUILD = {
     turn([[0.001, 0], [r * 0.78, 0], [r * 0.95, h * 0.95], [r, h * 0.95], [r, h], [r * 0.9, h]], c); turn([[r * 0.9, h], [r * 0.74, h * 0.25], [0.001, h * 0.25]], c.clone().multiplyScalar(0.45));
   },
   barrel(k, c, w) { const r = w / 2; k.cyl(c, 0, 0, 0, r * 0.88, r, 0.45); k.cyl(c, 0, 0.45, 0, r, r * 0.88, 0.45, 14, true); for (const y of [0.18, 0.68]) k.cyl(DARK, 0, y, 0, r * 0.98, r * 0.98, 0.05); },
-  toilet(k, c, w, d) { k.box(PALE, 0, 0.35, -d / 2 + 0.09, w, 0.45, 0.18); k.cyl(PALE, 0, 0, d * 0.1, w * 0.3, w * 0.45, 0.42, 14, true); },
+  toilet(k, c, w, d) {   // the cistern at the back, an oval bowl with its seat in front
+    k.box(PALE, 0, 0.36, -d / 2 + 0.08, w * 0.96, 0.4, 0.16); k.box(PALE, 0, 0.76, -d / 2 + 0.085, w, 0.03, 0.17); k.box(METAL_GREY, 0, 0.79, -d / 2 + 0.08, 0.06, 0.01, 0.04);
+    const l = d - 0.15, z = d / 2 - l / 2, turn = (p, col) => k.raw(new THREE.LatheGeometry(p.map(q => new THREE.Vector2(...q)), 20).scale(w * 0.47, 1, l / 2).translate(0, 0, z), col);
+    turn([[0.001, 0], [0.62, 0], [0.55, 0.12], [0.66, 0.24], [0.94, 0.36], [0.94, 0.39], [1, 0.39], [1, 0.42], [0.66, 0.42], [0.62, 0.39]], PALE); turn([[0.62, 0.39], [0.45, 0.24], [0.001, 0.2]], PALE.clone().multiplyScalar(0.72));
+    k.box(PALE, 0, 0, -d / 2 + 0.16, w * 0.4, 0.36, 0.2);
+  },
   sink(k, c, w, d) { k.box(c.clone().multiplyScalar(0.7), 0, 0, 0, w - 0.04, 0.78, d - 0.04); k.box(PALE, 0, 0.78, 0, w, 0.08, d, true); k.box(DARK, 0, 0.86, -d / 2 + 0.05, 0.04, 0.16, 0.04); },
-  bath(k, c, w, d, h = 0.55) {   // hollow: a rim, and the bottom lower down
-    const t = Math.min(0.09, Math.min(w, d) * 0.12), P = k.plain ? c : PALE;
-    k.box(P, 0, 0, 0, w, h * 0.35, d, true);
-    for (const e of [-1, 1]) { k.box(P, e * (w - t) / 2, 0, 0, t, h, d, true); k.box(P, 0, 0, e * (d - t) / 2, w - 2 * t, h, t, true); }
+  bath(k, c, w, d, h = 0.55) {   // hollow, with round corners: a rim, and the bottom lower down
+    const t = Math.min(0.09, Math.min(w, d) * 0.12), P = k.plain ? c : c.clone().lerp(PALE, 0.4);
+    const oval = (a, b, q) => { const P = []; for (let i = 0; i < 4; i++) for (let j = 0; j <= 5; j++) { const u = (i + j / 5) * Math.PI / 2; P.push(new THREE.Vector2((a / 2 - q) * [1, -1, -1, 1][i] + q * Math.cos(u), (b / 2 - q) * [1, 1, -1, -1][i] + q * Math.sin(u))); } return P; };
+    const r = Math.min(w, d) * 0.16, rim = new THREE.Shape(oval(w, d, r)), inner = oval(w - 2 * t, d - 2 * t, r * 1.2), floor = new THREE.Shape(inner); rim.holes.push(new THREE.Path(inner));
+    k.raw(new THREE.ExtrudeGeometry(rim, { depth: h, bevelEnabled: false }).rotateX(-Math.PI / 2), P); k.top(new THREE.ShapeGeometry(rim), 0, h, 0);
+    k.raw(new THREE.ShapeGeometry(floor).rotateX(-Math.PI / 2).translate(0, h * 0.35, 0), P); k.top(new THREE.ShapeGeometry(floor), 0, h * 0.35, 0);
   },
   monitor(k, c, w) { k.box(DARK, 0, 0.78, 0, w, 0.38, 0.05); k.box(new THREE.Color(0x4d6f8f), 0, 0.81, 0.03, w - 0.05, 0.31, 0.01); k.box(DARK, 0, 0.74, 0, 0.12, 0.06, 0.12); },
   screen(k, c, w) { k.box(DARK, 0, 1.15, 0, w, Math.min(1.1, w * 0.58), 0.07); k.box(new THREE.Color(0x45607a), 0, 1.19, 0.04, w - 0.08, Math.min(1.1, w * 0.58) - 0.08, 0.01); },
