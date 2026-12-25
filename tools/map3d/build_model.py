@@ -474,6 +474,18 @@ def polys(mask, eps=1.4, min_area=30, clean=True, edge=False):
     return out
 
 
+def oblong(p):
+    """A door or window with a corner too many that is as good as an oblong: the oblong."""
+    q = Polygon(p[0])
+    if len(p) > 1 or len(p[0]) == 4 or not q.is_valid:
+        return p
+    box = q.minimum_rotated_rectangle
+    if q.area < .9 * box.area:
+        return p
+    r = list(box.exterior.coords)[:4]
+    return [[[round(x, 2), round(y, 2)] for x, y in (r if box.exterior.is_ccw == q.exterior.is_ccw else r[::-1])]]
+
+
 def mitre(ring, hole):
     """For every corner the way outwards that moves both its sides by 1."""
     d = np.roll(ring, -1, 0) - ring
@@ -1418,7 +1430,8 @@ def square(mk):
     """Doors and windows are oblongs: where the wall's end reaches into one as a little point, or stands back in one corner, it is cut flush."""
     mk = dict(mk)
     for key in ('doors', 'windows'):
-        num, lab, stat, _ = cv2.connectedComponentsWithStats(mk[key].astype(np.uint8), connectivity=8)
+        mk[key] = cv2.morphologyEx(mk[key].astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))       # without whiskers along the wall
+        num, lab, stat, _ = cv2.connectedComponentsWithStats(mk[key], connectivity=8)
         for i in range(1, num):
             x, y, w, h, area = stat[i]
             if min(w, h) < 5 and max(w, h) > 15:            # a sliver along a wall or a window
@@ -1657,6 +1670,8 @@ def main(work, mid, svg=None, hd=False):
             if key == 'slab':                    # no whiskers a single line wide
                 mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',), edge=key in ('walls', 'facade', 'soft', 'windows', 'doors', 'headers'))
+            if key in ('doors', 'windows'):
+                shapes = [oblong(p) for p in shapes]
             if outside and key in ('walls', 'windows', 'doors') and shapes:
                 sides = [[face_sides(r, i > 0, *air) for i, r in enumerate(p)] for p in shapes]
                 shapes = [[pts for pts, _ in p] for p in sides]
