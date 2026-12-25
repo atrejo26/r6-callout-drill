@@ -718,7 +718,7 @@ function loft(rings, n = 20, a0 = 0, a1 = 1, r = 1) {
 }
 const foliage = c => c.clone().multiplyScalar(0.65 + rnd() * 0.6);
 // a tree's crown: clumps that wear the picture seen from above, or the item's own colour
-const beyond = k => near && k.wild && (k.x < near[0] || k.x > near[0] + near[2] || k.y < near[1] || k.y > near[1] + near[3]);   // off the detailed picture
+const beyond = (k, r = 0) => near && k.wild && (k.x - r < near[0] || k.x + r > near[0] + near[2] || k.y - r < near[1] || k.y + r > near[1] + near[3]);   // off the detailed picture
 const clump = (k, g, c, tight) => k.plain ? k.raw(g, foliage(c), k.soft) : k.skin(g.index ? g.toNonIndexed() : g, beyond(k) && !k.pic ? k.far : k.crown, tight);
 // one of them: a ragged ball, lit as part of the whole crown (mid, height of its middle) and not face by face
 function tuft(r, x, y, z, mid, flat = 0.75) {
@@ -909,7 +909,7 @@ const BUILD = {
     }
     let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(V.length / 3 * 2), 2));
     g.setIndex(I.slice()); g.computeVertexNormals(); g = g.toNonIndexed();
-    if (k.plain) k.raw(g, c, k.soft); else k.skin(g, beyond(k) ? k.far : k.crown);
+    if (k.plain) k.raw(g, c, k.soft); else k.skin(g, beyond(k, Math.max(w, d) / 2) ? k.far : k.crown);
   },
   gull(k, c, w) {   // sea bird gliding with bent wings, w from tip to tip, its head to the back
     const s = w / 2, p = [], tri = (...q) => p.push(...q.flat(), ...[q[0], q[2], q[1]].flat());

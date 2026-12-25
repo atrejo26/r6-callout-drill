@@ -299,7 +299,14 @@ def settle(street, hills):
         for a, b in zip(P, P[1:]):
             m = max(1, int(np.hypot(*(b - a)) / 1.5))
             z += [hills.at(*(a + (b - a) * k / m)) for k in range(1, m)]
-        if p['type'] == 'girder':
+        if p['type'] in ('girder', 'garland', 'flag'):
+            tall = [q[2] for q in p['pts']]
+            if p['type'] == 'flag':          # on the ground of the pole it flies from
+                near = [(np.hypot(*(np.array(q[:2]) + np.subtract(r[:2], q[:2]) * t - P[0])), o['z']) for o in paths if o['type'] == 'girder'
+                        for q, r in zip(o['pts'], o['pts'][1:]) for t in np.linspace(0, 1, 41)]
+                z = [min(near)[1]] if near and min(near)[0] < 0.15 else z
+            elif max(tall) - min(tall) > 1:  # it leans: the ground at its foot counts, not what it reaches over
+                z = [hills.at(*q[:2]) for q in p['pts'] if q[2] < min(tall) + 0.3]
             g = round(min(z), 3)
             paths.append(dict(p, z=g, pts=[[*q[:2], round(q[2] + g, 3)] for q in p['pts']]))
             continue
@@ -311,7 +318,7 @@ def settle(street, hills):
             for k in range(m):
                 c, d = a + (b - a) * k / m, a + (b - a) * (k + 1) / m
                 h = sorted((hills.at(*c), hills.at(*d)))
-                paths.append(dict(p, pts=[[round(float(v), 3) for v in q] for q in (c, d)], z=round(h[0] - 0.05, 3),
+                paths.append(dict(p, pts=[[round(float(v), 3) for v in q] for q in (c, d)], z=round(h[0] - 0.05 + (p.get('z') or 0), 3),
                                   h=round((p['h'] or 1.0) + (h[1] - h[0]) / 2 + 0.05, 3)))
     street['paths'] = paths
 
