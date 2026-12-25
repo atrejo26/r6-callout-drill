@@ -2484,7 +2484,7 @@ function outskirts(q, wide, eye) {
   };
   const h = (x, y) => {      // that of the edge
     x = THREE.MathUtils.clamp(x, q[0], q[0] + q[2]); y = THREE.MathUtils.clamp(y, q[1], q[1] + q[3]);
-    if (hl && x > r[0] - 0.1 && x < r[0] + r[2] + 0.1 && y > r[1] - 0.1 && y < r[1] + r[3] + 0.1) return from(hl, r, x, y) + 0.05;
+    if (hl && x > r[0] - 0.1 && x < r[0] + r[2] + 0.1 && y > r[1] - 0.1 && y < r[1] + r[3] + 0.1) return from(hl, r, x, y) + 0.05 - (hl.far ? 0 : hl.rest || 0);      // without far heights the whole far sheet already lies at the rest level
     return hl?.far ? from(hl.far, q, x, y) : 0;
   };
   // along the edge it has the same steps as the ground it joins
