@@ -588,7 +588,7 @@ const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness:
 const WALL_TOP = mat(0xf2f2ef), WALL_SIDE = mat(0xd6d1c8, { vertexColors: true, map: wallTex(false) }), PLUG = mat(0xc4bfb6);
 const SOFT_TOP = mat(0xf0c35a), SOFT_SIDE = mat(0xd9b06c, { vertexColors: true, map: wallTex(true) }), FRAME = mat(0x4a3f36, { roughness: 0.7 }), SILL_MAT = mat(0xe9e6df);
 const FACADE_TOP = mat(0xe6dccb), COPING = mat(0xe6dccb), FACADE_SIDE = mat(0xffffff, { map: STONE, vertexColors: true });
-const LINTEL_SIDE = mat(0xb8b2a8), HEADER_TOP = mat(0x77736d), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true }), DECK_SIDE = mat(0x8f9391, { vertexColors: true });
+const LINTEL_SIDE = mat(0xb8b2a8), HEADER_TOP = mat(0x46423f), TERRACE_SIDE = mat(0xb3a89c, { map: STONE, vertexColors: true }), DECK_SIDE = mat(0x8f9391, { vertexColors: true });
 const LEDGE = mat(0x55524c, { side: THREE.DoubleSide });
 const CLOSED = mat(0xffffff, { map: (() => {          // hatched field on top of a block that is closed off for good
   const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 64;
@@ -604,6 +604,13 @@ for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP,
 let aloft = null, clean = [], eye = null, near = null;      // eye: where the street picture was taken from
 const encloses = (r, x, y) => { let odd = false; for (let a = 0, b = r.length - 1; a < r.length; b = a++) if (r[a][1] > y !== r[b][1] > y && x < (r[b][0] - r[a][0]) * (y - r[a][1]) / (r[b][1] - r[a][1]) + r[a][0]) odd = !odd; return odd; };
 const cleaned = (x, y) => aloft && clean.some(r => encloses(r, x, y));
+// a roof, the first two triangles of its picture U: is more than a small part of it taken off the ground?
+const wiped = U => {
+  if (!aloft || !clean.length) return false;
+  let n = 0, all = 0;
+  for (const o of [0, 6]) for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8 - i; j++) { const a = i / 8, b = j / 8, c = 1 - a - b; all++; if (cleaned(U[o] * a + U[o + 2] * b + U[o + 4] * c, U[o + 1] * a + U[o + 3] * b + U[o + 5] * c)) n++; }
+  return n > all * 0.08;
+};
 let facing = null;                    // the houses' painted fronts, laid flat, in one sheet
 let leafy = null;                     // tree crowns, with the sheet of their pictures
 const LEAF = mat(0xffffff, { vertexColors: true, roughness: 1, alphaMap: LEAVES, alphaTest: 0.4, side: THREE.DoubleSide });
@@ -784,7 +791,7 @@ class Kit {
   front(g, own, flat) {
     const U = g.attributes.uv.array, far = !near || U.some((v, i) => i % 2 ? v < near[1] || v > near[1] + near[3] : v < near[0] || v > near[0] + near[2]), n = g.attributes.normal;
     for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);      // its light is painted: lit like the ground beside it
-    this.fronts[flat ? 4 : own ? 3 : far || cleaned(this.x, this.y) ? 1 : 0].push(this.own(g));
+    this.fronts[flat ? 4 : own ? 3 : far || cleaned(this.x, this.y) || wiped(U) ? 1 : 0].push(this.own(g));
   }
   wear(g) {
     const p = g.attributes.position, t = g.attributes.uv, [X, Y, H] = this.pic;
@@ -2183,6 +2190,20 @@ function ledges(sides, z) {
   const m = new THREE.Mesh(g, LEDGE); m.receiveShadow = true;
   return [m];
 }
+// the drawing's marks for doors and windows on top of their walls: a dark slot, and ticks across a door
+const SLOT = new THREE.MeshBasicMaterial({ color: 0x34353a, side: THREE.DoubleSide }), TICK = new THREE.MeshBasicMaterial({ color: 0xf4f1e8, side: THREE.DoubleSide });
+function signs(f, z) {
+  const parts = [[], []];
+  for (const [x, y, deg, w, t, slots, ticks] of f.signs) {
+    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const flat = (list, u, v, l, b, up) => list.push(...[[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].flatMap(([i, j]) => { const p = u + i * l / 2, q = v + j * b / 2; return [x + p * c - q * s, z + WALL + up, -(y + p * s + q * c)]; }));
+    for (const [v, b] of slots) flat(parts[0], 0, v, w * 0.95, b, 0.008);
+    for (const u of ticks) flat(parts[1], u, 0, 0.11, t + 0.2, 0.012);
+  }
+  const g = new THREE.Group();
+  parts.forEach((p, i) => { if (!p.length) return; const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.add(new THREE.Mesh(o, [SLOT, TICK][i])); });
+  return g;
+}
 // clean floor under things that stand on legs, over the floor's picture, which shows them from above
 function underlay(f, z) {
   const p = [], uv = [], ix = [];
@@ -2204,7 +2225,7 @@ for (const f of M.floors) {
   const isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
   const walls = new THREE.Group(), asBuilt = new THREE.Group(), outer = [];
-  let props, lids, softfloor = null;
+  let props, lids, softfloor = null, marked = null;
   // a floor, and the parts of it that lie lower: these have their own height, walls and picture
   const { n } = f, lay = (f, z, part) => {
   const topMat = grain(new THREE.MeshStandardMaterial({ map: picture(f), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
@@ -2230,6 +2251,8 @@ for (const f of M.floors) {
   }
   for (const lv of f.levels || []) group.add(...level(lv, z, topMat));
   if (f.clean) group.add(underlay(f, z));
+  if (f.signs) { const m = signs(f, z); if (marked) marked.add(m); else group.add(marked = m); }
+  if (f.tops) group.add(prism(f.tops, z - SLAB - 0.02, z - SLAB + 0.012, [topMat, SLAB_IN]));      // walls of the floor below that look out of its openings, as painted
   const pane = prism(f.rail || [], z + 0.06, z + 1.0, wooden ? BARS : RAIL_PANE);   // see-through railing with a steel top bar
   if (pane) { pane.castShadow = false; pane.renderOrder = 3; walls.add(pane, prism(f.rail, z + 1.0, z + 1.06, RAIL), prism(f.rail, z, z + 0.06, RAIL)); }
   // roofs a storey lower, beside the top floor: they show with that floor, too
@@ -2256,7 +2279,11 @@ for (const f of M.floors) {
     if (f.out || f.glow) {
       const on = k => f.out?.[k] || [], seen = joints(f);
       add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
-      for (const h of new Set(f.doors.map(p => tall(f, p)))) add(faces(f.doors.map(p => tall(f, p) === h ? p : []), on('doors'), z + h, z + WALL, z, sided, f.skin, 'doors', f.glow?.doors, seen));
+      const open = p => f.arch?.length && (o => f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3))(opening(p[0]));      // an archway: dark from above, as drawn
+      for (const h of new Set(f.doors.map(p => tall(f, p)))) for (const arch of f.arch?.length ? [false, true] : [false]) {
+        const some = f.doors.map(p => tall(f, p) === h && !!open(p) === arch ? p : []);
+        if (some.some(p => p.length)) add(faces(some, on('doors'), z + h, z + WALL, z, arch ? [HEADER_TOP, ...sided.slice(1)] : sided, f.skin, 'doors', f.glow?.doors, seen));
+      }
       add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
       add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
     } else {
@@ -2316,7 +2343,7 @@ for (const f of M.floors) {
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
   for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
   scene.add(group);
-  floors.push({ outer, marks, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
+  floors.push({ outer, marks, marked, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
 // street / surroundings, at ground level
 if (M.ground) {
@@ -2353,7 +2380,7 @@ if (M.ground) {
     const past = new THREE.Mesh(outskirts(q, M.ground.rim || RIM, seen), m); far.add(past); if (!hl?.far) { past.rotation.x = Math.PI / 2; }
   }
   // ground that a leaning house covers in the picture: a piece from beside it
-  for (const [m, y] of [[ground.material, -0.036], [far?.material, -0.085]]) {
+  for (const [m, y] of [[ground.material, -0.02], [far?.material, -0.02]]) {
     const list = (M.ground.patches || []).filter(([r, [dx, dy]]) => (m !== ground.material) !== (!!near && r.every(([x, y]) => x + dx > near[0] && x + dx < near[0] + near[2] && y + dy > near[1] && y + dy < near[1] + near[3])))
       .map(([r, [dx, dy]]) => { const g = new THREE.ShapeGeometry(shapes([[r]])), t = g.attributes.uv; for (let i = 0; i < t.count; i++) t.setXY(i, t.getX(i) + dx, t.getY(i) + dy); return g; });
     if (list.length && m) { const o = new THREE.Mesh(mergeGeometries(list), m); o.rotation.x = -Math.PI / 2; o.position.y = y; o.receiveShadow = true; scene.add(o); patches.push(o); }
@@ -2598,6 +2625,7 @@ function setFloor(id) {
     for (const o of f.labels) o.visible = lit && state.labels;
     for (const o of f.spots) o.visible = lit && state.spots;
     for (const o of f.marks) o.visible = lit && state.sites;
+    if (f.marked) f.marked.visible = lit;
     f.props.visible = state.props;
     for (const m of f.yellow) m.visible = state.yellow;
     f.asBuilt.visible = !state.yellow;

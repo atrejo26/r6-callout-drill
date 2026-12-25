@@ -162,6 +162,33 @@ def relight(img, hole, m, reach=2.8):
     return cv2.resize(gain, img.shape[1::-1], interpolation=cv2.INTER_LINEAR)
 
 
+def melt(img, far, ground, wide=2.5):
+    """The street's sharp picture runs into the far one over its last `wide` metres, so that no line shows where it ends."""
+    w, h = img.size
+    (x0, y0, dx, dy), (X0, Y0, DX, DY) = ground['rect'], ground['far']['rect']
+    x, y = x0 + (np.arange(w) + .5) / w * dx, y0 + dy - (np.arange(h) + .5) / h * dy
+    under = cv2.remap(np.asarray(far), *np.float32(np.meshgrid((x - X0) / DX * far.size[0] - .5, (Y0 + DY - y) / DY * far.size[1] - .5)), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    hl, eye, t = ground.get('hills'), ground.get('camera'), np.full((h, w), 1e9)
+
+    def end(axis, side):       # how far inside the picture its edge is worn, where land lies deep under the camera
+        at, along = (x0, x0 + dx)[side] if axis == 0 else (y0, y0 + dy)[side], (y, x)[axis]
+        if not (hl and eye):
+            return np.zeros(len(along))
+        z = np.array(hl['z'], float).reshape(hl['ny'] + 1, hl['nx'] + 1) / 100
+        z = (z[:, -side] if axis == 0 else z[-side]) if side else (z[:, 0] if axis == 0 else z[0])
+        k = np.where(z < -.2, eye[2] / (eye[2] - z), 1)
+        run = np.linspace(y0, y0 + dy, len(z)) if axis == 0 else np.linspace(x0, x0 + dx, len(z))
+        o = np.argsort(q := eye[1 - axis] + (run - eye[1 - axis]) * k)
+        return np.interp(along, q[o], np.maximum((eye[axis] + (at - eye[axis]) * k - at)[o] * (1 - 2 * side), 0))
+    if x0 > X0 + .1: t = np.minimum(t, x[None] - x0 - end(0, 0)[:, None])
+    if x0 + dx < X0 + DX - .1: t = np.minimum(t, x0 + dx - x[None] - end(0, 1)[:, None])
+    if y0 > Y0 + .1: t = np.minimum(t, y[:, None] - y0 - end(1, 0)[None])
+    if y0 + dy < Y0 + DY - .1: t = np.minimum(t, y0 + dy - y[:, None] - end(1, 1)[None])
+    t = np.clip(t / wide, 0, 1)[..., None]
+    t = t * t * (3 - 2 * t)
+    return Image.fromarray((np.asarray(img) * t + under * (1 - t)).round().clip(0, 255).astype(np.uint8))
+
+
 def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(), cars=(), clone=(), shots=(), lens=(0.5, 1.7), solid=(), behind=()):
     """The ground around the building. The art is blacked out under the building, with a soft dark
     rim that shows: 1F's own picture covers it where that reaches, and the rest is filled in from
@@ -205,7 +232,7 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
         cv2.fillPoly(m, [np.int32(np.round(q - [u, v]))], 1)
         m = cv2.GaussianBlur(m, (0, 0), e / 2)[..., None]
         img[v:v1, u:u1] = img[v:v1, u:u1] * (1 - m) + m * cv2.warpAffine(img, np.float32([[1, 0, u + dx * f], [0, 1, v + dy * f]]), (u1 - u, v1 - v), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
-    far = limit(Image.fromarray(img.clip(0, 255).astype(np.uint8)), 2048 if hd else 1600)
+    far = limit(Image.fromarray(img.clip(0, 255).astype(np.uint8)), 2880 if hd else 1600)
     cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
     x0, x1 = max(rect[0], cx - box[2] * 1.15), min(rect[0] + rect[2], cx + box[2] * 1.15)
     y0, y1 = max(rect[1], cy - box[3] * 1.15), min(rect[1] + rect[3], cy + box[3] * 1.15)
@@ -1356,8 +1383,8 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         c = np.median(px, axis=0) if len(px) else np.array([128.] * 3)
         top = max(c.max(), 1)
         c = c.mean() + (c - c.mean()) * (1.1 if not FACES or top > 70 else 0.5 + 0.6 * top / 70)   # near-black has no true hue
-        c = np.clip(c * min(max(top, 95), 215) / top, 0, 255)
-        return [int(v) for v in (c if c.max() > 44 else (42, 42, 45))]          # drawn pure black: dark, but not a hole
+        c = (c + (1 if top < 8 else 0)) * (min(top, 215) if top > 95 else 22 + .768 * top) / max(c.max(), 1)     # what is dark stays dark, but no hole
+        return [int(v) for v in np.clip(c, 0, 255)]
     hexed = lambda s: [int(s[i:i + 2], 16) for i in (1, 3, 5)]
     px = M * k     # metres per pixel on this floor
     def pt(x, y):
@@ -1632,6 +1659,36 @@ def pin(fl):
     return done
 
 
+def signs(model, fl, pic):
+    """How the drawing marks each door and window on top of its wall, for a floor seen from above: [x, y, degrees, length,
+    thickness, dark slots along it as [offset, width], ticks across a door as places along it], in metres."""
+    px, out = tilt.on_art(model, fl), []
+    white = lambda q: cv2.remap(pic, *np.float32(px(q)).transpose(2, 0, 1), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    runs = lambda on: np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0])).reshape(-1, 2)
+    for key in ('doors', 'windows'):
+        for ring, *_ in fl.get(key, []):
+            (x, y), (w, t), deg = cv2.minAreaRect(np.float32(ring))
+            if t > w:
+                w, t, deg = t, w, deg + 90
+            if key == 'doors' and any(math.hypot(q[0] - x, q[1] - y) < .3 for q in fl.get('arch', []) + fl.get('low', [])):
+                continue
+            c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+            at = lambda u, v: np.stack([x + u * c - v * s, y + u * s + v * c], -1)
+            u, v = np.arange(-w * .3, w * .3, .02), np.arange(-t / 2, t / 2, .01)
+            dark = (white(at(*np.meshgrid(u, v))) < 205).mean(1) > .6
+            slots = [[round(float(v[i] + v[j - 1]) / 2, 3), round((j - i) * .01, 3)] for i, j in runs(dark) if j - i > 2 and i and j < len(v)]
+            ticks = []
+            if key == 'doors':
+                u = np.arange(-w * .45, w * .45, .01)
+                lit = [(white(at(*np.meshgrid(u, d * (t / 2 + np.arange(.05, .09, .01))))) > 215).mean(0) > .5 for d in (-1, 1)]
+                for i, j in runs(lit[0] | lit[1]):
+                    if 5 <= j - i <= 32 and i and j < len(u):
+                        ticks.append(round(float(u[i] + u[j - 1]) / 2, 2))
+                ticks = ticks or ([0] if w < 1.6 else [round(-w * .12, 2), round(w * .12, 2)])
+            out.append([round(float(x), 3), round(float(y), 3), round(float(deg), 1), round(float(w), 3), round(float(t), 3), slots or [[0, round(float(t) * .32, 3)]], ticks[:3]])
+    return out
+
+
 def main(work, mid, svg=None, hd=False):
     folder, floors = r6calls.MAPS[mid]
     svg = svg or os.path.join(work, 'svg', mid + '.svg')
@@ -1844,7 +1901,6 @@ def main(work, mid, svg=None, hd=False):
     for t, tint in zip((around[i] for i in trees if around[i][0] == 'palm'), tints):      # palms in the colour they are painted
         if tint and not (len(t) > 7 and t[7]):
             t += [0, None, None][len(t) - 5:]; t[7:8] = [tint]
-    save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
     metres = lambda b: [round(v * PX * M, 3) for v in (b[0] - box[0], box[1] + box[3] - b[1] - b[3], b[2], b[3])]
     model['ground'] = dict(texture='ground.webp', rect=metres(bg_box), far=dict(texture='far.webp', rect=metres(whole)))
@@ -1906,10 +1962,14 @@ def main(work, mid, svg=None, hd=False):
             pin(fl)
     if 'hills' in extras.get('street', {}):
         hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
+    save_webp(melt(bg, far, model['ground']), os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     if model.get('street'):                    # the painted fronts of the houses, each laid flat
         row, (gx, gy, gw, gh) = [it for it in model['street']['items'] if it[0] == 'house'], model['ground']['far']['rect']
         near = lambda x, y: min(range(len(row)), key=lambda i: math.dist(row[i][1:3], (x * M, (H - y) * M)))
         panes = {(near(x, y), 'senw'.index(s)): rest for x, y, s, *rest in extras['street'].get('panes', [])}
+        for n, j in panes:                     # a side described by hand is worn, though the painting shows little of it
+            if len(row[n]) > 12 and row[n][12]:
+                row[n][12] = [j if i == j else v for i, v in enumerate(row[n][12])]
         sheet, parts = houses.fronts(row, model['ground'].get('camera'), painted, [gx, gy + gh, painted.shape[1] / gw], panes)
         if sheet is not None:
             save_webp(Image.fromarray(sheet), os.path.join(out_dir, 'fronts.webp'), quality=76, method=6)
@@ -1926,6 +1986,18 @@ def main(work, mid, svg=None, hd=False):
             if lv['z'] < -.35 and under:       # the wall tops of the floor below look out of it: they wear its picture
                 over = unary_union([region(g.get(key, [])) for g in under for key in ('walls', 'soft', 'windows', 'doors')])
                 fl['levels'][-1]['ledge'] = poly_rings(over & region(fl['levels'][-1]['r']) - region(fl['levels'][-1]['foot'][1]))
+    for lo, fl in zip(model['floors'], model['floors'][1:]):      # the same round stairs and open halls
+        if fl['n'] == lo['n'] + 1 and fl.get('slab'):
+            over = unary_union([region(g.get(key, [])) for g in (lo, *lo.get('parts', [])) for key in ('walls', 'soft', 'windows', 'doors', 'headers')])
+            hole = unary_union([Polygon(p[0]).buffer(0) for p in fl['slab']]) - region(fl['slab'])
+            tops = poly_rings((over & hole).buffer(-.03, join_style=2).buffer(.03, join_style=2))
+            if tops:
+                fl['tops'] = tops
+    for fl in model['floors']:
+        art = cv2.imread(os.path.join(work, 'layers', mid, f"f{fl['n']}-pic.png"), cv2.IMREAD_UNCHANGED)
+        for g in (fl, *fl.get('parts', [])):
+            if art is not None and (g.get('doors') or g.get('windows')):
+                g['signs'] = signs(model, {**fl, **g}, np.where(art[..., 3] > 128, art[..., :3].min(-1), 0).astype(np.uint8))
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 

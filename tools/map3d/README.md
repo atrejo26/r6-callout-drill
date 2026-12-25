@@ -94,7 +94,7 @@ Per floor, all optional:
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
 | `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
-| `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor; it wears the plaster and light of the walls beside it. A gap without a strip has none |
+| `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor; it wears the plaster and light of the walls beside it. A gap without a strip has none | Seen from above they are dark, as drawn, and so are plain archways (`arch`).
 | `arch` | `[[x, y], ...]` openings from `add.doors` that are plain archways (the drawing shows no door sign there): no frame, never boarded up |
 | `fixed` | `[[x, y], ...]` windows the drawing shows as solid wall: nobody gets through, so they are never boarded up |
 | `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
@@ -140,6 +140,8 @@ Two more entries set a whole front in clean where it's too smeared to be used at
 and what is on it, `[[from, to, upper, lower edge, "#colour"], ...]` in hundredths too (bands, piers, panels, panes). Measure both in the painting; what
 stands out from the wall (fire escape, air conditioners, dishes) is built as items instead. A hidden side that borrows a front takes as much of it as it is long.
 `street.patch` `[[outline or box, [dx, dy]], ...]`: ground that a leaning house covers in the picture, taken from the picture dx, dy away (Bank).
+The sharp ground picture round the house runs into the coarser one of the whole painting over its last 2.5 m (`melt`), so no line shows where it ends;
+roofs over ground that was cleaned of painted things wear the uncleaned far picture. A side whose windows are set in by hand is always worn, seen in the painting or not.
 `street.clone` (same form) does it in the picture itself, with soft edges, so it also works on land with heights; what stands there then no longer
 finds its own roof in the picture (Border's towers, which are drawn as plain drums). Past the edge of the painting the ground goes on for
 16 m (`street.rim`) in the colours it had there, and over those metres everything fades into the haze: the whole painting shows, and things may stand right up to its edge. `street.lens` `[how fully 0-1, at most]`: how much of the art's
@@ -177,6 +179,9 @@ where the stair STARTS:
 Arc angles are clockwise from the right (90 = down). The floor above needs a `voids` box over the
 stairwell and a `norail` box where the stair comes out. Outdoor stairs work the same way.
 
+Where a hole in the floor (stairs, a hall, a shaft) looks down on the wall tops of the floor below, those tops wear the upper floor's own picture (`tops`),
+as in the drawing. Doors and windows carry the drawing's marks on top of their walls (`signs`): a dark slot, with a tick or two across it for a door. Slots and
+ticks are read out of the drawing at each opening, so they are also a check that a window is a window.
 Treads and landings wear the picture of the stairs and take the colour of their sides from it (`"color"` sets another).
 A stair outside 1F's floor picture wears the street's. Flights that climb less than 0.7 m get no handrail; `"rail"` true or
 false decides otherwise, and `"plain": true` leaves the treads in the plain `color` (Labs' outdoor stair, whose picture is black). An `arc` gets stone sides, a wooden rail and posts, and shows its `color` on the treads too (a carpet). `color` is `[r,g,b]` here, not `"#rrggbb"`.
