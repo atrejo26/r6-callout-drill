@@ -31,7 +31,7 @@ TOPS = dict(half=.75, desk=.76, table=.76, round=.75, counter=1.04, bench=.46, s
             palm=4, car=1.1, estate=1.5, pickup=1.4, van=1.8, swat=1.8, truck=2.6, bike=.8, parasol=2.3, rubble=.2, helicopter=1.6, trailer=.9, bicycle=.9, drum=1, dome=.8, ramp=.5, lowwall=1, pergola=2.5, trestle=1, cone=.7)
 OVER = dict(beam=.3, canopy=.12)                     # their height is the underside
 ROUND = {'bin', 'chandelier', 'folded', 'globe', 'globes', 'pendant', 'round', 'barrel', 'pot', 'drum', 'dome', 'parasol', 'tree', 'bare', 'pine', 'palm', 'stool'}
-OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'antenna', 'mast', 'rubble', 'rock', 'bush', 'potted', 'heap', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle', 'trestle', 'cone'}
+OWN_SIZE = ROUND | {'chair', 'armchair', 'monitor', 'toilet', 'car', 'estate', 'pickup', 'van', 'swat', 'truck', 'bike', 'pooltable', 'dish', 'antenna', 'mast', 'rubble', 'rock', 'bush', 'potted', 'heap', 'boat', 'forklift', 'leaves', 'helicopter', 'trailer', 'bicycle', 'trestle', 'cone', 'boulder', 'gull'}
 OFF = {'chandelier', 'folded', 'globe', 'globes', 'leaves', 'palm', 'parasol', 'pendant'}                       # painted across the floor below them: only filled in, never laid under them
 HANGS = {'screen', 'ladder'}                         # on a wall, or up it
 

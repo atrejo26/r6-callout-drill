@@ -16,7 +16,7 @@ from shapely.ops import unary_union
 from shapely.prepared import prep
 
 SLAB, DOOR_TOP = 0.35, 2.4            # as in viewer.html
-GROWS = ('pine', 'tree', 'bare', 'palm', 'bush', 'rock')
+GROWS = ('pine', 'tree', 'bare', 'palm', 'bush', 'rock', 'boulder', 'gull')
 
 
 def spread(P, rest, rect, gx, gy):
@@ -80,7 +80,7 @@ def sample(z, rect, gx, gy):
 
 
 class Hills:
-    decks = level = eye = None
+    decks = level = eye = wide = None
 
     def __init__(self, points, rest, rect, step=1.0, lands=None, far=None, rock=1.0):
         P = np.asarray(points, float)
@@ -95,6 +95,7 @@ class Hills:
             gx, gy = grid(far, nx, ny)
             within = lambda e: (gx > rect[0] + e) & (gx < rect[0] + rect[2] - e) & (gy > rect[1] + e) & (gy < rect[1] + rect[3] - e)
             fz = sample(z, far, gx, gy) - 0.6 * within(0.1)       # tucked under the near ground where they meet
+            self.wide = far, nx, ny, sample(z, far, gx, gy)
             q = within(0)
             full = ~(q[:-1, :-1] & q[1:, :-1] & q[:-1, 1:] & q[1:, 1:])
             self.far = dict(nx=nx, ny=ny, z=[int(v) for v in np.round(fz * 100).ravel()], full=''.join('01'[int(v)] for v in full.ravel()), cut=[])
@@ -113,10 +114,13 @@ class Hills:
     def at(self, x, y, bare=False):
         if not bare and self.level is not None and self.level.contains(Point(x, y)):
             return 0.0
-        u = np.clip((x - self.rect[0]) / self.dx, 0, self.nx - 1e-6)
-        v = np.clip((y - self.rect[1]) / self.dy, 0, self.ny - 1e-6)
+        rect, nx, ny, z = self.rect, self.nx, self.ny, self.z
+        if self.wide and not (rect[0] <= x <= rect[0] + rect[2] and rect[1] <= y <= rect[1] + rect[3]):
+            rect, nx, ny, z = self.wide                      # off the fine grid: the coarse one
+        u = np.clip((x - rect[0]) / rect[2] * nx, 0, nx - 1e-6)
+        v = np.clip((y - rect[1]) / rect[3] * ny, 0, ny - 1e-6)
         i, j = int(u), int(v)
-        u, v, z = u - i, v - j, self.z
+        u, v = u - i, v - j
         return float((z[j, i] * (1 - u) + z[j, i + 1] * u) * (1 - v) + (z[j + 1, i] * (1 - u) + z[j + 1, i + 1] * u) * v)
 
     def cells(self, footprint, floor=None):
@@ -266,6 +270,8 @@ def settle(street, hills):
         return Polygon([c + u + v, c - u + v, c - u - v, c + u - v]).buffer(0.02)
     for i in items:                                          # on low land seen from above: where it stands, not where it is drawn
         if i[0] in GROWS and hills.eye:
+            if i[0] == 'boulder':                            # wears the picture of the spot where it is painted
+                i += [None, 0, 0, 0][len(i) - 7:] + [i[1:3]]
             i[1:3] = [round(v, 3) for v in hills.stand(*i[1:3])]
     feet = [foot(i) for i in items]
     group = list(range(len(items)))

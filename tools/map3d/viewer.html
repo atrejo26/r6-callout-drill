@@ -549,7 +549,8 @@ const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 class Kit {
   constructor(z, wild) { this.z = z; this.wild = wild; this.solid = []; this.photo = []; this.aloft = []; this.smoke = []; this.under = []; this.soft = []; this.crown = []; this.far = []; this.leafy = []; this.spray = []; this.farSpray = []; this.leafySpray = []; this.softSpray = []; this.glass = []; this.fronts = [[], [], [], []]; }
   // it: [type, x, y, width, depth, degrees, colour, height, 1 = plain colour instead of the photo on top, lift off the floor,
-  //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height]
+  //      height of the ground there (hills.py), a tree's part of the sheet of crowns: left, bottom, width, height,
+  //      or for a boulder the place where it is painted]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.size = [it[3], it[4]]; return this; }
   place(g) { return g.rotateY(this.rot).translate(this.x, this.z + this.up, -this.y); }
   raw(g, col, list = this.solid) {
@@ -584,12 +585,13 @@ class Kit {
     if (list === this.photo && aloft && (this.lift > 2.2 && cleaned(this.x, this.y) || near && !(this.x > near[0] && this.x < near[0] + near[2] && this.y > near[1] && this.y < near[1] + near[3]))) list = this.aloft;   // further out: the coarse picture
     g = this.place(g);
     const p = g.attributes.position, uv = g.attributes.uv;
-    if ((list === this.crown || list === this.spray) && this.pic) {
+    if ((list === this.crown || list === this.spray) && this.pic?.length === 4) {
       const [l, b, w, h] = this.pic, on = v => 0.5 + THREE.MathUtils.clamp(v * near, -0.49, 0.49);
       for (let i = 0; i < p.count; i++) uv.setXY(i, l + w * on((p.getX(i) - this.x) / this.size[0]), b + h * on((-p.getZ(i) - this.y) / this.size[1]));
       (list === this.spray ? this.leafySpray : this.leafy).push(g); return;
     }
-    for (let i = 0; i < p.count; i++) uv.setXY(i, this.x + (p.getX(i) - this.x) * near, this.y + (-p.getZ(i) - this.y) * near);
+    const [X, Y] = this.pic?.length === 2 ? this.pic : [this.x, this.y];
+    for (let i = 0; i < p.count; i++) uv.setXY(i, X + (p.getX(i) - this.x) * near, Y + (-p.getZ(i) - this.y) * near);
     list.push(g);
   }
   // a block w x d from y0 up to y0 + h, seen by the camera the street was drawn from (its x, y and height): the roof and the
@@ -874,9 +876,11 @@ const BUILD = {
     }
     for (const e of [-1, 1]) k.box(c, e * (w / 2 - 0.08), 0.15, 0, 0.04, 0.06, d * 0.85);
   },
-  cone(k, c, w, d, h = 0.7) {   // traffic cone on its square foot
-    const r = y => w * 0.38 + (0.03 - w * 0.38) * y / h;
-    k.box(c, 0, 0, 0, w, 0.035, d); k.cyl(c, 0, 0.035, 0, r(0), r(h), h - 0.035); k.cyl(PALE, 0, h * 0.48, 0, r(h * 0.48) + 0.006, r(h * 0.72) + 0.006, h * 0.24);
+  cone(k, c, w, d, h = 0.7) {   // traffic cone on its square foot; with d well over w it lies on its side, foot at the back
+    const lies = d > w * 1.4, l = lies ? d : h, s = lies ? w : Math.min(w, d), r = y => s * 0.38 + (0.03 - s * 0.38) * y / l;
+    const put = (g, y, col) => { g.translate(0, y, 0); if (lies) g.rotateX(Math.PI / 2 + Math.asin(s * 0.45 / l)).translate(0, s / 2, -l / 2); k.raw(g, col); };
+    const band = (y0, y1, out, col) => put(new THREE.CylinderGeometry(r(y1) + out, r(y0) + out, y1 - y0, 14), (y0 + y1) / 2, col);
+    put(new THREE.BoxGeometry(s, 0.035, s), 0.018, c); band(0.035, l, 0, c); band(l * 0.48, l * 0.7, 0.006, PALE);
   },
   // overhead and rounded shapes. Height is the underside for beam and canopy, the total for dome and drum
   beam(k, c, w, d, h = 2.6) { k.box(c, 0, h, 0, w, 0.3, d, true); },
@@ -895,6 +899,27 @@ const BUILD = {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.length / 3 * 2), 2)); g.computeVertexNormals();
     if (k.plain) k.raw(g, c, k.soft); else k.skin(g, k.crown);
+  },
+  boulder(k, c, w, d, h = Math.min(w, d) * 0.45) {   // rounded stone half sunk in the ground, under its own picture
+    const n = 12, R = [0, 0.32, 0.58, 0.78, 0.92, 1], V = [], I = [], wob = [rnd() * 7, rnd() * 7, rnd() * 0.3 - 0.15, rnd() * 0.3 - 0.15];
+    for (const [j, r] of R.entries()) for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2, e = r * (1 + 0.07 * Math.sin(a * 3 + wob[0]) + 0.05 * Math.sin(a * 5 + wob[1])), x = Math.cos(a) * e, z = Math.sin(a) * e;
+      V.push(x * w * 0.5, j === R.length - 1 ? -0.1 - 0.2 * Math.min(w, d) : h * Math.pow(1 - Math.pow(r, 2.3), 0.62) * (1 + wob[2] * x + wob[3] * z), z * d * 0.5);
+      if (j) { const q = (i + 1) % n, m = (j - 1) * n; I.push(m + i, m + q, j * n + i, m + q, j * n + q, j * n + i); }
+    }
+    let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(V.length / 3 * 2), 2));
+    g.setIndex(I.slice()); g.computeVertexNormals(); g = g.toNonIndexed();
+    if (k.plain) k.raw(g, c, k.soft); else k.skin(g, beyond(k) ? k.far : k.crown);
+  },
+  gull(k, c, w) {   // sea bird gliding with bent wings, w from tip to tip, its head to the back
+    const s = w / 2, p = [], tri = (...q) => p.push(...q.flat(), ...[q[0], q[2], q[1]].flat());
+    for (const m of [-1, 1]) {
+      const a = [0, 0.03, -s * 0.2], b = [0, 0.03, s * 0.16], e = [m * s * 0.45, s * 0.2, -s * 0.3], f = [m * s * 0.48, s * 0.2, 0], t = [m * s, s * 0.08, s * 0.12];
+      tri(a, b, e); tri(e, b, f); tri(e, f, t);
+    }
+    tri([0, 0.02, s * 0.2], [-s * 0.13, 0.02, s * 0.55], [s * 0.13, 0.02, s * 0.55]);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); k.raw(g, c);
+    k.raw(new THREE.SphereGeometry(1, 8, 6).scale(s * 0.1, s * 0.09, s * 0.42), c);
   },
   pipe(k, c, w, d) {   // lying along its depth, w across
     const r = w / 2; k.raw(new THREE.CylinderGeometry(r, r, d, 20).rotateX(Math.PI / 2).translate(0, r, 0), c);
@@ -1884,7 +1909,7 @@ if (M.ground) {
   // leave the building's footprint open, so stairwells and hatches see the basement
   const holes = (f => f?.outer || (f?.slab || []).map(p => p[0]))(M.floors.find(f => f.n === 1));
   const hl = M.ground.hills;
-  const seen = hl?.far && M.ground.camera, g = hl ? hillside(hl, r, seen) : new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes, ...M.ground.open || []]]));
+  const seen = hl?.far && M.ground.camera, g = hl ? hillside(hl, r, seen, hl.far && 1.2) : new THREE.ShapeGeometry(shapes([[[[r[0], r[1]], [r[0] + r[2], r[1]], [r[0] + r[2], r[1] + r[3]], [r[0], r[1] + r[3]]], ...holes, ...M.ground.open || []]]));
   ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex(M.ground.texture, r), roughness: 1 }));
   land(ground.material);
   if (!hl) ground.rotation.x = -Math.PI / 2;
@@ -1950,7 +1975,7 @@ if (M.ground) {
 }
 
 // ground with heights (hills.py): a grid of them in centimetres, less the cells the building stands on
-function hillside({ nx, ny, z, full, cut }, r, eye) {
+function hillside({ nx, ny, z, full, cut }, r, eye, apron) {
   const dx = r[2] / nx, dy = r[3] / ny, pos = [], nor = [], uv = [], idx = [];
   // land far below 1F lies in the picture where the camera saw it; what a deck hides from the camera takes the nearest that it doesn't
   const decks = [...M.ground.hills.over || [], ...(f => f?.outer ? f.outer.map(r => [r]) : (f?.slab || []).map(p => [p[0]]))(M.floors.find(f => f.n === 1))], hidden = (x, y) => decks.some(([o, ...inner]) => encloses(o, x, y) && !inner.some(r => encloses(r, x, y)));
@@ -1986,6 +2011,15 @@ function hillside({ nx, ny, z, full, cut }, r, eye) {
       return vert(q.x, q.y, (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v, sx, sy);
     });
     for (const t of THREE.ShapeUtils.triangulateShape(shape, holes)) idx.push(...t.map(k => at[k]));
+  }
+  if (apron) {       // hangs down all round its edge, where the coarser ground beyond may lie a little lower
+    const ring = [], drop = new Map(), low = k => {
+      if (!drop.has(k)) { pos.push(pos[3 * k], pos[3 * k + 1] - apron, pos[3 * k + 2]); nor.push(...nor.slice(3 * k, 3 * k + 3)); uv.push(uv[2 * k], uv[2 * k + 1]); drop.set(k, pos.length / 3 - 1); }
+      return drop.get(k);
+    };
+    for (let i = 0; i < nx; i++) ring.push([i, i + 1], [ny * (nx + 1) + i + 1, ny * (nx + 1) + i]);
+    for (let j = 0; j < ny; j++) ring.push([(j + 1) * (nx + 1), j * (nx + 1)], [j * (nx + 1) + nx, (j + 1) * (nx + 1) + nx]);
+    for (const [a, b] of ring) idx.push(a, low(a), b, b, low(a), low(b));
   }
   const g = new THREE.BufferGeometry();
   for (const [k, a, n] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
