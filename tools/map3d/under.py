@@ -6,7 +6,7 @@ import numpy as np
 
 import lean as tilt
 
-LEGS = {'half', 'potted', 'bin', 'urn', 'table', 'desk', 'round', 'bench', 'chair', 'tub', 'stool', 'pooltable', 'piano'}
+LEGS = {'sofa', 'armchair', 'bed', 'half', 'potted', 'bin', 'urn', 'table', 'desk', 'round', 'bench', 'chair', 'tub', 'stool', 'pooltable', 'piano'}      # or on low feet, with the floor seen below
 RIM = 4                # layer pixels a patch reaches past the thing
 WIDE = 1024
 
