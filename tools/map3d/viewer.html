@@ -93,7 +93,8 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     <button id="bProps" class="on" title="Furniture and vehicles (P)">Furniture</button>
     <button id="bGround" class="on" title="Street around the building (G)">Street</button>
     <button id="bSoft" title="Breakable floors (B)">Soft floors</button>
-    <button id="bHatch" title="Open the floor hatches (H)">Open hatches</button>
+    <button id="bYellow" class="on" title="Breakable walls in yellow; off: as they look in the game (U)">Soft walls</button>
+    <button id="bHatch" title="Open the floor hatches (H)">Hatches</button>
     <button id="bShadows" class="on" title="Shadows">Shadows</button>
   </div>
   <div class="row">
@@ -2022,7 +2023,7 @@ function buildFloors() {
 for (const f of M.floors) {
   const isRoof = f.name === 'Roof';
   const group = new THREE.Group(); group.name = f.name;
-  const walls = new THREE.Group();
+  const walls = new THREE.Group(), asBuilt = new THREE.Group();
   let props, lids, softfloor = null;
   // a floor, and the parts of it that lie lower: these have their own height, walls and picture
   const lay = (f, z, part) => {
@@ -2061,6 +2062,7 @@ for (const f of M.floors) {
     const m = new THREE.Mesh(g, SOFTFLOOR); m.renderOrder = 2;
     if (softfloor) softfloor.add(m); else group.add(softfloor = m);
   }
+  const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE, f.skin ? skinMat(f.skin) : BURIED, BURIED];
   let lines = [];
   const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) { const l = outline(m); walls.add(l); lines.push(l); } };
   if (part) {                                 // below the thresholds of doors that lead up, and below the higher floor's edge
@@ -2069,10 +2071,8 @@ for (const f of M.floors) {
   }
   if (!isRoof) {
     add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE, SLAB_UNDER, SLAB_IN])), false);
-    const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
     if (f.out || f.glow) {
       const on = k => f.out?.[k] || [], seen = joints(f);
-      sided.push(f.skin ? skinMat(f.skin) : BURIED, BURIED);
       add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
       add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided, f.skin, 'doors', f.glow?.doors, seen));
       add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
@@ -2088,6 +2088,8 @@ for (const f of M.floors) {
     add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
     seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
     add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
+    const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
+    if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
     for (const glass of [panes(f.windows, z), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
     for (const fr of [frames(f.doors, z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT)]) if (fr) walls.add(fr);
     // floor hatches: a steel frame round a lid that can be opened
@@ -2114,8 +2116,9 @@ for (const f of M.floors) {
     lay(p, z + p.dz, p);
     [FH, WALL] = was;
   }
-  const caps = walls.children.filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
-  group.add(join(walls));
+  const caps = [...walls.children, ...asBuilt.children].filter(m => Array.isArray(m.material) && m.material[0] === WALL_TOP);
+  group.add(join(walls), asBuilt);
+  const yellow = walls.children.filter(m => m.material === SOFT_TOP || m.material === SOFT_SIDE);
   const labels = [], spots = [];
   const low = (x, y) => (f.parts || []).reduce((t, p) => p.slab.some(r => encloses(r[0], x, y)) ? Math.min(t, p.dz) : t, 0);
   for (const l of [f, ...f.parts || []].flatMap(p => p.labels || [])) {
@@ -2129,7 +2132,7 @@ for (const f of M.floors) {
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
   for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
   scene.add(group);
-  floors.push({ marks, caps, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
+  floors.push({ marks, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
 // street / surroundings, at ground level
 if (M.ground) {
@@ -2374,7 +2377,7 @@ function buildSpawns() {
 }
 
 // ---------- floor selection ----------
-const state = { floor: 'all', sites: true, labels: true, spots: false, ground: true, soft: false, props: true, hatch: false };
+const state = { floor: 'all', sites: true, labels: true, spots: false, ground: true, soft: false, yellow: true, props: true, hatch: false };
 const fbox = document.getElementById('floors');
 function floorButtons() {
   choices = [{ id: 'all', name: 'Whole map' }, ...floors.filter(f => !f.isRoof).map(f => ({ id: f.n, name: f.name }))];
@@ -2398,6 +2401,8 @@ function setFloor(id) {
     for (const o of f.spots) o.visible = lit && state.spots;
     for (const o of f.marks) o.visible = lit && state.sites;
     f.props.visible = state.props;
+    for (const m of f.yellow) m.visible = state.yellow;
+    f.asBuilt.visible = !state.yellow;
     if (f.lids) f.lids.visible = !state.hatch;
     if (f.softfloor) f.softfloor.visible = state.soft && (id === 'all' ? false : f.n === top);
   }
@@ -2421,7 +2426,7 @@ const toggle = (btn, key, fn) => {
   b.onclick = () => { state[key] = !state[key]; b.classList.toggle('on', state[key]); fn ? fn() : setFloor(state.floor); };
   return b;
 };
-toggle('bLabels', 'labels'); toggle('bSites', 'sites'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
+toggle('bLabels', 'labels'); toggle('bSites', 'sites'); toggle('bSpots', 'spots'); toggle('bGround', 'ground'); toggle('bSoft', 'soft'); toggle('bYellow', 'yellow'); toggle('bProps', 'props'); toggle('bHatch', 'hatch');
 state.shadows = true;
 toggle('bShadows', 'shadows', () => { sun.castShadow = state.shadows; relight(); });
 
@@ -2587,6 +2592,7 @@ addEventListener('keydown', e => {
   else if (k === 'p') document.getElementById('bProps').click();
   else if (k === 'h') document.getElementById('bHatch').click();
   else if (k === 'b') document.getElementById('bSoft').click();
+  else if (k === 'u') document.getElementById('bYellow').click();
   else if (/^[1-9]$/.test(k) && choices[+k - 1]) setFloor(choices[+k - 1].id);
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
 });
