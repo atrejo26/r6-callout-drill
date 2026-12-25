@@ -1332,6 +1332,8 @@ def hold(fl):
 
 
 HAUL = dict(truck=(.08, .2), lorry=(.06, .18), ambulance=(.05, .15), stepvan=(.02, .05), snub=(.05, .17))      # where a truck shows the colour of its cab, along its length
+METAL = dict(car=((.05, .21), (.45, .74), (.92, .97)), estate=((.05, .24), (.45, .85), (.9, .95)), pickup=((.05, .17), (.32, .45), (.55, .95)),
+             van=((.02, .1), (.27, .92), (.94, .97)), swat=((.04, .2), (.37, .92), (.94, .97)))      # bonnet, roof and boot of a car: painted metal without glass
 
 
 def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: box, drawn=None, wide=None, cuts={}):
@@ -1340,11 +1342,13 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
     a colour of its own. on_pic takes layer pixels to the photo's; drawn: the boxes the
     items are drawn in, where that is not where they stand. cuts: by the item's number, a picture of
     its own and how to find a place on it."""
-    def tint(box, cut=None):
+    def seen(box, cut=None):
         src, to = cut or (pic, on_pic)
         m = np.zeros(src.shape[:2], np.uint8)
         cv2.fillPoly(m, [np.round(to(np.asarray(box))).astype(np.int32)], 1)
-        px = src[m > 0].astype(float)
+        return src[m > 0].astype(float)
+    def tint(box, cut=None):
+        px = box if isinstance(box, np.ndarray) and box.shape[-1] == 3 else seen(box, cut)
         if not len(px) and wide:                               # further out: from the coarse picture
             m = np.zeros(wide[0].shape[:2], np.uint8)
             cv2.fillPoly(m, [np.round(wide[1](np.asarray(box))).astype(np.int32)], 1)
@@ -1365,10 +1369,27 @@ def furniture(pic, extra, H, fit=lambda x, y: (x, y), k=1.0, on_pic=lambda box: 
         X, Y, W, L = drawn[i][:4] if drawn else (x, y, w, l)
         core = cv2.boxPoints(((float(X), float(Y)), (W * .8, L * .8), float(r)))
         own = len(h) > 1 and h[1]      # height, colour, lift off the floor
-        items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own) if own else tint(core, cuts.get(i)), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
+        side = own and own.endswith('+') and own                # a colour for its sides only: it still wears its picture
+        if side:
+            own = h[1] = None
+        items.append([t, *pt(x, y), round(w * px, 3), round(l * px, 3), r, hexed(own or side) if own or side else tint(core, cuts.get(i)), *h[:1], *([int(bool(own)), *h[2:]] if len(h) > 1 else [])])
+        a = np.radians(float(r))
+        across = lambda p, q, v: np.array([[X + u * W * v * np.cos(a) - (z - .5) * L * np.sin(a), Y + u * W * v * np.sin(a) + (z - .5) * L * np.cos(a)] for u, z in ((-1, p), (1, p), (1, q), (-1, q))])
+        if t in METAL and not own and not side:                 # a car in the colour of its metal
+            q = [v for v in (seen(across(*b, .3), cuts.get(i)) for b in METAL[t]) if len(v)]
+            if len(q) == 3:
+                mid = np.array([np.median(v, 0) for v in q])
+                hue = np.hstack([mid * .3, mid / np.maximum(mid.max(1, keepdims=True), 1) * 100])      # its hue counts for more than its brightness
+                off = np.abs(hue[:, None] - hue[None]).sum(2)
+                if len(h) and h[0] in (1, 2) and t == 'car':     # a police car: the lit half of its roof, as its doors
+                    q[1], best = q[1][q[1].sum(1) >= np.median(q[1].sum(1))], 1
+                elif t in ('van', 'swat'):                      # the one most like the others, or its roof where that is the brightest
+                    best = 1 if mid[1].sum() > 1.25 * mid[off.sum(1).argmin()].sum() else int(off.sum(1).argmin())
+                else:                                           # its bonnet instead of its roof only where the boot is clearly like that
+                    best = int(off[1, 2] - 40 <= off[0, 2])
+                items[-1][6] = tint(q[best])
         if t in HAUL and not own:                               # the cab in its own colour, and the box
-            a = np.radians(float(r))
-            strip = lambda p, q, v: tint(np.array([[X + u * W * v * np.cos(a) - (z - .5) * L * np.sin(a), Y + u * W * v * np.sin(a) + (z - .5) * L * np.cos(a)] for u, z in ((-1, p), (1, p), (1, q), (-1, q))]), cuts.get(i))
+            strip = lambda p, q, v: tint(across(p, q, v), cuts.get(i))
             it = items[-1]
             it += [None, 0, 0][len(it) - 7:]
             it[9] = it[9] or 0

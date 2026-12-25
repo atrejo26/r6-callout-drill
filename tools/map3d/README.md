@@ -246,6 +246,9 @@ down. The shining parts of lamps have a vertex colour above 1 (`lit` in `viewer.
 A device that draws fewer than 25 pictures a second gets a coarser picture while the view moves (down to 0.75 pixels per point, in steps) and the
 sharp one again once it stands still: `sharpness()` and the end of `tick()`. Each map starts sharp.
 
+A car without a colour of its own is painted like its bonnet or roof in the art (`METAL` in `build_model.py`), a police car like the lit half of its roof. A colour
+ending in `+` ("#86692a+") paints only the sides: the top still wears its own picture.
+
 ## Ground that is not flat
 
 - `street.hills` (hills.py): `points` [x, y, height above 1F in metres] wherever the art tells the height, `rest` for the

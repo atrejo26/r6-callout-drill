@@ -812,18 +812,40 @@ function seat(k, c, w, d) {
     k.pad(lite, x, 0.44, -d / 2 + back + 0.06, cw - 0.03, 0.34, 0.15, 0.06);
   }
 }
+// a wheel standing on the ground, its outer face `out` from the middle on side m: the tyre, a rim set back into it with its openings, the hub
+function wheel(k, m, out, R, z, s = 1, n = 5) {
+  k.raw(new THREE.LatheGeometry([[0.6, -0.15], [0.62, -0.025], [0.9, 0], [1, -0.045], [1, -0.195]].map(([r, y]) => new THREE.Vector2(r * R, y * s)), 20).rotateZ(-m * Math.PI / 2).translate(m * out, R, z), TYRE);
+  k.raw(new THREE.CylinderGeometry(R * 0.62, R * 0.62, 0.02, 16).rotateZ(Math.PI / 2).translate(m * (out - 0.065 * s), R, z), METAL_GREY);
+  for (let i = 0; i < n; i++) k.raw(new THREE.BoxGeometry(0.03 * s, R * (n > 5 ? 0.14 : 0.3), R * (n > 5 ? 0.12 : 0.17)).translate(0, R * 0.42, 0).rotateX(i / n * Math.PI * 2).translate(m * (out - 0.052 * s), R, z), DARK);
+  k.raw(new THREE.CylinderGeometry(R * 0.13, R * (n > 5 ? 0.2 : 0.13), 0.04 * s, 10).rotateZ(-m * Math.PI / 2).translate(m * (out - 0.05 * s), R, z), METAL_GREY);
+}
 function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: long roof down to the tail; pickup: short cab, covered bed; swat: a van with a bonnet; police: light bar, red on the left (1) or right (2)
   const s = l / (van ? 4.6 : 4.3), H = (van ? 2.0 : estate ? 1.6 : 1.42) * s, belt = (van ? 1.05 : 0.82) * s, clear = 0.22 * s;
   // along the length, 0 = nose: foot and top of the windscreen, end of the roof, foot of the rear window. The glass wears its own picture
   const [a, b, e, f] = swat ? [0.24, 0.33, 0.98, 0.99] : van ? [0.12, 0.23, 0.98, 0.99] : pickup ? [0.2, 0.3, 0.46, 0.49] : estate ? [0.27, 0.42, 0.88, 0.97] : [0.25, 0.42, 0.77, 0.91];
   const z = t => (t - 0.5) * l, W0 = w * 0.47, W1 = w * 0.4, roof = van ? H : H + 0.03;
-  // body: bonnet and tail a little lower than the belt, corners drawn in
-  const hull = new THREE.Shape(), rw = w / 2, rc = Math.min(0.16 * s, rw * 0.4);
-  hull.moveTo(-rw + rc * 1.5, -l / 2); hull.lineTo(rw - rc * 1.5, -l / 2); hull.quadraticCurveTo(rw, -l / 2, rw, -l / 2 + rc * 2); hull.lineTo(rw, l / 2 - rc); hull.quadraticCurveTo(rw, l / 2, rw - rc, l / 2); hull.lineTo(-rw + rc, l / 2); hull.quadraticCurveTo(-rw, l / 2, -rw, l / 2 - rc); hull.lineTo(-rw, -l / 2 + rc * 2); hull.quadraticCurveTo(-rw, -l / 2, -rw + rc * 1.5, -l / 2);
+  // body: its outline from above, lofted in rings from the sills to the shoulders, with open wheel arches; bonnet and tail lie a little lower than the belt
+  const rw = w / 2, rc = Math.min(0.16 * s, rw * 0.4), R = 0.31 * s, AX = 0.31 * l;       // AX: axles from the middle
   const dip = (x, y, zz) => { const t = zz / l + 0.5; return y > belt - 0.01 ? y - (t < a ? (a - t) * 0.5 : t > f && !pickup ? (t - f) * 0.5 : 0) * s : y; };
-  const g = new THREE.ExtrudeGeometry(hull, { depth: belt - clear, bevelEnabled: false, curveSegments: 3 }).rotateX(Math.PI / 2).translate(0, belt, 0), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, dip(p.getX(i), p.getY(i), p.getZ(i)));
-  g.clearGroups(); g.computeVertexNormals(); k.raw(g, c);
+  const side = [], end = l / 2 - rc * 2, side2 = l / 2 - rc * 1.6;
+  for (const t of [-AX, 0, AX]) if (!t) side.push([0, 0]); else for (let i = -5; i <= 5; i++) { const u = i * 0.364, zz = t + Math.sin(u) * R * 1.17; if (zz > -end + 0.02 && zz < side2 - 0.02) side.push([zz, Math.min(belt - 0.12 * s, R + Math.cos(u) * R * 1.17)]); }
+  const loop = [];                                    // x, z, height of the lower edge, and which way is out
+  const bend = (cx0, cz0, a0, rx, rz) => { for (let i = 0; i <= 4; i++) { const u = a0 + i * Math.PI / 8; loop.push([cx0 + Math.cos(u) * rx, cz0 + Math.sin(u) * rz, 0, Math.cos(u), Math.sin(u)]); } };
+  for (const [zz, y] of side) loop.push([rw, zz, y, 1, 0]);
+  bend(rw - rc * 1.4, side2, 0, rc * 1.4, rc * 1.6); loop.push([w * 0.2, l / 2, 0, 0, 1], [-w * 0.2, l / 2, 0, 0, 1]); bend(-rw + rc * 1.4, side2, Math.PI / 2, rc * 1.4, rc * 1.6);
+  for (const [zz, y] of side.slice().reverse()) loop.push([-rw, zz, y, -1, 0]);
+  bend(-rw + rc * 1.8, -end, Math.PI, rc * 1.8, rc * 2); loop.push([-w * 0.2, -l / 2, 0, 0, -1], [w * 0.2, -l / 2, 0, 0, -1]); bend(rw - rc * 1.8, -end, -Math.PI / 2, rc * 1.8, rc * 2);
+  const N = loop.length, RING = [[0, 0.045], [0.2, 0.012], [0.55, 0], [0.8, 0.01], [0.94, 0.04], [1, 0.085]], pos = [], ix = [];
+  for (const [v, inset] of RING) for (const [x, zz, y, ox, oz] of loop) { const y0 = Math.max(clear, y), x1 = x - ox * inset * s, z1 = zz - oz * inset * s; pos.push(x1, y0 + (dip(0, belt, z1) - y0) * v, z1); }
+  for (let r = 0; r < RING.length - 1; r++) for (let i = 0; i < N; i++) { const j = (i + 1) % N, p = r * N + i, q = r * N + j; ix.push(p, p + N, q, q, p + N, q + N); }
+  const at = N * (RING.length - 1), ring = loop.map((_, i) => new THREE.Vector2(pos[(at + i) * 3], pos[(at + i) * 3 + 2]));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(ix); g.computeVertexNormals(); k.raw(g, c);
+  const top = new THREE.BufferGeometry(); top.setAttribute('position', new THREE.Float32BufferAttribute(THREE.ShapeUtils.triangulateShape(ring, []).flatMap(([p, q, r]) => [p, r, q].flatMap(i => pos.slice((at + i) * 3, (at + i) * 3 + 3))), 3)); top.computeVertexNormals(); k.raw(top, c);
+  k.box(HOLE, 0, clear * 0.8, 0, w - 0.4 * s, belt - clear - 0.1 * s, (AX + R * 1.15) * 2);      // dark between the wheels
+  const wrap = (y0, y1, col, on) => {       // a strip laid round the body where on(x, z) says so: the lights
+    const v = []; for (let i = 0; i < N; i++) { const [p, q] = [loop[i], loop[(i + 1) % N]]; if (!on(p[0], p[1]) || !on(q[0], q[1])) continue; const [P, Q] = [p, q].map(([x, zz, , ox, oz]) => [x + ox * 0.004, zz + oz * 0.004]); v.push(P[0], y0, P[1], P[0], y1, P[1], Q[0], y0, Q[1], Q[0], y0, Q[1], P[0], y1, P[1], Q[0], y1, Q[1]); }
+    const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); m.computeVertexNormals(); k.raw(m, col);
+  };
   const quad = (q, col, list) => {
     const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(), 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); m.computeVertexNormals();
     if (!list) { k.raw(m, col); return; }
@@ -852,14 +874,11 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
       const g2 = [[m * (W0 + 0.012), belt, z(t - 0.012)], [m * (W0 + 0.012), belt, z(t + 0.012)], [m * (W1 + 0.012), roof, z(t + 0.012)], [m * (W1 + 0.012), roof, z(t - 0.012)]];
       quad(m < 0 ? g2 : g2.reverse(), c);
     }
-    k.box(c, m * (rw + 0.05), belt + 0.02, z(a + 0.05), 0.12, 0.11 * s, 0.16);      // mirrors
+    k.pad(c, m * (rw + 0.05), belt + 0.01, z(a + 0.05), 0.17, 0.12 * s, 0.1, 0.04); k.box(DARK, m * (rw + 0.055), belt + 0.01 + 0.02 * s, z(a + 0.05) + 0.045, 0.12, 0.08 * s, 0.012);      // mirrors
   }
   for (const m of [-1, 1]) {
-    for (const t of [-0.31, 0.31]) {
-      k.raw(new THREE.CylinderGeometry(0.31 * s, 0.31 * s, 0.2, 16).rotateZ(Math.PI / 2).translate(m * (w / 2 - 0.08), 0.31 * s, t * l), TYRE);
-      k.raw(new THREE.CylinderGeometry(0.17 * s, 0.17 * s, 0.02, 12).rotateZ(Math.PI / 2).translate(m * (w / 2 + 0.018), 0.31 * s, t * l), METAL_GREY);
-    }
-    const doors = van ? [b + 0.005, b + 0.165] : pickup ? [a + 0.03, e] : [a + 0.045, 0.55, 0.745], seam = c.clone().multiplyScalar(0.45);
+    for (const t of [-AX, AX]) wheel(k, m, rw - 0.01 * s, R, t, s);
+    const doors = van ? [Math.max(0.29, b + 0.005), Math.max(0.29, b + 0.005) + 0.16] : pickup ? [0.285, e] : [a + 0.045, 0.55, 0.715], seam = c.clone().multiplyScalar(0.45);
     for (const t of doors) k.box(seam, m * rw, clear + 0.1, z(t), 0.012, belt - clear - 0.14, 0.014);
     for (const t of doors.slice(1)) k.box(METAL_GREY, m * (rw + 0.008), belt - 0.14, z(t) - 0.13, 0.02, 0.03, 0.13);      // handles
   }
@@ -869,10 +888,12 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
   }
   const front = dip(0, belt, -l / 2), rear = dip(0, belt, l / 2);
   for (const m of [-1, 1]) {
-    k.box(PALE, m * w * 0.3, front - 0.24 * s, -l / 2 + 0.01, w * 0.2, 0.12 * s, 0.05);
-    k.box(new THREE.Color(0xa01b16), m * w * 0.36, rear - 0.24 * s, l / 2 - 0.01, w * 0.16, 0.12 * s, 0.05);
+    wrap(front - 0.225 * s, front - 0.105 * s, PALE, (x, zz) => x * m > w * 0.19 && zz < -l / 2 + rc * 0.7);
+    wrap(rear - 0.25 * s, rear - 0.12 * s, new THREE.Color(0xa01b16), (x, zz) => x * m > w * 0.19 && zz > l / 2 - rc * 0.8);
   }
-  k.box(DARK, 0, clear, -l / 2 + 0.02, w * 0.72, 0.16 * s, 0.05); k.box(DARK, 0, clear, l / 2 - 0.02, w * 0.72, 0.14 * s, 0.05);
+  k.box(DARK, 0, front - 0.215 * s, -l / 2 + 0.018, w * 0.36, 0.1 * s, 0.045);       // grille, bumpers and number plates
+  const lip = c.clone().multiplyScalar(0.8);
+  for (const m of [-1, 1]) { k.pad(lip, 0, clear + 0.02, m * (l / 2 - 0.02), w * 0.9, 0.19 * s, 0.11, 0.045); k.box(DARK, 0, clear + 0.05, m * (l / 2 + 0.033), w * 0.5, 0.05 * s, 0.01); k.box(PALE, 0, clear + 0.02 + 0.11 * s, m * (l / 2 + 0.036), 0.42 * s, 0.09 * s, 0.012); }
 }
 // Trucks and delivery vans, nose at the back. Along the length (0 = nose): foot and top of the windscreen, back of the cab, front of the box;
 // then the height of the bonnet and of the cab (0 = up into the box) and the cab's part of the width.
@@ -880,7 +901,7 @@ function vehicle(k, c, w, l, police, van, estate, pickup, swat) {   // estate: l
 const HAUL = { truck: [0.012, 0.04, 0.24, 0.3, 1.3, 2.3, 0.92], lorry: [0.012, 0.04, 0.23, 0.5, 1.35, 2.35, 0.92], ambulance: [0.165, 0.265, 0.41, 0.4, 1.08, 1.95, 0.86], stepvan: [0.07, 0.14, 0.2, 0.14, 1.15, 0, 0.94], snub: [0.2, 0.25, 0.3, 0.24, 1.15, 0, 0.92] };
 function haul(k, c, w, l, h, kind) {
   const [a, b, e, t0, belt, top0, cw] = HAUL[kind], top = top0 || h - 0.22, z = t => (t - 0.5) * l, cab = k.sides ? sRGB(k.sides[0]) : c, body = k.sides ? sRGB(k.sides[1]) : c, seam = cab.clone().multiplyScalar(0.45);
-  const W0 = w * cw / 2, W1 = W0 * 0.92, clear = 0.4, floor = top0 ? 0.8 : 0.5, R = 0.42, RED = new THREE.Color(0xa01b16);
+  const W0 = w * cw / 2, W1 = W0 * 0.92, clear = 0.4, low = !top0, floor = low ? 0.9 : 0.8, R = 0.42, axles = kind === 'lorry' ? [0.13, 0.7, 0.85] : top0 && a < 0.05 ? [0.13, 0.76] : [low ? 0.17 : 0.15, 0.78], RED = new THREE.Color(0xa01b16);
   const quad = (q, col, photo) => {      // photo: [from, to along the length, half the part of the width] of the picture that lies on it
     const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.Float32BufferAttribute([q[0], q[1], q[2], q[0], q[2], q[3]].flat(), 3)); m.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2)); m.computeVertexNormals();
     if (!photo || k.plain) { k.raw(m, col); return; }
@@ -905,22 +926,23 @@ function haul(k, c, w, l, h, kind) {
     const back = top0 ? e - 0.022 : t0 + 0.11, side = top0 ? 0.014 : w / 2 - W1 + 0.014, q = t => [on(s, 0.1, t, side), on(s, 0.84, t, side)];
     if (top0) quad([on(s, 0.08, a + 0.022), on(s, 0.08, back), on(s, 0.84, back), on(s, 0.84, b + 0.018)], DARK);
     else { const [q0, q1] = q(t0 + 0.012), [q2, q3] = q(back); for (const v of [q0, q1, q2, q3]) v[0] = s * (w / 2 + 0.014); quad([q0, q2, q3, q1], DARK); }
-    k.box(seam, s * (top0 ? W0 : w / 2), 0.55, z(back + 0.008), 0.02, belt - 0.6, 0.02); k.box(PALE, s * ((top0 ? W0 : w / 2) + 0.012), belt - 0.16, z(back - 0.02), 0.025, 0.03, 0.14);
+    if (!low) k.box(seam, s * W0, 0.55, z(back + 0.008), 0.02, belt - 0.6, 0.02); else k.box(seam, s * w / 2, floor + 0.03, z(back + 0.008), 0.02, belt - floor - 0.08, 0.02); k.box(PALE, s * ((top0 ? W0 : w / 2) + 0.012), belt - 0.16, z(back - 0.02), 0.025, 0.03, 0.14);
     k.box(DARK, s * (W0 + 0.14), belt + 0.28, z(a) + 0.02, 0.17, 0.36, 0.06); k.box(DARK, s * (W0 + 0.05), belt + 0.56, z(a) + 0.04, 0.16, 0.03, 0.03);     // mirrors
     k.box(PALE, s * W0 * 0.72, 0.72, n - 0.005, W0 * 0.34, 0.14, 0.05); k.box(RED, s * w * 0.42, 0.62, l / 2 - 0.01, w * 0.1, 0.16, 0.05);
-    for (const t of kind === 'lorry' ? [0.13, 0.7, 0.85] : top0 && a < 0.05 ? [0.13, 0.76] : [0.15, 0.78]) {
-      k.raw(new THREE.CylinderGeometry(R, R, 0.26, 18).rotateZ(Math.PI / 2).translate(s * (w / 2 - 0.12), R, z(t)), TYRE);
-      k.raw(new THREE.CylinderGeometry(R * 0.5, R * 0.5, 0.02, 12).rotateZ(Math.PI / 2).translate(s * (w / 2 + 0.015), R, z(t)), METAL_GREY);
-      if (t > e) k.raw(new THREE.CylinderGeometry(R + 0.09, R + 0.09, 0.02, 18, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).translate(s * (w / 2 - 0.004), R, z(t)), DARK);
-    }
+    for (const t of axles) wheel(k, s, w / 2 + (low ? 0.035 : 0.012), R, z(t), 1.3, 8);
   }
   k.box(seam, 0, 0.62, n - 0.006, W0 * 0.95, 0.34, 0.03); k.box(DARK, 0, 0.36, n - 0.03, W0 * 1.9, 0.22, 0.14); k.box(DARK, 0, 0.42, l / 2 + 0.03, w * 0.92, 0.14, 0.1);      // grille, bumpers
   // the box: picture on top, rails along its edges, doors at the tail
   const zb = z((t0 + 1) / 2), lb = l * (1 - t0), rail = body.clone().multiplyScalar(0.7);
   k.box(body.clone().multiplyScalar(1.04), 0, floor, zb, w, h - floor, lb);
+  if (low) {          // its sides come down between the wheels
+    const r = (R + 0.07) / l, cuts = [t0, ...axles.flatMap(t => [t - r, t + r]), 1];
+    k.box(HOLE, 0, 0.42, zb, w - 0.7, floor - 0.42, lb - 0.02);
+    for (let i = 0; i < cuts.length; i += 2) if (cuts[i + 1] - cuts[i] > 0.01) k.box(body.clone().multiplyScalar(1.04), 0, 0.46, z((cuts[i] + cuts[i + 1]) / 2), w, floor - 0.46, (cuts[i + 1] - cuts[i]) * l);
+  }
   quad([[-w / 2, h + 0.006, z(t0)], [-w / 2, h + 0.006, z(1)], [w / 2, h + 0.006, z(1)], [w / 2, h + 0.006, z(t0)]], body, { truck: [0.37, 0.96, 0.43], lorry: [0.58, 0.97, 0.44], ambulance: [0.41, 0.985, 0.455], stepvan: [0.25, 0.92, 0.4], snub: [0.35, 0.95, 0.43] }[kind]);
   for (const s of [-1, 1]) {
-    k.box(rail, s * w / 2, floor, zb, 0.03, 0.09, lb + 0.02); k.box(rail, s * w / 2, h - 0.08, zb, 0.03, 0.07, lb + 0.02);
+    if (!low) k.box(rail, s * w / 2, floor, zb, 0.03, 0.09, lb + 0.02); k.box(rail, s * w / 2, h - 0.08, zb, 0.03, 0.07, lb + 0.02);
     for (const t of [t0, 1]) k.box(rail, s * (w / 2 - 0.02), floor, z(t), 0.06, h - floor - 0.01, 0.03);
     if (top0 && a < 0.05) k.box(PALE, s * w * 0.12, floor + 0.05, l / 2 + 0.02, 0.03, h - floor - 0.15, 0.03);       // locking bars
     else k.box(DARK, s * w * 0.24, h - 1.05, l / 2 + 0.004, w * 0.34, 0.62, 0.02);
