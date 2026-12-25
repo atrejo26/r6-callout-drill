@@ -183,6 +183,7 @@ false decides otherwise, and `"plain": true` leaves the treads in the plain `col
 - Parts of a building that are closed off for good are plain white in the drawings. They become solid wall; the build gives
   their tops a hatched field (`closed` in `model.json`), so that nothing has to be entered for them.
 - Paper litter, rugs, floor stains and light patches are not furniture.
+- `trestle` is a police barricade: a lettered beam `w` long on two A-frames, `deg` the direction of the beam. `cone` is a traffic cone on its square foot.
 - `antenna` is a microwave dish with a cone on its other side: `w` its width, `d` the length of the cone, `deg` where the rounded
   side looks, the height its top. Tall things on a roof lean outwards in the drawing: Lair's two aerial masts look like a beam
   lying on the roof with a red dot at its end, which is the warning light on top of the mast.

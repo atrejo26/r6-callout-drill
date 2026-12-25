@@ -865,6 +865,19 @@ const BUILD = {
     const r = w / 2, P = [[0.001, 0], [0.09, 0], [0.32, 0.28], [0.65, 0.54], [0.88, 0.76], [0.98, 0.92], [1, 1], [0.9, 1.07], [0.7, 1.13], [0.4, 1.18], [0.001, 1.2]];
     k.raw(new THREE.LatheGeometry(P.map(([a, b]) => new THREE.Vector2(a * r, b * d)), 28).rotateX(-Math.PI / 2).translate(0, h - r, d / 2), c);
   },
+  trestle(k, c, w, d = 0.55, h = 1) {   // police barricade: a lettered beam w long on two A-frames
+    const l = Math.hypot(h, d / 2), a = Math.atan2(d / 2, h);
+    k.box(c, 0, h - 0.24, 0, w, 0.22, 0.045);
+    for (const s of [-1, 1]) {
+      for (let i = -2; i < 3; i++) k.box(PALE, i * w * 0.17, h - 0.17, s * 0.024, w * 0.1, 0.08, 0.004);
+      for (const e of [-1, 1]) k.raw(new THREE.BoxGeometry(0.06, l, 0.05).translate(0, -l / 2, 0).rotateX(s * a).translate(e * (w / 2 - 0.08), h, 0), c);
+    }
+    for (const e of [-1, 1]) k.box(c, e * (w / 2 - 0.08), 0.15, 0, 0.04, 0.06, d * 0.85);
+  },
+  cone(k, c, w, d, h = 0.7) {   // traffic cone on its square foot
+    const r = y => w * 0.38 + (0.03 - w * 0.38) * y / h;
+    k.box(c, 0, 0, 0, w, 0.035, d); k.cyl(c, 0, 0.035, 0, r(0), r(h), h - 0.035); k.cyl(PALE, 0, h * 0.48, 0, r(h * 0.48) + 0.006, r(h * 0.72) + 0.006, h * 0.24);
+  },
   // overhead and rounded shapes. Height is the underside for beam and canopy, the total for dome and drum
   beam(k, c, w, d, h = 2.6) { k.box(c, 0, h, 0, w, 0.3, d, true); },
   canopy(k, c, w, d, h = 2.6) {
