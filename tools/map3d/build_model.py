@@ -1358,6 +1358,9 @@ def meet(fl, reach=.16):
             far, v, u = min(((max(math.dist(p, v), math.dist(q, u)), v, u) for u, v in ends), default=(9, p, q))
             if far < reach and math.dist(u, v) > .05:
                 r[i], r[(i + 1) % 4] = list(v), list(u)
+                for j, o in ((i, r[(i + 3) % 4]), ((i + 1) % 4, r[(i + 2) % 4])):    # 6 mm into the wall: where two only touch, light shines through
+                    l = math.dist(r[j], o) or 1
+                    r[j] = [round(a + (a - b) / l * .006, 3) for a, b in zip(r[j], o)]
             else:                                          # no such end: on until it touches what stands there
                 o, l = r[(i + 3) % 4], math.dist(p, r[(i + 3) % 4]) or 1
                 rest = unary_union([Polygon(w[0], w[1:]).buffer(0) for key in ('walls', 'facade', 'soft', 'doors', 'windows', 'headers') for w in fl.get(key) or [] if w[0] is not r])

@@ -251,28 +251,41 @@ function prism(polys, z0, z1, mats, shade = false) {
 }
 // how far along a wall's face (its direction: dx, dy) a point lies; a hair off straight counts as straight
 const across = (dx, dy, x, y) => Math.abs(dy) < 0.1 ? x : Math.abs(dx) < 0.1 ? y : (x * dx + y * dy) * Math.sign(dx);
+// Where a wall ends at a door or a window only the jamb shows, and the piece over or under it has no end of its own there: such faces,
+// buried between two pieces, glimmer through as light lines: they only keep the sun out. Gives the heights over the floor at which a face is seen
+function joints(f) {
+  const cut = key => (f[key] || []).flatMap(p => p[0].map((a, i) => { const b = p[0][(i + 1) % p[0].length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; })).filter(e => e[2] < 1.2);
+  const doors = cut('doors'), windows = cut('windows'), walls = cut('walls');
+  return (which, a, b) => {
+    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, l = Math.hypot(a[0] - b[0], a[1] - b[1]), at = list => l < 1.2 && list.some(e => Math.abs(e[0] - x) < 0.03 && Math.abs(e[1] - y) < 0.03 && Math.abs(e[2] - l) < 0.04);
+    return which !== 'walls' ? at(walls) ? [0, 0] : [0, WALL] : at(windows) ? [SILL, WIN_TOP] : at(doors) ? [0, DOOR_TOP] : [0, WALL];
+  };
+}
 // Walls whose faces know which side they are on: polys and, for each ring, '1' where the face
 // from a point to the next is outdoors. mats: cap, indoor face, outdoor face. Textures run on
 // from piece to piece: across by position, up from the floor (indoors) or the street (outdoors).
 // skin: the walls' own pictures (skins.py), used where an indoor face has one: mats[3]
 // glow: light and colour from the painted floor, along the edges of plain indoor faces
-function faces(polys, sides, z0, z1, floor, mats, skin, which, glow) {
+function faces(polys, sides, z0, z1, floor, mats, skin, which, glow, seen) {
   if (!polys.length || z1 <= z0) return null;
-  const pos = [], nor = [], uv = [], col = [], groups = [[], [], [], []];
+  const pos = [], nor = [], uv = [], col = [], groups = [[], [], [], [], []];
   const quad = (a, b, out, strip, back, tint) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-6) return;
+    const open = seen(which, a, b).map(h => THREE.MathUtils.clamp(floor + h, z0, z1)), [lo, hi] = open[0] < open[1] ? open : [z0, z0];
+    for (const [y0, y1] of [[z0, lo], [hi, z1]]) if (y1 - y0 > 1e-6) for (const [p, y] of [[a, y0], [b, y0], [b, y1], [a, y0], [b, y1], [a, y1]]) groups[4].push([p[0], y, -p[1], dy / l, 0, dx / l, 0, 0, 1]);
+    if (hi - lo < 1e-6) return;
     const u = p => across(dx / l, dy / l, p[0], p[1]);
-    const base = out ? 0 : floor, lit = y => { const h = (y - floor) / Math.min(z1 - floor, 2.6); return 0.62 + 0.38 * Math.min(1, Math.pow(Math.max(h, 0), 0.7)); };
+    const base = out ? 0 : floor, lit = y => { const h = (y - floor) / Math.min(WALL, 2.6); return 0.62 + 0.38 * Math.min(1, Math.pow(Math.max(h, 0), 0.7)); };
     if (strip) {
       const [x, y, w] = strip, [W, H] = skin.size, at = back ? [x + w - 0.5, x + 0.5] : [x + 0.5, x + w - 0.5];
-      for (const [p, h] of [[a, z0], [b, z0], [b, z1], [a, z0], [b, z1], [a, z1]])
+      for (const [p, h] of [[a, lo], [b, lo], [b, hi], [a, lo], [b, hi], [a, hi]])
         groups[3].push([p[0], h, -p[1], dy / l, 0, dx / l, at[p === a ? 0 : 1] / W, 1 - (y + 0.5 + (1 - (h - floor) / WALL) * (skin.rows - 1)) / H, 1]);
       return;
     }
     const c = !out && tint ? tint.match(/../g).map(v => parseInt(v, 16) / 128) : [1, 1, 1], k = Math.max(1, c.length / 3 - 1);
     const shade = (i, y) => { const j = 3 * Math.min(back ? k - i : i, c.length / 3 - 1), v = lit(y); return [c[j] * v, c[j + 1] * v, c[j + 2] * v]; };
     const on = i => i === k ? b : [a[0] + dx * i / k, a[1] + dy * i / k];
-    for (let i = 0; i < k; i++) for (const [e, y] of [[i, z0], [i + 1, z0], [i + 1, z1], [i, z0], [i + 1, z1], [i, z1]]) {
+    for (let i = 0; i < k; i++) for (const [e, y] of [[i, lo], [i + 1, lo], [i + 1, hi], [i, lo], [i + 1, hi], [i, hi]]) {
       const p = on(e);
       groups[out ? 2 : 1].push([p[0], y, -p[1], dy / l, 0, dx / l, u(p), 1 - (y - base), shade(e, y)]);
     }
@@ -331,7 +344,7 @@ function seamless(lines, rings) {
   for (const list of flat.values()) if (list.length === 1) all[list[0][0]].push(...list[0][1]);
   for (const list of up.values()) {
     const at = [...new Set(list.flatMap(q => [q[0], q[1]]))].sort((a, b) => a - b);
-    for (let i = 1; i < at.length; i++) { const on = list.filter(q => q[0] < at[i] - 1e-3 && q[1] > at[i - 1] + 1e-3); if (on.length === 1 && at[i] - at[i - 1] > 0.01) { const [, , n, e] = on[0]; all[n].push(e[0], at[i - 1], e[2], e[0], at[i], e[2]); } }
+    for (let i = 1; i < at.length; i++) { const on = list.filter(q => q[0] < at[i] - 1e-3 && q[1] > at[i - 1] + 1e-3); if (new Set(on.map(q => q[2])).size === 1 && at[i] - at[i - 1] > 0.01) { const [, , n, e] = on[0]; all[n].push(e[0], at[i - 1], e[2], e[0], at[i], e[2]); } }
   }
   lines.forEach((l, n) => { l.geometry = new THREE.BufferGeometry(); l.geometry.setAttribute('position', new THREE.Float32BufferAttribute(all[n], 3)); });
 }
@@ -537,6 +550,7 @@ const CLOSED = mat(0xffffff, { map: (() => {          // hatched field on top of
   for (const x of [-64, 0, 64]) { g.beginPath(); g.moveTo(x - 8, 72); g.lineTo(x + 72, -8); g.stroke(); }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1.6, 1.6); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t; })() });
+const BURIED = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });      // casts its shadow, is not drawn
 const WALL_CAP = mat(0xb9b2a4);       // wall tops under another storey, which peek out at its edge
 // surfaces sit a hair behind the lines drawn along their edges, so the lines stay whole
 for (const m of [WALL_TOP, WALL_SIDE, WALL_CAP, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, LINTEL_SIDE, HEADER_TOP]) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -568,6 +582,8 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
   DECK_SIDE.map = FACADE_SIDE.map;
   WALL_CAP.color.set(facade_color || '#cfc5b3'); WALL_CAP.color.multiplyScalar(0.8);
   SLAB_SIDE.map = band_color ? null : FACADE_SIDE.map; SLAB_SIDE.color.set(facade_color || '#ffffff'); SLAB_SIDE.needsUpdate = true;     // floor edges: part of the wall, or a band round the building
+  SLAB_UNDER.color.set(band_color || facade_color || '#55524c'); if (facade_color && !band_color) SLAB_UNDER.color.multiplyScalar(0.6);
+  SLAB_IN.color.copy(WALL_SIDE.color).multiplyScalar(0.95);
   if (band_color) { SLAB_SIDE.color.set(band_color); FACADE_TOP.color.set(band_color); WALL_CAP.color.set(band_color); }
   if (cap_color) COPING.color.set(cap_color); else COPING.color.copy(FACADE_TOP.color);
   RAIL.color.set(rail_color || 0x8a8d92); RAIL.metalness = rail_color ? 0 : 0.4; BARS.color.set(rail_color || 0xffffff); wooden = !!rail_color;      // wooden balusters in place of glass
@@ -575,7 +591,7 @@ function finish({ facade = '', facade_color, wall_color, band_color, rail_color,
 const GLASS = new THREE.MeshStandardMaterial({ map: PANE, roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, side: THREE.DoubleSide });
 const GLASS_TOP = new THREE.MeshStandardMaterial({ color: 0x9cc8f0, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.45, depthWrite: false });
 const METAL = mat(0x5d6168, { roughness: 0.45, metalness: 0.6 });
-const SLAB_SIDE = mat(0x55524c, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const SLAB_UNDER = mat(0x55524c), SLAB_IN = mat(0xb0aaa0, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), SLAB_SIDE = mat(0x55524c, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const RAIL = mat(0x8a8d92, { roughness: 0.5, metalness: 0.4 });
 const RAIL_PANE = new THREE.MeshStandardMaterial({ color: 0xb9cad8, transparent: true, opacity: 0.22, depthWrite: false });
 let wooden = false;
@@ -1429,8 +1445,8 @@ const BUILD = {
 const PROP = worn(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }));
 const UNDER = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
 // kept when another map is loaded; everything else belongs to one map
-const SHARED = new Set([LEAF, LEDGE, WALL_CAP, CLOSED, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
-  METAL, SLAB_SIDE, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
+const SHARED = new Set([BURIED, LEAF, LEDGE, WALL_CAP, CLOSED, FRAME, SILL_MAT, EDGE, WALL_TOP, WALL_SIDE, PLUG, SOFT_TOP, SOFT_SIDE, FACADE_TOP, COPING, FACADE_SIDE, TERRACE_SIDE, DECK_SIDE, LINTEL_SIDE, HEADER_TOP, GLASS, GLASS_TOP,
+  METAL, SLAB_SIDE, SLAB_UNDER, SLAB_IN, RAIL, RAIL_PANE, SOFTFLOOR, PROP, UNDER]);
 const PUFF = () => drawn.puff ||= canvasTex(128, 128, (x, w) => {
   for (let i = 0; i < 26; i++) {
     const a = i * 2.4, d = i ? 12 + (i % 5) * 6 : 0, r = i ? 20 + (i % 4) * 5 : 46, X = w / 2 + Math.cos(a) * d, Y = w / 2 + Math.sin(a) * d, v = 205 + (Y < w / 2 ? 45 : -5) * (i ? 1 : 0.4), f = x.createRadialGradient(X, Y, 0, X, Y, r);
@@ -1854,11 +1870,21 @@ for (const f of M.floors) {
   // a floor, and the parts of it that lie lower: these have their own height, walls and picture
   const lay = (f, z, part) => {
   const topMat = grain(new THREE.MeshStandardMaterial({ map: tex(f.texture, f.tex_rect), roughness: 1, metalness: 0 }), f.tex_rect[2], f.tex_rect[3]);
-  const plain = m => {          // from below a slab is plain, not the floor's picture mirrored
-    for (const g of m ? m.geometry.groups.filter(g => g.materialIndex === 0) : []) { m.geometry.addGroup(g.start, g.count / 2, 1); g.start += g.count / 2; g.count /= 2; }
+  // from below a slab is plain, not the floor's picture mirrored; and so are its edges round an open hall, which the floor below runs on past
+  const under = isRoof ? [] : M.floors.filter(g => g.n === f.n - 1).flatMap(g => [g, ...g.parts || []]).flatMap(g => g.slab.map(p => p[0]));
+  const plain = m => {
+    if (!m) return m;
+    const g = m.geometry, P = g.attributes.position, N = g.attributes.normal, by = [[], [], [], []];
+    for (const { start, count, materialIndex } of g.groups) for (let i = start; i < start + count; i += 3) {
+      const mid = c => (P.getComponent(i, c) + P.getComponent(i + 1, c) + P.getComponent(i + 2, c)) / 3, x = mid(0) + N.getX(i) * 0.3, y = -mid(2) - N.getZ(i) * 0.3;
+      by[materialIndex === 0 ? N.getY(i) < 0 ? 2 : 0 : under.some(r => encloses(r, x, y)) ? 3 : 1].push(i, i + 1, i + 2);
+    }
+    const list = by.flat(); let at = 0;
+    for (const [k, a] of Object.entries(g.attributes)) { const o = new Float32Array(list.length * a.itemSize); list.forEach((v, i) => { for (let c = 0; c < a.itemSize; c++) o[i * a.itemSize + c] = a.array[v * a.itemSize + c]; }); g.setAttribute(k, new THREE.BufferAttribute(o, a.itemSize)); }
+    g.clearGroups(); by.forEach((l, i) => { if (l.length) g.addGroup(at, l.length, i); at += l.length; });
     return m;
   };
-  const slab = plain(prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE]));
+  const slab = plain(prism(f.slab, z - SLAB, z, [topMat, SLAB_SIDE, SLAB_UNDER, SLAB_IN]));
   if (slab) {
     slab.castShadow = !isRoof; group.add(slab);
   }
@@ -1885,15 +1911,15 @@ for (const f of M.floors) {
     for (const m of ledges(f.sides || [], z)) group.add(m);
   }
   if (!isRoof) {
-    add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE])), false);
+    add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE, SLAB_UNDER, SLAB_IN])), false);
     const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE];
     if (f.out || f.glow) {
-      const on = k => f.out?.[k] || [];
-      if (f.skin) sided.push(skinMat(f.skin));
-      add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls));
-      add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided, f.skin, 'doors', f.glow?.doors));
-      add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows', f.glow?.windows));
-      add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows));
+      const on = k => f.out?.[k] || [], seen = joints(f);
+      sided.push(f.skin ? skinMat(f.skin) : BURIED, BURIED);
+      add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
+      add(faces(f.doors, on('doors'), z + DOOR_TOP, z + WALL, z, sided, f.skin, 'doors', f.glow?.doors, seen));
+      add(faces(f.windows, on('windows'), z, z + SILL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+      add(faces(f.windows, on('windows'), z + WIN_TOP, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
     } else {
       add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
       add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
