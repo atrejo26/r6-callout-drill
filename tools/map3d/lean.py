@@ -191,8 +191,10 @@ def openings(solid, wide):
 def stand_walls(mk, lean, clean, wide):
     """Move the walls, doors and windows of a floor's masks to their feet. The edge of the floor goes along where the
     walls hid it. Adds 'drawn' (walls as drawn), 'swept' (hidden by them, with the walls) and returns a function that
-    moves the edges of any other mask along."""
+    moves the edges of any other mask along. 'core': the walls without their soft edges, by which things are found to stand against them."""
     mk['drawn'] = np.maximum.reduce([mk[k] for k in SOLID])
+    mk['core'] = mk['core'] & mk['drawn'] | cv2.morphologyEx(mk['drawn'] & (1 - mk['whole']), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))    # what was added by hand, too
+    mk['core_now'] = lean.warp(mk['core'])
     swept = lean.sweep(np.maximum.reduce([mk[k] for k in SOLID[:3]]))
     mk['through'] = lean.sweep(mk['doors'] | openings(np.maximum.reduce([mk[k] for k in SOLID]), wide))    # there the painting shows frames and lintels
     for k in SOLID:
@@ -255,9 +257,9 @@ def arrive(s, solid, reach=45):
     return t
 
 
-def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, snap=5):
+def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, snap=5, face=None):
     """A box [x, y, w, d, deg] as drawn -> where it stands. tops: height of the picture at its sides (left, right, back,
-    front). A side drawn against a wall stays against it, none ends up inside a wall."""
+    front). A side drawn against a wall stays against it, none ends up inside a wall. face: the walls with their soft edges."""
     x, y, w, d, deg = box
     c0 = np.array([x, y], float)
     if lean and lean.still(c0):
@@ -276,6 +278,9 @@ def settle_box(box, tops, lean, walls, drawn, now, own_size=False, hang=False, s
             g = ahead(now, mid, u, v, f, 0, at + snap)
             if g is not None:
                 at, fix = g, 1
+        g = ahead(face, mid, u, v, f, at - 4, at + 1) if fix and face is not None else None
+        if g is not None and at - 4 < g < at:
+            at = g
         new.append(at); fixed.append(fix)
     out = []
     for (a, b), (fa, fb), size in (((new[0], new[1]), (fixed[0], fixed[1]), w), ((new[2], new[3]), (fixed[2], fixed[3]), d)):
@@ -308,7 +313,7 @@ def stand(extra, lean, mk, storey, ground=False):
     """Items, paths and stairs of a floor as drawn -> where they stand, and for each item the pair of boxes (drawn, standing,
     height, round) that flatten() needs. ground: the street's, seen straight from above, but against walls that moved."""
     own = None if ground else lean
-    drawn, now = mk['drawn'], np.maximum.reduce([mk[k] for k in SOLID])
+    drawn, now, face = mk['core'], mk['core_now'], np.maximum.reduce([mk[k] for k in SOLID])
     out, pairs = dict(extra), []
     items = []
     for it in extra.get('items', []):
@@ -321,10 +326,10 @@ def stand(extra, lean, mk, storey, ground=False):
         if there:
             new = there
         elif ground and (lift or 0) > 1.8:                    # hangs on the house: goes with its wall
-            new, hit = settle_box([x, y, w, d, deg or 0], [0] * 4, None, lean, drawn, now, True, True)
+            new, hit = settle_box([x, y, w, d, deg or 0], [0] * 4, None, lean, drawn, now, True, True, face=face)
             new = [*lean.foot([x, y]), w, d, deg or 0] if hit == 2 else [x, y, w, d, deg or 0]
         else:
-            new, hit = settle_box([x, y, w, d, deg or 0], [top] * 4, own, lean, drawn, now, t in OWN_SIZE, t in HANGS)
+            new, hit = settle_box([x, y, w, d, deg or 0], [top] * 4, own, lean, drawn, now, t in OWN_SIZE, t in HANGS, face=face)
         if t in ROUND:
             new[2] = new[3] = min(new[2:4])
         items.append([t, *(round(v, 2) for v in new[:4]), *it[5:]])
@@ -375,7 +380,7 @@ def stand(extra, lean, mk, storey, ground=False):
             m = (z0 + z1) / 2
             tops = [0] * 4 if ground else [m * storey, m * storey, z1 * storey, z0 * storey]       # climbs towards its back
             box = [s['x'], s['y'], s['w'], s['l'], s.get('rot', 0)]
-            new = own and own.own_box(box) or settle_box(box, tops, own, lean, drawn, now)[0]
+            new = own and own.own_box(box) or settle_box(box, tops, own, lean, drawn, now, face=face)[0]
             s.update(zip(('x', 'y', 'w', 'l'), (round(v, 2) for v in new[:4])))
         stairs.append(s)
     if stairs:

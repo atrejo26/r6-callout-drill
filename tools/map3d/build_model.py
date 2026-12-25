@@ -427,8 +427,8 @@ def regularize(ring, snap_deg=12, jog=4.0, max_move=11.0):
     return np.array(out)
 
 
-def polys(mask, eps=1.4, min_area=30, clean=True):
-    """Mask -> [[outer, hole, ...], ...] with rings as [[x, y], ...] in pixels."""
+def polys(mask, eps=1.4, min_area=30, clean=True, edge=False):
+    """Mask -> [[outer, hole, ...], ...] with rings as [[x, y], ...] in pixels, through the middle of the outermost ones, or with edge along their outer side."""
     cs, hier = cv2.findContours(mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     out = []
     if hier is None:
@@ -465,8 +465,23 @@ def polys(mask, eps=1.4, min_area=30, clean=True):
                     fixed = raw
             except Exception:
                 fixed = raw
-        out.append([np.round(r, 2).tolist() for r in fixed if len(r) >= 3])
+        rings = [np.asarray(r, float) for r in fixed if len(r) >= 3]
+        if edge:
+            wide = [r + .5 * mitre(r, i > 0) for i, r in enumerate(rings)]
+            if Polygon(wide[0], wide[1:]).is_valid:
+                rings = wide
+        out.append([np.round(r, 2).tolist() for r in rings])
     return out
+
+
+def mitre(ring, hole):
+    """For every corner the way outwards that moves both its sides by 1."""
+    d = np.roll(ring, -1, 0) - ring
+    n = np.stack([d[:, 1], -d[:, 0]], 1) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    if (np.sum(ring[:, 0] * np.roll(ring[:, 1], -1) - np.roll(ring[:, 0], -1) * ring[:, 1]) < 0) != hole:
+        n = -n
+    before = np.roll(n, 1, 0)
+    return (before + n) / np.maximum(1 + np.sum(before * n, 1), .5)[:, None]
 
 
 def void_mask(d, n, below):
@@ -488,6 +503,17 @@ def void_mask(d, n, below):
     keep = st[:, 4] > 30 / (M * M)
     keep[0] = False
     return cv2.morphologyEx(keep[lab].astype(np.uint8), cv2.MORPH_CLOSE, k(15))
+
+
+def to_edge(walls, mn, a):
+    """The core of a wall is pure white, its edge in the picture a few pixels soft: it ends where it is half as bright as beside it."""
+    beside = (cv2.dilate(walls, np.ones((7, 7), np.uint8)) == 0).astype(np.float32)
+    near = lambda m: cv2.boxFilter(m, -1, (17, 17), normalize=False, borderType=cv2.BORDER_CONSTANT)
+    floor = near(mn.astype(np.float32) * beside) / np.maximum(near(beside), 1)
+    bright = ((a > 200) & (mn > (255 + floor) / 2)).astype(np.uint8)
+    for _ in range(3):
+        walls = walls | cv2.dilate(walls, np.ones((3, 3), np.uint8)) & bright
+    return walls
 
 
 def floor_masks(d, n):
@@ -520,10 +546,47 @@ def floor_masks(d, n):
         if not keep[i] and area > 300 and pure > 0.7 and edge < 185:   # pillar on a pale floor
             c = max(cv2.findContours(b, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], key=cv2.contourArea)
             keep[i] = area > 0.93 * cv2.contourArea(cv2.convexHull(c))
-    walls = keep[lab].astype(np.uint8)
+    core = keep[lab].astype(np.uint8)
     lay = lambda l: rgba(os.path.join(d, f'f{n}-{l}.png'))[..., 3] > 60
     soft = cv2.dilate(lay('bw').astype(np.uint8), k(5))
-    windows = cv2.dilate(lay('losw').astype(np.uint8), k(3))
+    panes = cv2.dilate(lay('losw').astype(np.uint8), k(3))
+    slim = open_walls(core, soft, panes, mn, mx, a, n)
+    # which gaps are doors and windows is told from the cores; then they grow to the walls' full thickness, too. The white
+    # lines along a door's symbol are thinner than any wall.
+    walls = (cv2.morphologyEx(to_edge(core, mn, a), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)) | slim[0]) & (1 - soft) & (1 - slim[1])
+    L = int(2.5 / M)
+    band = cv2.morphologyEx(walls | soft, cv2.MORPH_CLOSE, np.ones((1, L), np.uint8)) | cv2.morphologyEx(walls | soft, cv2.MORPH_CLOSE, np.ones((L, 1), np.uint8))
+    windows = thicken(slim[1], band) & (1 - soft) & (1 - slim[2]) & (1 - walls)
+    doors = thicken(slim[2], band) & (1 - soft) & (1 - windows) & (1 - walls)
+    core, whole = (np.maximum.reduce([soft, *m]) for m in (slim, (walls, windows, doors)))
+    slab = (a > ALPHA).astype(np.uint8)
+    slab = cv2.morphologyEx(slab, cv2.MORPH_CLOSE, k(9))
+    sf = lay('losf').astype(np.uint8)  # breakable floor (red stripes on R6Calls)
+    softfloor = cv2.morphologyEx(cv2.dilate(sf, k(9)), cv2.MORPH_CLOSE, k(15)) & slab
+    return dict(walls=walls, soft=soft, windows=windows, doors=doors & (1 - soft), slab=slab, softfloor=softfloor, core=core, whole=whole)
+
+
+def thicken(m, band, by=3):
+    """Doors or windows grown across their wall, as far as band goes. What is only a line or two wide is none."""
+    out = np.zeros_like(m)
+    num, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=4)
+    for i in range(1, num):
+        x, y, w, h = st[i, :4]
+        if min(w, h) < 3:
+            continue
+        x0, y0 = max(x - by, 0), max(y - by, 0)
+        at = np.s_[y0:y + h + by, x0:x + w + by]
+        one = (lab[at] == i).astype(np.uint8)
+        if not cv2.morphologyEx(one, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)).any():
+            continue
+        size = (1, 2 * by + 1) if w > 1.5 * h else (2 * by + 1, 1) if h > 1.5 * w else (5, 5)
+        out[at] |= one | cv2.dilate(one, np.ones(size[::-1], np.uint8)) & band[at]
+    return out
+
+
+def open_walls(walls, soft, windows, mn, mx, a, n):
+    """The walls, the windows and the doors in them."""
+    k = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r))
     # doorways: gaps of up to ~2.5 m in a straight wall that hold R6Calls' thin
     # white door symbol. Closing the walls along each axis fills such a gap with
     # a wall-thick band; that band is the lintel over the door.
@@ -543,12 +606,7 @@ def floor_masks(d, n):
     if n >= 1 and cv2.connectedComponents(windows)[0] < 4:     # most maps have no real window layer
         windows = windows | split_windows(walls, doors, mn, a)
         doors = doors & (1 - windows)
-    walls = walls & (1 - soft) & (1 - windows)
-    slab = (a > ALPHA).astype(np.uint8)
-    slab = cv2.morphologyEx(slab, cv2.MORPH_CLOSE, k(9))
-    sf = lay('losf').astype(np.uint8)  # breakable floor (red stripes on R6Calls)
-    softfloor = cv2.morphologyEx(cv2.dilate(sf, k(9)), cv2.MORPH_CLOSE, k(15)) & slab
-    return dict(walls=walls, soft=soft, windows=windows, doors=doors & (1 - soft), slab=slab, softfloor=softfloor)
+    return walls & (1 - soft) & (1 - windows), windows, doors
 
 
 def finish(d, n, mk, void, upper, roof, extra, lean=None):
@@ -1348,6 +1406,34 @@ def split_windows(walls, gaps, mn, a):
     return win[lab].astype(np.uint8)
 
 
+def square(mk):
+    """Doors and windows are oblongs: where the wall's end reaches into one as a little point, or stands back in one corner, it is cut flush."""
+    mk = dict(mk)
+    for key in ('doors', 'windows'):
+        num, lab, stat, _ = cv2.connectedComponentsWithStats(mk[key].astype(np.uint8), connectivity=8)
+        for i in range(1, num):
+            x, y, w, h, area = stat[i]
+            if min(w, h) < 5 and max(w, h) > 15:            # a sliver along a wall or a window
+                mk[key] = mk[key] & (lab != i)
+                continue
+            if min(w, h) > 60 or area < 30 or len(next(iter(polys(lab[y:y + h, x:x + w] == i)), [[0] * 4])[0]) == 4:
+                continue
+            box = np.zeros(mk[key].shape, np.uint8)
+            if area > .82 * w * h:
+                box[y:y + h, x:x + w] = 1
+            else:
+                rect = cv2.minAreaRect(np.argwhere(lab == i)[:, ::-1].astype(np.float32))
+                if area < .82 * (rect[1][0] + 1) * (rect[1][1] + 1):
+                    continue                                # two in one, or round a corner
+                cv2.fillPoly(box, [np.round(cv2.boxPoints(rect)).astype(np.int32)], 1)
+            box &= 1 - np.maximum.reduce([mk[q] for q in ('soft', 'doors', 'windows') if q in mk]) | (lab == i)
+            mk[key] = mk[key] | box
+            for q in ('walls', 'facade'):
+                if q in mk:
+                    mk[q] = mk[q] & (1 - box)
+    return mk
+
+
 def meet(fl, reach=.16):
     """Doors and windows end exactly where the walls beside them end: the pictures give both to a pixel or two."""
     ends = [(r[i - 1], r[i]) for key in ('walls', 'facade') for poly in fl.get(key) or [] for r in poly for i in range(len(r)) if math.dist(r[i - 1], r[i]) < 1.2]
@@ -1472,11 +1558,12 @@ def main(work, mid, svg=None, hd=False):
                 c |= cv2.warpAffine(masks[m]['cover'], A, c.shape[::-1], flags=cv2.INTER_NEAREST)
         return c
     def build_floor(n):
-        mk = {key: m for key, m in masks[n].items() if key not in ('cover', 'drawn', 'swept', 'through', 'ticks', 'trim', 'own')}
+        mk = {key: m for key, m in masks[n].items() if key not in ('cover', 'drawn', 'swept', 'through', 'ticks', 'trim', 'own', 'core', 'core_now', 'whole')}
         is_roof, own, solids = base(n) not in names.values(), masks[n].get('own'), masks[n]
         extra, pairs = extras.get(str(n), {}), None
         if own is not None:
-            mk = {key: m & own if key != 'under' else m for key, m in mk.items()}
+            wide = own if n == base(n) else cv2.dilate(own, np.ones((7, 7), np.uint8))        # a part's walls lie a pixel or two off the whole floor's
+            mk = {key: m & (wide if key in ('walls', 'soft') else own) if key != 'under' else m for key, m in mk.items()}
         if n in leans:
             extra, pairs = tilt.stand(extra, leans[n], masks[n], storeys.get(n, model['storey']))
             if base(n) + 1 in masks:
@@ -1527,11 +1614,14 @@ def main(work, mid, svg=None, hd=False):
             if closed:
                 fl['closed'] = [[to_m(r) for r in p] for p in closed]
         if not is_roof:                      # an outline runs through its outermost pixels: without this every door, window and
+            mk = square(mk)
             near = lambda key, r, *into: cv2.dilate(mk[key], np.ones((r, r), np.uint8)) & np.maximum.reduce([mk[q] for q in into if q in mk])   # soft wall
             mk = {**mk, 'walls': mk['walls'] | near('walls', 5, 'doors', 'windows') | near('walls', 3, 'soft', 'headers', 'walls'),            # leaves a slit
                   'doors': mk['doors'] | near('doors', 3, 'soft', 'windows'), 'windows': mk['windows'] | near('windows', 3, 'soft')}
         for key, mask in mk.items():
-            shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',))
+            if key == 'slab':                    # no whiskers a single line wide
+                mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            shapes = polys(mask, min_area=200 if key in ('slab', 'softfloor') else 30, clean=key not in ('softfloor',), edge=key in ('walls', 'facade', 'soft', 'windows', 'doors', 'headers'))
             if outside and key in ('walls', 'windows', 'doors') and shapes:
                 sides = [[face_sides(r, i > 0, *air) for i, r in enumerate(p)] for p in shapes]
                 shapes = [[pts for pts, _ in p] for p in sides]
