@@ -1406,6 +1406,14 @@ def split_windows(walls, gaps, mn, a):
     return win[lab].astype(np.uint8)
 
 
+def slits(mk):
+    """What is left open between two pieces of wall, soft wall, door or window, a line or two wide: no one can look through there."""
+    solid = np.maximum.reduce([(mk[q] > 0).astype(np.uint8) for q in ('walls', 'facade', 'soft', 'doors', 'windows') if q in mk])
+    gap = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) & (1 - solid)
+    num, lab, stat, _ = cv2.connectedComponentsWithStats(gap, connectivity=8)
+    return (np.maximum(stat[:, 2], stat[:, 3]) > 4)[lab].astype(np.uint8) & gap
+
+
 def square(mk):
     """Doors and windows are oblongs: where the wall's end reaches into one as a little point, or stands back in one corner, it is cut flush."""
     mk = dict(mk)
@@ -1455,6 +1463,32 @@ def meet(fl, reach=.16):
                     if rest.buffer(.003).contains(LineString([(p[0] + dx, p[1] + dy), (q[0] + dx, q[1] + dy)]).centroid):
                         r[i], r[(i + 1) % 4] = [round(p[0] + dx, 3), round(p[1] + dy, 3)], [round(q[0] + dx, 3), round(q[1] + dy, 3)]
                         break
+
+
+def close(fl):
+    """Slits of a few centimetres that the smoothing of the outlines leaves beside a soft wall, a door or a window: its side moves up to the wall."""
+    solid = unary_union([Polygon(p[0], p[1:]).buffer(0) for key in ('walls', 'facade', 'soft', 'doors', 'windows') for p in fl.get(key) or []])
+    if solid.is_empty:
+        return
+    gaps = solid.buffer(.045, join_style=2).buffer(-.045, join_style=2).difference(solid.buffer(.002))
+    for g in getattr(gaps, 'geoms', [gaps]):
+        if g.is_empty or g.length < .3 or g.area < .0015:
+            continue
+        near = []
+        for r in (p[0] for key in ('soft', 'windows', 'doors') for p in fl.get(key) or [] if len(p[0]) == 4):
+            q = Polygon(r)
+            for i in range(4):
+                side = LineString([r[i], r[(i + 1) % 4]])
+                on = side.buffer(.012, cap_style=2).intersection(g).area
+                if on > 0 and q.distance(g) < .01 and side.buffer(.012, cap_style=2).intersection(g.boundary).length > .25 * g.length:
+                    near.append((on, i, r))
+        if near:
+            _, i, r = max(near, key=lambda v: v[0])
+            a, b, c = np.array(r[i]), np.array(r[(i + 1) % 4]), np.mean(r, 0)
+            n = np.array([b[1] - a[1], a[0] - b[0]]) / (math.dist(a, b) or 1)
+            n = n if (a - c) @ n > 0 else -n
+            by = min(max((np.array(v) - a) @ n for v in g.exterior.coords) + .006, .08)
+            r[i], r[(i + 1) % 4] = (np.round(v + n * by, 3).tolist() for v in (a, b))
 
 
 def pin(fl):
@@ -1618,6 +1652,7 @@ def main(work, mid, svg=None, hd=False):
             near = lambda key, r, *into: cv2.dilate(mk[key], np.ones((r, r), np.uint8)) & np.maximum.reduce([mk[q] for q in into if q in mk])   # soft wall
             mk = {**mk, 'walls': mk['walls'] | near('walls', 5, 'doors', 'windows') | near('walls', 3, 'soft', 'headers', 'walls'),            # leaves a slit
                   'doors': mk['doors'] | near('doors', 3, 'soft', 'windows'), 'windows': mk['windows'] | near('windows', 3, 'soft')}
+            mk['walls'] = mk['walls'] | slits(mk)
         for key, mask in mk.items():
             if key == 'slab':                    # no whiskers a single line wide
                 mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
@@ -1644,6 +1679,7 @@ def main(work, mid, svg=None, hd=False):
                     it[6] = [int(round(255 * ((v / 255 + .012) / 1.012) ** kept['gamma'])) for v in it[6]]
         hold(fl)
         meet(fl)
+        close(fl)
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(base(n), []) if own is None or part_at(p['x'], p['y'], base(n)) == n for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
