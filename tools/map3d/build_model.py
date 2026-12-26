@@ -43,6 +43,7 @@ import hills  # noqa: E402
 import houses  # noqa: E402
 import lean as tilt  # noqa: E402
 import skins  # noqa: E402
+import stray  # noqa: E402
 import under as beneath  # noqa: E402
 
 PX = 6.0             # render pixels per SVG unit
@@ -1944,8 +1945,10 @@ def main(work, mid, svg=None, hd=False):
         true = (real or {}).get('floors', {}).get(str(base(n)))
         if true and not is_roof:
             opened, faces = exact.apply(fl, true, f'{folder} floor {n}', [to_m(p['pts']) for q, p in parts.items() if base(q) == base(n)])
-            exact.things(fl['props']['items'], faces)
+            exact.things(fl['props']['items'], faces, true.get('drift'), true.get('objects', []))
             exact.flights(fl['props'].get('stairs', []), true.get('flights', []))
+            if true.get('drift'):
+                exact.painting(fl, true['drift'], faces)
             for key, into, usual in (('doors', 'low', 4), ('windows', 'sash', 4)):       # heights of their own: [head] or [sill, head]
                 for o in true.get(key, []):
                     if len(o) > usual and any(math.dist(np.mean(p[0][:4], 0), o[:2]) < .06 for p in fl.get(key, [])):
@@ -2082,12 +2085,37 @@ def main(work, mid, svg=None, hd=False):
     for fl in model['floors']:
         if fl.get('props'):
             pin(fl)
+    for lo, hi in zip(model['floors'], model['floors'][1:]):
+        if hi['n'] == lo['n'] + 1:
+            moved = exact.flush((lo, *lo.get('parts', [])), (hi, *hi.get('parts', [])))
+            if moved:
+                print(f"{folder} floors {lo['n']} and {hi['n']}: {moved} outer walls brought into one plane")
+    faces = {fl['n']: [f for g in (fl, *fl.get('parts', [])) for f in g.pop('faces', [])] for fl in model['floors']}
+    for fl in model['floors']:
+        for g in (fl, *fl.get('parts', [])):
+            exact.slabs(g, faces[fl['n']] or faces.get(fl['n'] - 1, []))
+            if g.get('plug') and faces[fl['n']]:       # the strip between two storeys lies over the walls where they stand now; blocks stay
+                blocks = region(g['plug']).buffer(-.36, join_style=2).buffer(.38, join_style=2)
+                now = unary_union([region(g.get(key, [])) for key in ('walls', 'soft', 'windows', 'doors')])
+                g['plug'] = poly_rings((now | blocks) - region(g.get('slab', [])))
+    row = (real or {}).get('street') if model.get('street') else None      # the surroundings lie a little off as painted
+    field, eye = row and stray.Stray(row['drift'], row.get('seam', 4), stray.still(model), model['ground']['far']['rect']), model['ground'].get('camera')
+    if row:
+        eye = eye and list(eye)
+        stray.street(model, row, field)
+    to_m = lambda x, y: (x * M, (H - y) * M)
+    as_painted = field and (lambda x, y: tuple(float(v) for v in np.array(to_m(x, y)) + field.one(to_m(x, y))))
     if 'hills' in extras.get('street', {}):
-        hills.apply(model, extras['street']['hills'], lambda x, y: (x * M, (H - y) * M))
-    save_webp(melt(bg, far, model['ground']), os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
+        hills.apply(model, extras['street']['hills'], to_m, as_painted)
+    bg = melt(bg, far, model['ground'] | ({'camera': eye} if eye else {}))
+    if row:
+        bg, far = (Image.fromarray(field.picture(np.asarray(img), part['rect'])) for img, part in ((bg, model['ground']), (far, model['ground']['far'])))
+        painted = field.picture(painted, model['ground']['far']['rect'])
+        save_webp(far, os.path.join(out_dir, 'far.webp'), quality=74, method=6)
+    save_webp(bg, os.path.join(out_dir, 'ground.webp'), quality=80 if hd else 76, method=6)
     if model.get('street'):                    # the painted fronts of the houses, each laid flat
         row, (gx, gy, gw, gh) = [it for it in model['street']['items'] if it[0] == 'house'], model['ground']['far']['rect']
-        near = lambda x, y: min(range(len(row)), key=lambda i: math.dist(row[i][1:3], (x * M, (H - y) * M)))
+        near = lambda x, y: min(range(len(row)), key=lambda i: math.dist(row[i][1:3], (as_painted or to_m)(x, y)))
         panes = {(near(x, y), 'senw'.index(s)): rest for x, y, s, *rest in extras['street'].get('panes', [])}
         for n, j in panes:                     # a side described by hand is worn, though the painting shows little of it
             if len(row[n]) > 12 and row[n][12]:
@@ -2099,15 +2127,6 @@ def main(work, mid, svg=None, hd=False):
             for it, part in zip(row, parts):
                 if any(part):
                     it += [None, None, 0, None, None, None][len(it) - 7:] + [part]
-    for lo, hi in zip(model['floors'], model['floors'][1:]):
-        if hi['n'] == lo['n'] + 1:
-            moved = exact.flush((lo, *lo.get('parts', [])), (hi, *hi.get('parts', [])))
-            if moved:
-                print(f"{folder} floors {lo['n']} and {hi['n']}: {moved} outer walls brought into one plane")
-    faces = {fl['n']: [f for g in (fl, *fl.get('parts', [])) for f in g.pop('faces', [])] for fl in model['floors']}
-    for fl in model['floors']:
-        for g in (fl, *fl.get('parts', [])):
-            exact.slabs(g, faces[fl['n']] or faces.get(fl['n'] - 1, []))
     for fl in model['floors']:
         n = fl['n']
         k, fx, fy = fits[n]

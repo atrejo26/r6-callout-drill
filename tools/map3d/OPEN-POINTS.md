@@ -28,6 +28,7 @@ the fronts of furniture, roofs nobody can reach and the far scenery.
 - Fortress 1F strips (826/886,1838) are beams at 2.1 m, no partitions; Labs 1F dark panels (977/1034,1882) hang at 2.26 m
 - Kafe 2F: a walkway leads through the flower counter (992,1465); 3F red slatted thing (1807,740) hangs at 2.1-2.75 m
 - Villa 1F: pot rail (1050,1640) and pans (1117,1601) hang over the way; Chalet 2F planter strips by the terrace wall are flat
+- Border 1F: the dark ribbed floor at the foot of the East stairs (2040,1786) is level, no steps
 - Clubhouse 2F (1138,1115): an upright board about 1.7 m high with cloths in front of it, kind unsure
 - Clubhouse: the Basement's dirt tunnel climbs 1.57 m and comes out through the shed by the yellow digger; the shed's roof is flat (0.25 m over 1F's floor), its
   far end and one side are breakable, and a mound of earth lies over the tunnel
@@ -38,7 +39,10 @@ the fronts of furniture, roofs nobody can reach and the far scenery.
 - Kafe 2F flower box (1139,1584): players come closer than the art allows; the one beside it (1258,1585) is solid
 - Lair 2F toilets and partitions (1210-1236,1347-1367): walked through, so probably breakable
 - Small chairs, stools and crates are walked through in many matches because they break; they are kept as drawn
-- Bank has the fewest recordings since its rework (32 rounds): half of its doors and nearly all windows have the usual size at the drawn middle
+- Bank has the fewest recordings since its rework (52 rounds): half of its doors and nearly all windows have the usual size at the drawn middle
+- Fortress 2F Old stairs: nobody ever stands between 1.43 m and 2.92 m there, so the upper landing is built as a ledge to climb, without steps
+- Labs' outer docks: only two of the four short flights down to the lower deck (1.92 m below 1F) were walked in the recordings; the others keep their drawn place
+- Kafe 2F Train: the showcase is .63 m high with a glass case up to 2.3 m; what stands inside it, and the board beside it (.95 m), are read from the art
 
 ## Known differences and unsure readings
 
@@ -91,3 +95,15 @@ the fronts of furniture, roofs nobody can reach and the far scenery.
 - Clubhouse: Main Gate panel 4.4 m, green sheet fences 2.7 m, two power poles 7.5 m; blue disc (1525,2757) not built; barbed wire over the gateway only painted
 - Villa, Chalet, Lair: the painting's camera outdoors was never measured, so raised things outside may stand up to a few metres off their true foot
 - Edges: Border's east and Fortress' south end in a visible line seen from far outside
+
+### 26 Dec, 09:00 UTC: after moving floors, objects and surroundings to their measured places
+- Walked through in recordings, kept as drawn because it may break: Fortress 2F stub (1121-1134,941-973), Chalet Basement corner (1001-1008,1930-2020), Lair 2F stub (1379-1382,872-902),
+  Lair Basement (1533-1557,1314-1360), Lair 1F (828-834,1424-1484), Villa 1F post (1698-1708,697-731) and raised part (1184-1188,1181-1250)
+- Street things with a measured place of their own, not moved because their picture on the ground would stay behind: Clubhouse box (1736,-131) .5 m, Chalet bike (958,2190), Kafe gate posts (522,-90),(1068,-83) 1.4 m
+- Labs 1F door (246,2950): nobody was ever seen passing it; built shut
+- Lair 1F handrail (third one): 1.1 m high, three marks point to .75 m
+- Surroundings of Chalet, Clubhouse, Villa, Kafe and Lair stay where they are painted: no shift fits them better
+- Two narrow slits stay open because the drawing and the marks disagree: Fortress 2F (1161,1089), (896,1364); Lair 1F (692,873) is a third one
+- Villa 1F (899,1112): a wall of the lower part stands slightly askew in the same wall of the upper part (a faint fold by "Living")
+- Kafe 2F and 3F: the west outer wall comes out .13 m thick over 10 m, thinner than the other outer walls
+- Bank's Basement columns (three): radius taken from the lobby's columns above them, nobody ever shot at them

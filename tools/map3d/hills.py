@@ -373,8 +373,26 @@ def settle(street, hills, leaning=(), slopes=(), lifted=False):
     street['paths'] = paths
 
 
-def apply(model, spec, to_m):
-    """Add the hills to a built model."""
+def off_things(P, items, hills, reach=.35):
+    """The measured heights without those of players on top of what stands in the street, such as the roof of a hut."""
+    left = np.ones(len(P), bool)
+    Q = np.asarray(P, float).reshape(-1, 3)
+    for i in items:
+        if i[0] in GROWS or not isinstance(i[7] if len(i) > 7 else None, (int, float)) or i[7] + ((i[9] if len(i) > 9 else 0) or 0) < 1.2:
+            continue
+        a = np.radians(-(i[5] or 0))
+        d = (Q[:, :2] - i[1:3]) @ np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        top = hills.at(*i[1:3]) + ((i[9] if len(i) > 9 else 0) or 0) + i[7]
+        left &= ~((np.abs(d[:, 0]) < i[3] / 2 + .1) & (np.abs(d[:, 1]) < i[4] / 2 + .1) & (np.abs(Q[:, 2] - top) < reach))
+    if not left.all():
+        print(f'{(~left).sum()} of {len(Q)} measured heights lie on things')
+    return Q[left].tolist()
+
+
+def apply(model, spec, to_m, painted=None):
+    """Add the hills to a built model. to_m: metres from the drawing's units; painted: the same for what is given as painted in the
+    surroundings, where those lie off the building (stray.py)."""
+    true, to_m = to_m, painted or to_m
     points = [[*to_m(x, y), h] for x, y, h in spec.get('points', [])]
     lands = [[[to_m(*q) for q in ring], [[*to_m(x, y), z] for x, y, z in h] if isinstance(h, list) else h, *more] for ring, h, *more in spec.get('lands', [])]
     ground, first = model['ground'], next(f for f in model['floors'] if f['n'] == 1)
@@ -384,9 +402,9 @@ def apply(model, spec, to_m):
     hills = Hills(points, spec.get('rest', 0), ground['rect'], step=spec.get('step', 1.0), lands=lands, far=ground['far']['rect'], rock=spec.get('rock', 1.0))
     hills.eye = eye
     if spec.get('measured'):
-        hills.measure([[*to_m(x, y), h] for x, y, h in spec['measured']])
+        hills.measure(off_things([[*true(x, y), h] for x, y, h in spec['measured']], model.get('street', {}).get('items', []), hills))
     rings, parts = first.get('outer') or [p[0] for p in first['slab']], first.get('parts', [])
-    pits = [[to_m(*q) for q in r] for r in spec.get('open', [])] + (ground.pop('open', []) if 'decks' in spec else [])
+    pits = [[true(*q) for q in r] for r in spec.get('open', [])] + (ground.pop('open', []) if 'decks' in spec else [])
     whole = Polygon()
     if 'decks' in spec:
         house = unary_union([Polygon(r).buffer(b) for q, b in ((rings, -0.02), (pits, 0.02)) for r in q])      # reaches a little under the house, or the sky shows through the seam in the cellar's ceiling

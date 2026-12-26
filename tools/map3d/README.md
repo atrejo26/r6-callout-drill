@@ -213,6 +213,30 @@ floors go into one plane (`flush`), as do the sides of openings. Openings deeper
 floor above lies lower (`split`), the walls below are cut at its edge and end lower there (`lowered`). `DRAWN=1 python3 build_model.py ...` builds the walls as drawn, for comparison and
 for measuring again. The files hold no names and nothing of the matches but these numbers. `props/ground` (heights of the land) was measured in the same way.
 
+No wall comes out thinner than 0.13 m: if both its sides end up closer than that, the less certain one went in line with a face of something else and follows the other side at the usual thickness.
+What ended at a wall in the drawing ends at it still: breakable walls, beams and wall ends go on to a wall that was moved back or made thinner, and a slit
+beside an opening is filled with wall (`reach`). Skins and spurs thinner than 12 mm are taken off (`shave`).
+Marks at the same depth over a short stretch may lie on something that hangs on the wall: the wall is the plane that gets marks along most of its length.
+
+How to measure: a player's middle never comes nearer than 0.29 m to a wall or to an object's side. A real wall is therefore an empty band as wide
+as the wall plus 0.58 m, and a free-standing object an empty rectangle with 0.29 m to spare on each side. Marks on a rope's wall show the outer face (climbers hang 0.17 m in front of it).
+
+More keys per floor, each only where something was measured:
+
+- a door with six numbers, `[x, y, degrees, width, drawn x, drawn y]`: it lies so far from the drawing that it must be known by where it was drawn.
+  (Five are a door with its own head; a window's fifth and sixth are always sill and head.) What is left of a wall inside any opening is cut out (`carve`)
+- `outer`: thickness of the outer walls, where the drawing's is far off (Lair draws them 0.9-1.2 m thick, they are 0.34)
+- `shut`: middles of doors nobody can pass; the wall behind them stays
+- `gone`: `[x0, y0, x1, y1, (lintel)]`: walked through in many matches, so no wall stands here; with lintel the wall goes on above the opening
+- `round`: `[x, y, radius, drawn x, drawn y]`: a round column with its measured middle and radius (Bank's lobby)
+- `drift`: `[dx, dy]` or `[dx, dy, cx, cy, kx, ky]`: the painted floor and its furniture lie off the walls by dx, dy metres, growing by kx, ky per metre from cx, cy. Both are moved
+- `objects`: single things measured on both sides, by their place after the drift, with their own shift on top of it
+
+`street`, beside `floors`: the same six numbers for the painted surroundings, and `seam`: over how many metres from the house the shift grows from nothing to its full size.
+`stray.py` moves the things in the street, their pictures, paths, cleaned places and the painted ground alike; the house stays, and so do heights measured by footsteps, which are true already.
+Only Bank, Border, Labs and Fortress have it: there it also brought things nearer to their measured place that were left out of the fit; on the other five it did not.
+`hills.py` leaves out measured heights that lie on top of a thing at least 1.2 m high in the street: those are its roof, not the ground.
+
 ## Reading the art
 
 - The models must match the game: nothing added, nothing left out, windows as windows and doors as doors.
