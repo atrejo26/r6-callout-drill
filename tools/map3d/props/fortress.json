@@ -158,5 +158,33 @@
    "slab_polys": [],
    "items": [["pyramid",473,416,317,317,0,1.8],["pyramid",1083,416,317,317,0,1.8]]
   }
+ },
+ "rooms": {
+  "trim": {"door": "#5a3a22", "window": "#8a6c48", "beam": "#a98a5c"},
+  "kinds": {
+   "old": {"up": ["plaster", "#cdbd97", {"worn": 0.22, "behind": "#a98a62"}], "low": ["plaster", "#5f625c", {"worn": 0.12, "behind": "#9a8a6c"}], "h": 0.95, "skirt": "#3f3d38"},
+   "lobby": {"up": ["plaster", "#d8c5a0"], "low": ["tile", "#5d6a72", {"s": 0.13, "c2": "#6f7c80", "look": "check"}], "h": 0.95, "rail": "#b0986c", "skirt": "#3a2c20"},
+   "white": {"up": ["plaster", "#ded2bd"], "skirt": "#5a4a3a"},
+   "cream": {"up": ["plaster", "#d6c39e"], "bands": [[2.62, 0.2, "#a98a5c"]], "skirt": "#4a3626"},
+   "hammam": {"up": ["plaster", "#d2b598", {"worn": 0.2, "behind": "#a97a5c"}], "low": ["tile", "#9a5a44", {"s": 0.1, "c2": "#b87a5c"}], "h": 0.95, "rail": "#c9ab88", "skirt": "#5a3426"},
+   "doorwood": {"up": ["panel", "#7a4628", {"s": 0.8, "high": 1.1}], "skirt": "#3a2012"},
+   "planks": {"up": ["boards", "#8a6a44", {"s": 0.2, "old": 1}], "skirt": "#3f2e1c"},
+   "tiles": {"up": ["plaster", "#cfc4a8"], "low": ["tile", "#c2cbbd", {"s": 0.13}], "h": 1.5, "rail": "#5a7a72", "skirt": "#4a5650"}
+  },
+  "1": {"*": "old|planks", "Lobby": "lobby|doorwood", "Lobby stairs": "white", "Music": "cream|doorwood", "Sitting": "cream|doorwood", "Office H": "cream|doorwood", "Office": "cream|doorwood", "Dining": "cream|doorwood", "Gun Room H": "cream|doorwood", "@901,926": "cream|doorwood", "Kitch H": "old|planks", "Kitchen": "tiles|planks", "Hammam": "hammam|doorwood", "Changing": "hammam|doorwood", "Showers": "hammam|doorwood", "Fountain": "cream", "Fountain S H": "cream|doorwood", "Fountain L H": "cream|doorwood"},
+  "2": {"*": "old|planks", "Lobby H": "cream|doorwood", "Lobby stairs": "white", "Portrait H": "cream|doorwood", "Command": "cream|doorwood", "Bedroom": "cream|doorwood", "New Tower": "cream|doorwood", "Horse": "cream|doorwood", "@716,1282": "cream|doorwood", "Bathroom": "tiles|doorwood", "Briefing H": "cream|doorwood", "Briefing": "old|planks", "Mez": "cream", "Central Stairs": "old"},
+  "looks": {
+   "1": {"*": {"cabinet": "wood", "desk": "exec", "shelf": "cartons"}, "Kitchen": {"cabinet": "kitchen"}, "Laundry": {"shelf": "towels", "cabinet": "plain"}, "Infirmary": {"cabinet": "glass"}, "@1296,1416": {"shelf": "jars"}, "Caf": {"cabinet": "wood"}},
+   "2": {"*": {"cabinet": "wood", "desk": "exec", "shelf": "books"}, "Dorm": {"cabinet": "plain"}}
+  },
+  "stairs": {
+   "kinds": {
+    "masonry": {"tread": "#c4b08a", "riser": "#a08c68", "side": "#d2c09a", "post": "#d2c09a", "hand": "#d8c8a4", "rail": "solid"},
+    "white": {"tread": "#d8ccb4", "riser": "#bfb196", "side": "#ded2bd", "post": "#ded2bd", "hand": "#e4dac8", "rail": "solid"},
+    "redstone": {"tread": "#a86a50", "riser": "#8a4f3a", "side": "#d2b598", "post": "#d2b598", "hand": "#d8bea2", "rail": "solid"}
+   },
+   "1": {"*": "masonry", "@@553,414": "white", "@@441,341": "white", "@@344,423": "white", "@@538,1682": "redstone", "@@656,1852": "redstone", "@@232,1623": "redstone", "@@308,1659": "redstone"},
+   "2": {"*": "masonry"}
+  }
  }
 }

@@ -199,6 +199,25 @@ A stair outside 1F's floor picture wears the street's. Flights that climb less t
 false decides otherwise, and `"plain": true` leaves the treads in the plain `color` (Labs' outdoor stair, whose picture is black). An `arc` gets stone sides, a wooden rail and posts, and shows its `color` on the treads too (a carpet). `color` is `[r,g,b]` here, not `"#rrggbb"`.
 
 
+## What rooms look like: `rooms`
+
+The last key of a map's props says what the walls of each room are made of and what kind of shelf, desk, cupboard or stairs stands there (`rooms.py`, called at the end of the build). Shapes and
+places never come from it: it only gives surfaces and fronts to what is there. The finishes were chosen after Ubisoft's own pictures of the maps and picture guides; rooms no picture shows (see OPEN-POINTS.md)
+wear what the rooms beside them wear. Coordinates are 1F pixels.
+
+| key | value |
+|---|---|
+| `trim` | `{"door": "#rrggbb", "window": ..., "beam": ...}`: frames of doors and windows, beams over open passages |
+| `kinds` | `{name: {"up": [material, "#rrggbb", {options}], "low": [...], "h": height of the lower part, "rail": colour of the strip between them, "skirt": skirting board, "bands": [[height, width, "#rrggbb"], ...]}}` |
+| `"<floor>"` | `{"*": kind of every other room, "<label>" or "@x,y": kind of that room, "faces": [[kind, x0, y0, x1, y1], ...], "inside": [rooms], "pillars": 0}`. `"a\|b"`: a for solid walls, b for breakable ones. `faces`: single walls whose face lies in that box (with a last `"pillars"` only posts, round or square, up to .8 m). `inside`: rooms whose walls were taken for outer ones. Boxes as high as the room are clad like its walls unless `pillars` is 0 |
+| `looks` | `{"<floor>": {"*", "<label>", "@x,y" (the room there) or "@@x,y" (the one thing there): {type: look}}}` |
+| `stairs` | `{"kinds": {name: {tread, riser, side, post, hand: colours, "rail": "bars", "cables", "solid", "panes" or "none", "open": no risers, "fat": stone balusters}}, "<floor>": {"*" or "@@x,y": name}}` |
+
+Materials: `plaster` (`worn`: how much has fallen off, `under`: what shows there), `brick`, `stone`, `rubble`, `ashlar`, `blocks`, `concrete`, `boards` and `corrugated` (`lying`), `panel`, `paper` (`look`: stripes or damask), `tile`,
+`marble`, `metal`, `osb`, `shell` (Labs' white plates), `bars` (coloured light strips); `s` is the size of one piece in metres.
+Looks: shelf `plain books files archive bins cartons jars bar clothes cubes` (`cubes`: a room divider with square holes), cabinet `plain wood glass filing kitchen`, desk `office exec work lab`, counter `wood steel display`, rack `server guns`, box `steel`.
+`python rooms.py <model folder> <props.json> rooms.png` draws every room it finds with its number and names; a name that fits no room is reported by the build.
+
 ## props/exact/<map id>.json: measured walls and openings
 
 Bullet marks in recorded matches lie on the true faces of walls, frames and sills, and feet show the lanes through the doors.

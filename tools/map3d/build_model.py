@@ -42,6 +42,7 @@ import exact  # noqa: E402
 import hills  # noqa: E402
 import houses  # noqa: E402
 import lean as tilt  # noqa: E402
+import rooms  # noqa: E402
 import skins  # noqa: E402
 import stray  # noqa: E402
 import under as beneath  # noqa: E402
@@ -2154,6 +2155,7 @@ def main(work, mid, svg=None, hd=False):
             if art is not None and (g.get('doors') or g.get('windows')):
                 g['signs'] = signs(model, {**fl, 'set': [], **g}, np.where(art[..., 3] > 128, art[..., :3].min(-1), 0).astype(np.uint8))
             g.pop('set', None)
+    rooms.apply(model, props)
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 
