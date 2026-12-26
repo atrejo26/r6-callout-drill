@@ -1744,6 +1744,9 @@ def signs(model, fl, pic):
             new, was = (x, y, w, t), min((o for o in fl.get('set') or [] if o[0] == key), key=lambda o: math.dist(o[5], (x, y)), default=None)
             if key == 'doors' and any(math.hypot(q[0] - x, q[1] - y) < .3 for q in fl.get('arch', []) + fl.get('low', [])):
                 continue
+            if was and math.dist(was[5], (x, y)) < .03 and abs(was[2][0] * math.cos(math.radians(deg)) + was[2][1] * math.sin(math.radians(deg))) < .7:
+                w, t, deg = t, w, deg + 90                     # deeper than wide
+                new = (x, y, w, t)
             c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
             if was and math.dist(was[5], (x, y)) < .03:         # look where it is drawn, not where it really is
                 (x, y), w, t = was[1], was[3], was[4]
@@ -1940,14 +1943,18 @@ def main(work, mid, svg=None, hd=False):
         close(fl)
         true = (real or {}).get('floors', {}).get(str(base(n)))
         if true and not is_roof:
-            opened, faces = exact.apply(fl, true, f'{folder} floor {n}')
+            opened, faces = exact.apply(fl, true, f'{folder} floor {n}', [to_m(p['pts']) for q, p in parts.items() if base(q) == base(n)])
             exact.things(fl['props']['items'], faces)
+            exact.flights(fl['props'].get('stairs', []), true.get('flights', []))
             for key, into, usual in (('doors', 'low', 4), ('windows', 'sash', 4)):       # heights of their own: [head] or [sill, head]
                 for o in true.get(key, []):
                     if len(o) > usual and any(math.dist(np.mean(p[0][:4], 0), o[:2]) < .06 for p in fl.get(key, [])):
                         fl.setdefault(into, []).append([*o[:2], *o[4:]])
             fl['set'], fl['faces'] = opened, faces                # both taken out again before the model is written
         over = [([[x * M, (H - y) * M] for x, y in p['pts']], p['z']) for q, p in parts.items() if base(q) == base(n) + 1 and p['z'] < -.3] if not is_roof else []
+        if not is_roof and base(n) + 1 in fits:                    # and under a sunken place in it
+            k2, x2, y2 = fits[base(n) + 1]
+            over += [([[(x * k2 + x2) * M, (H - y * k2 - y2) * M] for x, y in lv['pts']], lv['z']) for lv in extras.get(str(base(n) + 1), {}).get('levels', []) if lv['z'] < -.3 and 'slope' not in lv]
         if over:
             exact.lowered(fl, over)
         for key in ('low', 'arch', 'fixed', 'sash'):               # an opening lower than a door, such as a hearth one looks through; one without a door in it; a window nobody gets through
@@ -1956,7 +1963,9 @@ def main(work, mid, svg=None, hd=False):
                 x, y = fit(*(leans[n].foot((x, y)) if key == 'sash' and n in leans else leans[n].move_point(x, y) if n in leans else (x, y)))
                 near = min(mids, key=lambda c: np.hypot(c[0] - x * M, c[1] - (H - y) * M))
                 if np.hypot(near[0] - x * M, near[1] - (H - y) * M) > 1:
-                    print(f'  !! {folder} floor {n}: no opening at the {key} place {x:.0f},{y:.0f}')
+                    if not any(base(q) == base(n) for q in parts):
+                        print(f'  !! {folder} floor {n}: no opening at the {key} place {x:.0f},{y:.0f}')
+                    continue
                 fl[key] = [q for q in fl.get(key, []) if math.dist(q[:2], near) > .05] + [[*(round(v, 3) for v in near), *h]]      # one given by hand goes first
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(base(n), []) if own is None or part_at(p['x'], p['y'], base(n)) == n for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
@@ -2090,6 +2099,11 @@ def main(work, mid, svg=None, hd=False):
             for it, part in zip(row, parts):
                 if any(part):
                     it += [None, None, 0, None, None, None][len(it) - 7:] + [part]
+    for lo, hi in zip(model['floors'], model['floors'][1:]):
+        if hi['n'] == lo['n'] + 1:
+            moved = exact.flush((lo, *lo.get('parts', [])), (hi, *hi.get('parts', [])))
+            if moved:
+                print(f"{folder} floors {lo['n']} and {hi['n']}: {moved} outer walls brought into one plane")
     faces = {fl['n']: [f for g in (fl, *fl.get('parts', [])) for f in g.pop('faces', [])] for fl in model['floors']}
     for fl in model['floors']:
         for g in (fl, *fl.get('parts', [])):
@@ -2102,7 +2116,7 @@ def main(work, mid, svg=None, hd=False):
                 lv = lv | {'slope': [[round((x * k + fx) * M, 3), round((H - y * k - fy) * M, 3), z] for x, y, z in lv['slope']]}
             sink(fl, lv, [((x * k + fx) * M, (H - y * k - fy) * M) for x, y in lv['pts']])
             under = [g for f in model['floors'] if f['n'] == n - 1 for g in (f, *f.get('parts', []))]
-            if lv['z'] < -.35 and under:       # the wall tops of the floor below look out of it: they wear its picture
+            if lv['z'] < -.35 and under and 'slope' in lv:       # the wall tops of the floor below look out of it: they wear its picture
                 over = unary_union([region(g.get(key, [])) for g in under for key in ('walls', 'soft', 'windows', 'doors')])
                 fl['levels'][-1]['ledge'] = poly_rings(over & region(fl['levels'][-1]['r']) - region(fl['levels'][-1]['foot'][1]))
     for lo, fl in zip(model['floors'], model['floors'][1:]):      # the same round stairs and open halls

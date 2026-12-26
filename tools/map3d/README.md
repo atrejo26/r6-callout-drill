@@ -206,7 +206,10 @@ Per floor, in the model's metres: `faces` `[nx, ny, d, from, to]` (a wall face n
 `windows` `[x, y, degrees, width, (sill, head)]`, `thin` and `thick` (usual walls). `exact.py` moves every face of the drawn walls to
 its true place: to the measured one, else in line with one, else to the other side of its wall, else to the usual thickness. An
 opening takes the thickness of the wall it is in, a gap beside a door that is narrower than drawn is closed with wall, and folds where two faces cross
-are cut. No object is added or removed; furniture that stood against a wall follows it, and so do cameras, extinguishers and pipes. Where a part of the
+are cut. Walls a few degrees askew are squared unless they are drawn slanted over more than 0.6 m, a face that goes on with another offset gets a
+real step, and an outline that would cross itself stays back only at that corner (`settle`). Outer walls drawn within 0.1 m of each other on two
+floors go into one plane (`flush`), as do the sides of openings. Openings deeper than wide are known by their wall's direction (`deep`).
+`flights` holds measured stairs in metres. No object is added or removed; furniture that stood against a wall follows it, and so do cameras, extinguishers and pipes. Where a part of the
 floor above lies lower (`split`), the walls below are cut at its edge and end lower there (`lowered`). `DRAWN=1 python3 build_model.py ...` builds the walls as drawn, for comparison and
 for measuring again. The files hold no names and nothing of the matches but these numbers. `props/ground` (heights of the land) was measured in the same way.
 

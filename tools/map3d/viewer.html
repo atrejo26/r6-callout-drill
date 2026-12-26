@@ -2121,12 +2121,12 @@ function buildFixtures(f, z) {
 // each opening is a rectangle across its wall: returns centre, unit direction along the wall, length, thickness
 function opening(ring) {
   let best = 0, d = [1, 0];
-  ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > best) { best = l; d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; } });
+  ring.forEach((a, i) => { if (i && ring.deep) return; const b = ring[(i + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > best) { best = l; d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; } });
   const u = ring.map(p => p[0] * d[0] + p[1] * d[1]), v = ring.map(p => p[1] * d[0] - p[0] * d[1]);
   const u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
-  return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0 };
+  return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0, deep: ring.deep };
 }
-const framed = o => o.l >= 0.5 && o.t <= 1.2 && o.l >= o.t;
+const framed = o => o.l >= 0.5 && o.t <= 1.2 && (o.deep || o.l >= o.t);
 // one sheet of glass in the middle of each window, with a mullion about every 1.2 m
 function panes(polys, z, f) {
   const list = [];
@@ -3087,6 +3087,8 @@ function clearMap() {
 function show(model) {
   clearMap(); moving = SHARP; late = 0;
   M = model;
+  for (const f of M.floors) for (const g of [f, ...f.parts || []]) for (const c of g.deep || [])       // doors and windows deeper than wide: their first side runs along the wall
+    for (const p of [...g.doors, ...g.windows]) if (Math.hypot((p[0][0][0] + p[0][2][0]) / 2 - c[0], (p[0][0][1] + p[0][2][1]) / 2 - c[1]) < 0.2) p[0].deep = true;
   FH0 = FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;

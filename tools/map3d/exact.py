@@ -9,11 +9,13 @@ other side of their wall, or the usual thickness. Points are neither added nor t
 import json
 import math
 import os
+import re
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
+from shapely.validation import explain_validity
 
 KEYS = ('walls', 'soft', 'windows', 'doors', 'headers')
 
@@ -35,6 +37,17 @@ def oblong(ring):
     if np.hypot(*a) < np.hypot(*b):
         a, b = b, a
     return r.mean(0), a / np.hypot(*a), float(np.hypot(*a)), float(np.hypot(*b))
+
+
+def lying(ring, u0):
+    """the same, for an opening known to run along u0, though it may be deeper than wide"""
+    c, u, w, t = oblong(ring)
+    if u0 is not None:
+        if abs(u @ u0) < .7:
+            u, w, t = np.array([-u[1], u[0]]), t, w
+        if u @ u0 < 0:
+            u = -u
+    return c, u, w, t
 
 
 class Side:
@@ -130,10 +143,18 @@ def arms(fl, soft):
                     f.append([cell])
 
 
-def apply(fl, data, name=''):
-    """Moves the faces of floor fl. data: this floor's entry; returns the openings as (old, new) oblongs and the moved faces."""
+def apply(fl, data, name='', cuts=()):
+    """Moves the faces of floor fl. data: this floor's entry; cuts: outlines along which it was split into parts;
+    returns the openings as (old, new) oblongs and the moved faces."""
+    specks(fl)
+    level(fl)
     arms(fl, data.get('soft', []))
     S = sides(fl)
+    if cuts:                                                    # where a wall was cut in two is no face of it
+        line = unary_union([Polygon(c).exterior for c in cuts])
+        for s in S:
+            if not s.inner and s.L > .03 and max(line.distance(Point(*z)) for z in (s.a, s.b, s.c)) < .13:
+                s.inner = True
     thin, thick = data.get('thin', .17), data.get('thick', .34)
     F = [(np.array(f[:2]), *f[2:5]) for f in data.get('faces', [])]
     free = [s for s in S if not s.inner]
@@ -186,19 +207,21 @@ def apply(fl, data, name=''):
                 if abs(turn) > .985 and on > .6 * s.L and abs(d * np.sign(turn) + T / 2 - s.d) < 1:
                     s.by, s.sure = float(d * np.sign(turn) + T / 2 - s.d), 3
                     break
-    # faces with marks of their own
-    for s in free:
-        if s.by is not None or s.L < .08:
-            continue
-        best = None
-        for n, d, s0, s1 in F:
-            if n @ s.n > .985 and abs(d - s.d) < .45:
-                on = min(s.s1, s1) - max(s.s0, s0)
-                if on > .3 * s.L or on > .6:
-                    r = (on - 2 * abs(d - s.d), d - s.d)
-                    best = max(best or r, r)
-        if best:
-            s.by, s.sure = float(best[1]), 2
+    # faces with marks of their own; a short one rather goes along with the long one it is in line with
+    def own(lo, hi, reach):
+        for s in free:
+            if s.by is not None or not lo <= s.L < hi:
+                continue
+            best = None
+            for n, d, s0, s1 in F:
+                if n @ s.n > .985 and abs(d - s.d) < reach:
+                    on = min(s.s1, s1) - max(s.s0, s0)
+                    if on > .3 * s.L or on > .6:
+                        r = (on - 2 * abs(d - s.d), d - s.d)
+                        best = max(best or r, r)
+            if best:
+                s.by, s.sure = float(best[1]), 2
+    own(.4, 1e9, .45)
     # faces in one line, also across doors
     order = sorted(free, key=lambda s: (round(math.degrees(math.atan2(s.n[1], s.n[0])) / 2), s.d))
     lines, last = [], None
@@ -218,6 +241,7 @@ def apply(fl, data, name=''):
         for s in sure:                                          # a step of less than 3 cm is none
             q = [(p.L, p.by) for p in sure if abs(p.by - s.by) < .03 and max(s.s0 - p.s1, p.s0 - s.s1, 0) < 6]
             s.by = float(np.average([b for _, b in q], weights=[l for l, _ in q]))
+    own(.08, .4, .2)
     # the rest: from the other side of the wall, or as thick as such walls are
     for s in free:
         if s.by is None and s.th < 1.2:
@@ -258,39 +282,59 @@ def apply(fl, data, name=''):
     moved, bad, rings = [], 0, {}
     for s in S:
         rings.setdefault(id(s.ring), []).append(s)
+    flags = [f for f in (fl.get('out'), fl.get('glow'), (fl.get('skin') or {}).get('at')) if f]
     for key in KEYS:
-        for poly in fl.get(key) or []:
+        for i, poly in enumerate(fl.get(key) or []):
             new = []
             for ring in poly:
                 E = rings[id(ring)]
                 closed = len(ring) > 1 and ring[0] == ring[-1]
-                for scale in (1, .5, 0):
-                    for _ in range(30):                         # a short piece between two that move towards each other keeps a little
-                        q = corner(E, scale)
-                        turned = [i for i, e in enumerate(E) if e.L > .04 and (q[(i + 1) % len(q)] - q[i]) @ e.t < .012]
-                        if not turned:
-                            break
-                        for i in turned:
-                            for e in (E[i - 1], E[(i + 1) % len(E)]):
-                                e.by *= .8
-                    if scale == 0 or fits(q, E):
+                for _ in range(30):                             # a short piece between two that move towards each other keeps a little
+                    q = corner(E, 1)
+                    turned = [i for i, e in enumerate(E) if e.L > .04 and (q[(i + 1) % len(q)][0] - q[i][-1]) @ e.t < .012]
+                    if not turned:
                         break
-                bad += scale < 1
+                    for i in turned:
+                        for e in (E[i - 1], E[(i + 1) % len(E)]):
+                            e.by *= .8
+                q, held_back = settle(E)
+                bad += held_back
                 new.append((ring, q, closed))
-            for ring, q, closed in new:
-                pts = [[round(float(x), 3), round(float(y), 3)] for x, y in q]
+            for j, (ring, q, closed) in enumerate(new):
+                for f in flags:                                 # a step between two sides looks like the one before it
+                    row = f.get(key) or []
+                    if i < len(row) and row[i] and j < len(row[i]) and row[i][j] and len(row[i][j]) >= len(q):
+                        r = row[i][j]
+                        more = [v for k, c in enumerate(q) for v in ([r[k - 1 if k else len(q) - 1]] if len(c) > 1 else []) + [r[k]]] + list(r[len(q):])
+                        row[i][j] = ''.join(more) if isinstance(r, str) else more
+                pts = [[round(float(x), 3), round(float(y), 3)] for c in q for x, y in c]
                 ring[:] = pts + ([list(pts[0])] if closed else [])
-    align(fl)
+    align(fl, {id(ring): u for _, _, u, _, _, ring in before})
+    jambs(fl)
+    slant = square(fl, S)
     spikes = tidy(fl)
     mended = mend(fl, held)
+    slant += square(fl, S)
+    spikes += fingers(fl) + bumps(fl, S)
     done = [(k, c, u, w, t, *oblong(ring[:4])) for k, c, u, w, t, ring in before]
+    for _, _, u, _, _, c2, u2, _, _, ring in [(*d, b[-1]) for d, b in zip(done, before)]:
+        if abs(u @ u2) < .7:                                    # deeper than wide: its first side tells which way it lies
+            closed = ring[0] == ring[-1]
+            r = [list(z) for z in (ring[:-1] if closed else ring)]
+            r = r[1:] + r[:1]
+            ring[:] = r + ([list(r[0])] if closed else [])
+            e = np.array(r[1]) - np.array(r[0])
+            if abs(e @ u) < .7 * np.hypot(*e):
+                r = r[1:] + r[:1]
+                ring[:] = r + ([list(r[0])] if closed else [])
+            fl.setdefault('deep', []).append([round(float(v), 3) for v in c2])
     n = sum(s.L for s in free if s.sure == 2), sum(s.L for s in free if s.sure == 1), sum(s.L for s in free)
-    print(f'{name}: real walls: {n[0] / max(n[2], 1):.0%} of the faces measured, {n[1] / max(n[2], 1):.0%} in line with such; {len(opened)} of {len(done)} openings set, {mended} gaps beside them closed, {spikes} spikes cut' + (f'; {bad} outlines kept back' if bad else ''))
+    print(f'{name}: real walls: {n[0] / max(n[2], 1):.0%} of the faces measured, {n[1] / max(n[2], 1):.0%} in line with such; {len(opened)} of {len(done)} openings set, {mended} gaps beside them closed, {spikes} spikes cut, {slant} slants squared' + (f'; {bad} outlines held back somewhere' if bad else ''))
     return done, [s for s in free if s.L > .1]
 
 
 def corner(E, scale):
-    """the ring's points once each side has moved outwards by its .by"""
+    """the ring's corners once each side has moved outwards by its .by: one point each, two where a face goes on with a step"""
     out = []
     for p, q in zip([E[-1]] + E[:-1], E):                       # the point where p ends and q starts
         x = q.a
@@ -299,20 +343,378 @@ def corner(E, scale):
             a, b = x + p.n * p.by * scale, x + q.n * q.by * scale
             k = ((b - a)[0] * q.t[1] - (b - a)[1] * q.t[0]) / cross
             y = a + p.t * k
-            if np.hypot(*(y - x)) > 1.6:
+            if np.hypot(*(y - x)) > 1.6 or abs(cross) < .5 and np.hypot(*(y - x)) > .45:
                 y = x + (p.n * p.by + q.n * q.by) * scale / 2
+        elif abs(p.by - q.by) * scale > .012 and min(p.L, q.L) > .04 and p.t @ q.t > 0:
+            out.append([x + p.n * p.by * scale, x + q.n * q.by * scale])
+            continue
         else:
             y = x + ((p.n * p.by * p.L + q.n * q.by * q.L) / max(p.L + q.L, 1e-6)) * scale
-        out.append(y)
-    return np.array(out)
+        out.append([y])
+    return out
 
 
-def fits(q, E):
-    """still an outline, and no side has turned round"""
-    for i, s in enumerate(E):
-        if s.L > .04 and (q[(i + 1) % len(q)] - q[i]) @ s.t < .004:
-            return False
-    return len(q) < 3 or Polygon(q).is_valid
+def settle(E):
+    """The ring's corners once its sides have moved. Where it would cross itself, the sides there stay back, and only those. -> corners, whether any did"""
+    back = False
+    for _ in range(60):
+        q = corner(E, 1)
+        turned = [i for i, s in enumerate(E) if s.L > .04 and (q[(i + 1) % len(q)][0] - q[i][-1]) @ s.t < .004]
+        near = {(i + o) % len(E) for i in turned for o in (-1, 0, 1)}
+        if not turned:
+            pts = [z for c in q for z in c]
+            P = Polygon(pts) if len(pts) > 2 else None
+            if P is None or P.is_valid:
+                return q, back
+            at = [float(v) for v in re.findall(r'-?[\d.]+(?:e-?\d+)?', explain_validity(P).split('[')[-1])[:2]]
+            if len(at) < 2:
+                break
+            line = [LineString([q[i][-1], q[(i + 1) % len(q)][0]]).distance(Point(at)) for i in range(len(E))]
+            near = {i for i, d in enumerate(line) if d < max(.02, min(line) + .02)}
+            near |= {(i + o) % len(E) for i in near for o in (-1, 1)}
+        back = True
+        for i in near:
+            E[i].by *= .6
+    for s in E:
+        s.by = 0.
+    return corner(E, 1), True
+
+
+def level(fl):
+    """A door or window drawn a few degrees askew lies as the wall does."""
+    long = []
+    for key in ('walls', 'soft'):
+        for poly in fl.get(key) or []:
+            for ring in poly:
+                r = np.array(ring, float)
+                for a, b in zip(r, np.roll(r, -1, 0)):
+                    if np.hypot(*(b - a)) > .6:
+                        long.append((a, b, float(np.hypot(*(b - a)))))
+    for key in ('doors', 'windows'):
+        for poly in fl.get(key) or []:
+            ring = poly[0]
+            if len(ring) - (ring[0] == ring[-1]) != 4:
+                continue
+            c, u, w, t = oblong(ring[:4])
+            best = None
+            for a, b, L in long:
+                d = (b - a) / L
+                d = d if d @ u > 0 else -d
+                off = abs(d[0] * u[1] - d[1] * u[0])
+                if d @ u > .9 and np.hypot(*((a + b) / 2 - c)) < L / 2 + w / 2 + .4 and (best is None or off < best[0]):
+                    best = (off, d)
+            if best and .012 < best[0] < .11:
+                d = best[1]
+                v = np.array([-d[1], d[0]])
+                m = [((np.array(z) - c) @ u > 0, (np.array(z) - c) @ np.array([-u[1], u[0]]) > 0) for z in ring]
+                ring[:] = [[round(float(x), 3) for x in c + d * (w / 2 if i else -w / 2) + v * (t / 2 if j else -t / 2)] for i, j in m]
+
+
+def specks(fl):
+    """Holes in a wall smaller than a hand are faults of the drawing."""
+    for key in ('walls', 'soft'):
+        for i, poly in enumerate(fl.get(key) or []):
+            for j in range(len(poly) - 1, 0, -1):
+                if Polygon(poly[j]).area < .03:
+                    del poly[j]
+                    for flags in (fl.get('out'), fl.get('glow'), (fl.get('skin') or {}).get('at')):
+                        row = (flags or {}).get(key) or []
+                        if i < len(row) and row[i] and j < len(row[i]):
+                            del row[i][j]
+
+
+def bumps(fl, S):
+    """A short step out of a wall and back, or into it, where none is drawn, comes from faces that moved apart: the wall goes straight on."""
+    flags = [f for f in (fl.get('out'), fl.get('glow'), (fl.get('skin') or {}).get('at')) if f]
+    drawn = [s for s in S if .03 < s.L < .95]
+    n = 0
+    for key in ('walls', 'soft'):
+        for i, poly in enumerate(fl.get(key) or []):
+            for j, ring in enumerate(poly):
+                closed = ring[0] == ring[-1]
+                while len(ring) - closed > 6:
+                    m = len(ring) - closed
+                    q = np.array(ring[:m], float)
+                    for k in range(m):
+                        z = [q[(k + o) % m] for o in range(-2, 4)]
+                        e = [b - a for a, b in zip(z, z[1:])]              # along, step, the bump's face, step back, along
+                        l = [max(float(np.hypot(*x)), 1e-9) for x in e]
+                        if not (l[2] < .7 and .012 < l[1] < .5 and .012 < l[3] < .5 and l[0] > .05 and l[4] > .05):
+                            continue
+                        t = e[2] / l[2]
+                        if min(e[0] @ t / l[0], e[4] @ t / l[4]) < .99 or max(abs(e[1] @ t) / l[1], abs(e[3] @ t) / l[3]) > .1 or e[1] @ e[3] > 0:
+                            continue
+                        c = (z[2] + z[3]) / 2
+                        if any(abs(s.t @ t) > .98 and np.hypot(*(s.c - c)) < .45 and abs(s.L - l[2]) < .25 for s in drawn):
+                            continue
+                        # the face goes to the nearer of its neighbours' lines
+                        new = [q[o] for o in range(m) if o not in (k, (k + 1) % m)]
+                        gone = {k, (k + 1) % m}
+                        put = z[4] - t * l[2] if l[3] <= l[1] else z[1] + t * l[2]
+                        if l[3] <= l[1]:                                    # keeps the first step, shorter: its end moves
+                            new, gone, spot, at = [x.copy() for x in q], {(k + 1) % m, (k + 2) % m}, k, put
+                        else:
+                            new, gone, spot, at = [x.copy() for x in q], {(k - 1) % m, k}, (k + 1) % m, put
+                        new[spot] = at
+                        new = [x for o, x in enumerate(new) if o not in gone]
+                        P = Polygon(new)
+                        if P.is_valid and P.area > .6 * Polygon(q).area:
+                            break
+                    else:
+                        break
+                    for h in flags:
+                        row = h.get(key) or []
+                        if i < len(row) and row[i] and j < len(row[i]) and row[i][j] and len(row[i][j]) >= m:
+                            r = list(row[i][j])
+                            if spot == k:                                   # the long side after the bump now starts at its foot
+                                r[k] = r[(k + 2) % m]
+                            r = [x for o, x in enumerate(r) if o not in gone]
+                            row[i][j] = ''.join(r) if isinstance(row[i][j], str) else r
+                    ring[:] = [[round(float(x), 3) for x in y] for y in new]
+                    if closed:
+                        ring.append(list(ring[0]))
+                    n += 1
+    return n
+
+
+def jambs(fl):
+    """The small piece of wall between a door or window and a breakable wall fills just that gap, as thick as the opening."""
+    soft = unary_union([Polygon(q[0], q[1:]).buffer(0) for q in fl.get('soft') or [] if len(q[0]) > 2])
+    if soft.is_empty:
+        return
+    for poly in fl.get('walls') or []:
+        ring = poly[0]
+        P = Polygon(ring).buffer(0)
+        if len(poly) > 1 or P.is_empty or P.area > .3 or not P.intersects(soft) and P.distance(soft) > .05:
+            continue
+        for key in ('doors', 'windows'):
+            for o in fl.get(key) or []:
+                if len(o[0]) - (o[0][0] == o[0][-1]) != 4 or Polygon(o[0]).distance(P) > .04:
+                    continue
+                c, u, w, t = oblong(o[0][:4])
+                v = np.array([-u[1], u[0]])
+                q = (np.array(ring, float) - c) @ np.array([u, v]).T
+                sg = 1 if q[:, 0].mean() > 0 else -1
+                if abs(q[:, 1]).max() > t / 2 + .09 or (q[:, 0] * sg).max() > w / 2 + 1:
+                    continue
+                cut = soft.intersection(LineString([c + u * sg * (w / 2 - .02), c + u * sg * (w / 2 + 1.1)]))
+                if cut.is_empty:
+                    continue
+                far = min(float((np.array(z) - c) @ u) * sg for g in getattr(cut, 'geoms', [cut]) for z in g.coords)
+                if (q[:, 0] * sg).max() < far - .08:              # something else lies between the two
+                    continue
+                far = max(far, w / 2 + .012)
+                new = [c + u * sg * a + v * b for a, b in ((w / 2, -t / 2), (far, -t / 2), (far, t / 2), (w / 2, t / 2))]
+                if (Polygon(new).exterior.is_ccw) != (Polygon(ring).exterior.is_ccw):
+                    new.reverse()
+                i = next(k for k, z in enumerate(fl['walls']) if z is poly)
+                for flags in (fl.get('out'), fl.get('glow'), (fl.get('skin') or {}).get('at')):
+                    row = (flags or {}).get('walls') or []
+                    if i < len(row) and row[i] and row[i][0]:       # each side looks like the side of the old piece that faces the same way
+                        r, m = row[i][0], len(ring) - (ring[0] == ring[-1])
+                        if len(r) < m:
+                            continue
+                        e = np.roll(np.array(ring[:m], float), -1, 0) - np.array(ring[:m], float)
+                        look = [r[int(np.argmax(e @ (np.array(b) - np.array(a)) / max(math.dist(a, b), 1e-6)))] for a, b in zip(new, new[1:] + new[:1])]
+                        row[i][0] = ''.join(look) if isinstance(r, str) else look
+                new = [[round(float(x), 3) for x in z] for z in new]
+                ring[:] = new + ([list(new[0])] if ring[0] == ring[-1] else [])
+                break
+            else:
+                continue
+            break
+
+
+def fingers(fl):
+    """Parts of a wall no thicker than 4 cm, and slits no wider, left by faces that moved: gone."""
+    flags = [f for f in (fl.get('out'), fl.get('glow'), (fl.get('skin') or {}).get('at')) if f]
+    n = 0
+    for key in ('walls', 'soft'):
+        for i, poly in enumerate(fl.get(key) or []):
+            for j, ring in enumerate(poly):
+                closed = ring[0] == ring[-1]
+                while len(ring) - closed > 5:
+                    m = len(ring) - closed
+                    q = np.array(ring[:m], float)
+                    for k in range(m):
+                        a, b, c, d = (q[(k + o) % m] for o in (-1, 0, 1, 2))
+                        e, f, g = b - a, c - b, d - c
+                        le, lf, lg = (float(np.hypot(*z)) for z in (e, f, g))
+                        if not (.004 < lf < .04 and le > .02 and lg > .02 and e @ g < -.97 * le * lg):
+                            continue
+                        if le <= lg:                                # the point on the longer side opposite the shorter one's start
+                            z, keep = c + g / lg * min(le, lg), 0
+                        else:
+                            z, keep = b - e / le * lg, 1
+                        new = [q[o] for o in range(m) if o not in (k, (k + 1) % m)]
+                        at = [o for o in range(m) if o not in (k, (k + 1) % m)].index((k - 1) % m) + 1
+                        new.insert(at, z)
+                        if Polygon(new).is_valid and Polygon(new).area > .6 * Polygon(q).area:
+                            break
+                    else:
+                        break
+                    for h in flags:
+                        row = h.get(key) or []
+                        if i < len(row) and row[i] and j < len(row[i]) and row[i][j] and len(row[i][j]) >= m:
+                            r = list(row[i][j])
+                            nr = [r[o] for o in range(m) if o not in (k, (k + 1) % m)]
+                            nr.insert(at, r[(k + 1) % m])
+                            row[i][j] = ''.join(nr) if isinstance(row[i][j], str) else nr
+                    ring[:] = [[round(float(x), 3) for x in z] for z in new]
+                    if closed:
+                        ring.append(list(ring[0]))
+                    n += 1
+    return n
+
+
+def square(fl, S):
+    """What is drawn straight stays straight: an edge that came out slanted, where nothing slanted is drawn, becomes a corner or a step.
+    It goes on in line with what it touches."""
+    flags = [f for f in (fl.get('out'), fl.get('glow'), (fl.get('skin') or {}).get('at')) if f]
+    long = [(s.c, d, s.L) for s in S if s.L > .6 for d in (s.t, np.array([-s.t[1], s.t[0]]))]       # small bits of an outline are crooked themselves
+    if not long:
+        return 0
+    C, D, L0 = (np.array([d[k] for d in long]) for k in range(3))
+    def ways(c, reach=.7):
+        near = np.hypot(*(C - c).T) < L0 / 2 + reach
+        return D[near]
+    rough = {}                                                  # rock and round things: most of the outline follows no straight side
+    for s in S:
+        if s.L > .02:
+            d = ways(s.c)
+            r = rough.setdefault(id(s.ring), [0., 0.])
+            r[0] += s.L
+            r[1] += s.L * (len(d) == 0 or np.abs(d @ np.array([-s.t[1], s.t[0]])).min() > .06)
+    n = 0
+    edges = lambda own: [(np.array(r[k], float), np.array(r[(k + 1) % len(r)], float)) for key in ('walls', 'soft', 'doors', 'windows') for q in fl.get(key) or [] for r in q if r is not own for k in range(len(r) - (r[0] == r[-1]))]
+    for key in ('walls', 'soft'):
+        for i, poly in enumerate(fl.get(key) or []):
+            for j, ring in enumerate(poly):
+                closed = ring[0] == ring[-1]
+                r = rough.get(id(ring))
+                if r and r[1] > .35 * r[0]:
+                    continue
+                for _ in range(12):
+                    m = len(ring) - closed
+                    q = np.array(ring[:m], float)
+                    todo = None
+                    for k in range(m):
+                        a, b = q[k], q[(k + 1) % m]
+                        e = b - a
+                        l = float(np.hypot(*e))
+                        if not .03 < l < 2.2:
+                            continue
+                        near = ways((a + b) / 2)
+                        if not len(near):
+                            continue
+                        side = np.abs(near @ np.array([-e[1], e[0]])) / l             # sine of the angle to each drawn side
+                        if side.min() < .05:
+                            continue
+                        u = near[side.argmin()]
+                        v = np.array([-u[1], u[0]])
+                        off = float(e @ v)
+                        if abs(off) < .012:
+                            continue
+                        todo = k, a, b, u, v, off, l
+                        break
+                    if not todo:
+                        break
+                    k, a, b, u, v, off, l = todo
+                    p, z = q[(k - 1) % m], q[(k + 2) % m]
+                    along = lambda w: abs(w @ v) < .06 * max(np.hypot(*w), 1e-9)
+                    before, after = along(a - p), along(z - b)
+                    c1, c2 = b - v * off, a + v * off                      # on in line with a; in line with b
+                    if before != after:
+                        c = c1 if before else c2
+                    else:
+                        others = edges(ring)
+                        def fit(d):                                         # how much of what it touches lies on that line
+                            t = 0.
+                            for f, g in others:
+                                w = g - f
+                                lw = np.hypot(*w)
+                                if lw > .05 and along(w) and abs((f - d) @ v) < .02 and min(np.hypot(*(f - a)), np.hypot(*(f - b)), np.hypot(*(g - a)), np.hypot(*(g - b))) < .5:
+                                    t += min(lw, 1)
+                            return t
+                        f1, f2 = fit(a), fit(b)
+                        if abs(f1 - f2) > .05:
+                            c = c1 if f1 > f2 else c2
+                        else:                                                # the smaller piece of wall
+                            c = min((c1, c2), key=lambda c: Polygon([*q[:k + 1], c, *q[k + 1:]]).buffer(0).area)
+                    new = [*q[:k + 1], c, *q[k + 1:]]
+                    N = Polygon(new)
+                    if not N.is_valid:
+                        c = c2 if c is c1 else c1
+                        new = [*q[:k + 1], c, *q[k + 1:]]
+                        N = Polygon(new)
+                        if not N.is_valid:
+                            break
+                    look = []
+                    for f in flags:
+                        row = f.get(key) or []
+                        r = row[i][j] if i < len(row) and row[i] and j < len(row[i]) and row[i][j] and len(row[i][j]) >= m else None
+                        look.append((f, r and [*r[:k + 1], r[k], *r[k + 1:]]))
+                    ring[:] = [[round(float(x), 3), round(float(y), 3)] for x, y in new]
+                    # points in the middle of a straight side go
+                    t = 0
+                    while t < len(ring) and len(ring) > 4:
+                        x, y, w = (np.array(ring[(t + o) % len(ring)], float) for o in (-1, 0, 1))
+                        g, h = y - x, w - y
+                        lg, lh = np.hypot(*g), np.hypot(*h)
+                        if min(lg, lh) < .004 or abs(g[0] * h[1] - g[1] * h[0]) < .004 * lg * lh:
+                            look = [(f, r and [v for o, v in enumerate(r) if o != ((t - 1) % len(ring) if lg < lh else t)]) for f, r in look]
+                            del ring[t]
+                        else:
+                            t += 1
+                    if closed:
+                        ring.append(list(ring[0]))
+                    for f, r in look:
+                        if r:
+                            f[key][i][j] = ''.join(r) if isinstance(f[key][i][j], str) else r
+                    n += 1
+    return n
+
+
+def flush(low, high):
+    """Outer walls drawn in one plane on two floors stand in one plane: the one with more marks says where. low, high: a floor and its parts, each."""
+    group = lambda fls: [(g, f) for g in fls for f in g.get('faces') or [] if f.out and f.L > .4]
+    A, B, moves, n = group(low), group(high), {}, 0
+    for gb, b in B:
+        best = None
+        for ga, a in A:
+            if a.n @ b.n > .995 and abs(a.d - b.d) < .1:
+                on = min(a.s1, b.s1) - max(a.s0, b.s0)
+                if on > .4 * min(a.L, b.L) and (best is None or on > best[0]):
+                    best = (on, ga, a)
+        if not best:
+            continue
+        _, ga, a = best
+        pa, pb = a.d + a.by, b.d + b.by
+        if not .012 < abs(pa - pb) < .4:
+            continue
+        g, f, to = (gb, b, pa) if a.L * (a.sure == 2) >= b.L * (b.sure == 2) else (ga, a, pb)
+        moves.setdefault(id(f), (g, f, to))
+    for g, f, to in moves.values():
+        was, u = f.d + f.by, np.array([-f.n[1], f.n[0]])
+        for key in KEYS:
+            for poly in g.get(key) or []:
+                for ring in poly:
+                    r = np.array(ring, float)
+                    s = r @ u
+                    hit = (np.abs(r @ f.n - was) < .012) & (s > f.s0 - .5) & (s < f.s1 + .5)
+                    if hit.sum() < 2:
+                        continue
+                    r[hit] += f.n * (to - was)
+                    if Polygon(r).is_valid and Polygon(r).area > .3 * Polygon(ring).area:
+                        old = oblong(ring[:4]) if key in ('doors', 'windows') and len(ring) - (ring[0] == ring[-1]) == 4 else None
+                        ring[:] = [[round(float(x), 3), round(float(y), 3)] for x, y in r]
+                        if old:
+                            for i, e in enumerate(g.get('set') or []):
+                                if e[0] == key and math.dist(e[5], old[0]) < .02:
+                                    g['set'][i] = (*e[:5], *oblong(ring[:4]))
+        f.by = to - f.d
+        n += 1
+    return n
 
 
 def slabs(fl, faces):
@@ -338,12 +740,9 @@ def slabs(fl, faces):
                         if on / s.L > best:
                             best, s.by = on / s.L, f.by
                 E.append(s)
-            for scale in (1, .5):
-                q = corner(E, scale)
-                if fits(q, E):
-                    pts = [[round(float(x), 3), round(float(y), 3)] for x, y in q]
-                    ring[:] = pts + ([list(pts[0])] if closed else [])
-                    break
+            q, _ = settle(E)
+            pts = [[round(float(x), 3), round(float(y), 3)] for c in q for x, y in c]
+            ring[:] = pts + ([list(pts[0])] if closed else [])
 
 
 def across(solid, p, v, c, reach=.7):
@@ -359,7 +758,7 @@ def across(solid, p, v, c, reach=.7):
     return best and best[1:]
 
 
-def align(fl):
+def align(fl, way={}):
     """An opening is as thick as the wall it is in and lies in line with it; so does the short piece of wall beside a door."""
     def band(ring, c, u, w, solid):
         v = np.array([-u[1], u[0]])
@@ -378,9 +777,9 @@ def align(fl):
             ring = poly[0]
             if len(ring) - (ring[0] == ring[-1]) != 4:
                 continue
-            c, u, w, t = oblong(ring[:4])
+            c, u, w, t = lying(ring[:4], way.get(id(ring)))
             b = band(ring, c, u, w, solid) if t < 1 else None
-            if b:
+            if b and abs(b[2] - b[1] - t) < .2 and abs(b[1] + b[2]) < .4:        # and not the length of a wall that crosses there
                 v, lo, hi = b
                 ring[:] = [[round(float(z), 3) for z in np.array(q) + v * ((lo if (np.array(q) - c) @ v < 0 else hi) - (np.array(q) - c) @ v)] for q in ring]
     # jambs: short pieces with an opening or a breakable wall on both sides, wider than those
@@ -395,7 +794,7 @@ def align(fl):
             u = box[k + 1] - box[k]
             w = float(np.hypot(*u))
             c = box[:4].mean(0)
-            if w < .02 or w > .8:
+            if w < .02 or w > 1.6:
                 continue
             u = u / w
             v = np.array([-u[1], u[0]])
@@ -433,7 +832,7 @@ def joined(fl):
             if len(poly[0]) - (poly[0][0] == poly[0][-1]) == 4:
                 c, u, w, t = oblong(poly[0][:4])
                 v = np.array([-u[1], u[0]])
-                hit = {sg: next_to(L, poly[0], c + u * sg * w / 2, u * sg, v, t, .12) for sg in (1, -1)}
+                hit = {sg: next_to(L, poly[0], c + u * sg * w / 2, u * sg, v, t, .5) for sg in (1, -1)}
                 out.append((key, i, poly[0], u, {sg: bool(h) for sg, h in hit.items()}))
     return out
 
@@ -442,16 +841,12 @@ def mend(fl, held):
     """Where the true opening is narrower than the drawn one and the wall beside it did not come along: the wall is drawn up to it, or a piece added."""
     n = 0
     for key, i, ring, u0, touch in held:
-        c, u, w, t = oblong(ring[:4])
-        if u @ u0 < 0:
-            u = -u
+        c, u, w, t = lying(ring[:4], u0)
         v = np.array([-u[1], u[0]])
         for sg in (1, -1):
-            if not touch[sg]:
-                continue
             e, d = c + u * sg * w / 2, u * sg
             hit = next_to(pieces(fl), ring, e, d, v, t)
-            if not hit or hit[0] < .012 or hit[0] > 1.25:
+            if not hit or hit[0] < .012 or hit[0] > (1.25 if touch[sg] else .3):
                 continue
             g, k, q, P = hit
             n += 1
@@ -550,11 +945,28 @@ def things(items, S):
                 by = -e[1]                                      # the wall steps back by that much
                 if it[3 + k] < .16 and not (ends[0] and ends[1]):
                     it[1], it[2] = it[1] + u[0] * sg * by, it[2] + u[1] * sg * by
-                elif it[3 + k] + by > .1:
+                    n += 1
+                    continue
+                by = min(by, max(.1, min(.25, .33 * it[3 + k])))        # no more than the paint can have hidden
+                if it[3 + k] + by > .1:
                     it[3 + k] = it[3 + k] + by
                     it[1], it[2] = it[1] + u[0] * sg * by / 2, it[2] + u[1] * sg * by / 2
                 n += 1
         it[1:5] = [round(float(q), 3) for q in it[1:5]]
+    return n
+
+
+def flights(stairs, rows):
+    """Flights of stairs at their measured places: rows [x, y, width, length, degrees, from, to] in metres. The picture on them still comes from where they are drawn."""
+    n = 0
+    for x, y, w, l, deg, lo, hi in rows:
+        near = [s for s in stairs if s['kind'] == 'flight' and abs((s.get('rot', 0) - deg + 180) % 360 - 180) < 8 and math.dist((s['x'], s['y']), (x, y)) < 1.3 and abs(s['from'] - lo) + abs(s['to'] - hi) < .6]
+        if not near:
+            continue
+        s = min(near, key=lambda s: math.dist((s['x'], s['y']), (x, y)))
+        s.setdefault('pic', [s['x'], s['y'], s['w'], s['l']])
+        s.update({'x': x, 'y': y, 'w': w, 'l': l, 'from': lo, 'to': hi})
+        n += 1
     return n
 
 
