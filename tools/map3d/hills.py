@@ -6,7 +6,8 @@ the art tells it (steps, doors, ladders), on 1F's pixels. Above 1F's floor it is
 at "rest" towards the picture's edge. With "lands" too, [[outline, height], ...], the ground is level inside each
 outline (null: as the points tell; a list of points of its own: a smooth surface through these) and falls or climbs over bare rock between them, out to the end of the far picture. "decks", [[outline, hole, ...], ...], are
 paved level with 1F and end in a wall down to the land, or are "deck_thick" metres thick with the land running on below, in the colours of "below": [box of clean sloping ground, box of the lowest]; "hang" are outlines whose things belong to a deck though they stick out over
-its edge. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
+its edge. "measured": [[x, y, height], ...] are heights known for sure (props/ground/<map>.json,
+where players of recorded matches walked), which the ground takes over whatever the rest says. "open": outlines of stairwells outside 1F's floor, left without ground. Everything here is in metres, x east and y north.
 """
 from collections import Counter
 
@@ -105,7 +106,21 @@ class Hills:
             self.far = dict(nx=nx, ny=ny, z=[int(v) for v in np.round(fz * 100).ravel()], full=''.join('01'[int(v)] for v in full.ravel()), cut=[])
             return
         gx, gy = np.meshgrid(rect[0] + np.arange(self.nx + 1) * self.dx, rect[1] + np.arange(self.ny + 1) * self.dy)
-        self.z = np.round(spread(P, rest, rect, gx, gy), 2)
+        self.z = np.round(spread(P, rest, rect, gx, gy), 2) if len(P) else np.full(gx.shape, float(rest))
+
+    def measure(self, P, reach=14.0):
+        """Take over measured heights P (n x 3): the ground runs through them, and what lies around is moved along with
+        the nearest of them, less and less up to "reach" metres away, where the old shape is left as it was."""
+        P = np.asarray(P, float)
+        r = P[:, 2] - np.array([self.at(x, y, bare=True) for x, y, _ in P])
+        gx, gy = np.meshgrid(self.rect[0] + np.arange(self.nx + 1) * self.dx, self.rect[1] + np.arange(self.ny + 1) * self.dy)
+        G, move = np.c_[gx.ravel(), gy.ravel()], []
+        for part in np.array_split(G, len(G) // 2000 + 1):
+            d = ((part[:, None] - P[None, :, :2]) ** 2).sum(-1)
+            w = 1 / (d + 0.05) ** 2
+            t = np.clip((reach - np.sqrt(d.min(1))) / (reach - 3.0), 0, 1)
+            move.append((w @ r) / w.sum(1) * t * t * (3 - 2 * t))
+        self.z = np.round(self.z + np.concatenate(move).reshape(gx.shape), 2)
 
     def stand(self, x, y):
         """Where a thing drawn at x, y has its foot."""
@@ -368,6 +383,8 @@ def apply(model, spec, to_m):
         lands = [[[[e + (v - e) * (1 - (h if isinstance(h, (int, float)) else 0) / eye[2]) for v, e in zip(q, eye)] for q in ring], h, *more] for ring, h, *more in lands]
     hills = Hills(points, spec.get('rest', 0), ground['rect'], step=spec.get('step', 1.0), lands=lands, far=ground['far']['rect'], rock=spec.get('rock', 1.0))
     hills.eye = eye
+    if spec.get('measured'):
+        hills.measure([[*to_m(x, y), h] for x, y, h in spec['measured']])
     rings, parts = first.get('outer') or [p[0] for p in first['slab']], first.get('parts', [])
     pits = [[to_m(*q) for q in r] for r in spec.get('open', [])] + (ground.pop('open', []) if 'decks' in spec else [])
     whole = Polygon()
@@ -379,10 +396,11 @@ def apply(model, spec, to_m):
     if 'decks' in spec or 'hang' in spec:                    # there, heights count from 1F's level
         hills.level = unary_union([*(Polygon(g.exterior) for g in getattr(whole, 'geoms', [whole]) if not g.is_empty), *(Polygon([to_m(*q) for q in r]).buffer(0) for r in spec.get('hang', []))]).buffer(0.15)
         prepare(hills.level)
-    full, cut = hills.cells(unary_union([Polygon(r).buffer(0) for r in rings + pits]), -model['storey'] - 0.6 if 'decks' in spec else None)
+    deep = -model.get('heights', {}).get(0, -model['storey'])
+    full, cut = hills.cells(unary_union([Polygon(r).buffer(0) for r in rings + pits]), -deep - 0.6 if 'decks' in spec else None)
     below = next((f for f in model['floors'] if f['n'] == 0), {})
     ground['hills'] = dict(nx=hills.nx, ny=hills.ny, rest=hills.rest, z=[int(v) for v in np.round(hills.z * 100).ravel()], full=full, cut=cut,
-                           base=base_walls(hills, rings, model['storey'], below.get('doors', []), below.get('soft', []),
+                           base=base_walls(hills, rings, deep, below.get('doors', []), below.get('soft', []),
                                            [p for f in (first, *parts) for k in ('walls', 'soft', 'windows', 'doors') for p in f[k]], parts))
     if hills.far:
         ground['hills']['far'] = hills.far

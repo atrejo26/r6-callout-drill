@@ -145,8 +145,10 @@ let M = null;            // the model being shown
 let FH = 4.2;            // floor to floor, metres; set per map
 const SLAB = 0.35;       // floor thickness
 let WALL = FH - SLAB;    // wall height
+let FH0 = FH;            // the usual storey; where a map gives the height of each floor, FH and WALL are those of the floor being built
+const onFloor = n => { FH = M.heights && (n === 0 || M.heights[n + 1] !== undefined) ? elev(n + 1) - elev(n) : FH0; WALL = FH - SLAB; };
 const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5, HEADER = 2.5;
-const elev = n => (n - 1) * FH - (n < 1 ? sunk : 0);   // 1F at ground level
+const elev = n => M?.heights?.[n] ?? (n - 1) * FH0 - (n < 1 ? sunk : 0);   // 1F at ground level
 let sunk = 0;            // a Basement that lies deeper than a storey
 
 
@@ -2179,12 +2181,16 @@ const lows = [], patches = [];
 let ground = null, far = null, street = null, skyline = null, town = null, upper = null, choices = [];
 const spawns = [];
 // part of a floor that lies lower or higher: its picture there, and the sides down or up to it
-function level({ r, z: dz, c, foot, ledge }, z, top) {
+function level({ r, z: dz, c, foot, ledge, s: ramp }, z, top) {
   const g = new THREE.ShapeGeometry(shapes(r)).rotateX(-Math.PI / 2).translate(0, z + dz, 0), out = [new THREE.Mesh(g, top)];
-  const lo = Math.min(dz, 0), hi = dz > 0 ? dz : -SLAB, p = [];           // within the slab its own edge is the side
+  const [A, B] = ramp || [], run = ramp && (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2;
+  const at = (x, y) => ramp ? A[2] + (B[2] - A[2]) * Math.min(1, Math.max(0, ((x - A[0]) * (B[0] - A[0]) + (y - A[1]) * (B[1] - A[1])) / run)) : dz;
+  if (ramp) { const q = g.attributes.position; for (let i = 0; i < q.count; i++) q.setY(i, z + at(q.getX(i), -q.getZ(i))); g.computeVertexNormals(); }
+  const lo = Math.min(dz, 0), hi = ramp ? 0 : dz > 0 ? dz : -SLAB, p = [];           // within the slab its own edge is the side
   if (hi - lo > 0.01 && (dz > 0 || dz < -SLAB)) for (const ring of r.flat()) ring.forEach((a, i) => {
     const b = ring[(i + 1) % ring.length];
-    p.push(a[0], z + lo, -a[1], b[0], z + lo, -b[1], b[0], z + hi, -b[1], a[0], z + lo, -a[1], b[0], z + hi, -b[1], a[0], z + hi, -a[1]);
+    const l = ramp ? at(...a) : lo, m = ramp ? at(...b) : lo;
+    p.push(a[0], z + l, -a[1], b[0], z + m, -b[1], b[0], z + hi, -b[1], a[0], z + l, -a[1], b[0], z + hi, -b[1], a[0], z + hi, -a[1]);
   });
   if (p.length) {
     const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); s.computeVertexNormals();
@@ -2241,6 +2247,7 @@ function underlay(f, z) {
 function buildFloors() {
 for (const f of M.floors) {
   const isRoof = f.name === 'Roof';
+  onFloor(f.n);
   const group = new THREE.Group(); group.name = f.name;
   const walls = new THREE.Group(), asBuilt = new THREE.Group(), outer = [];
   let props, lids, softfloor = null, marked = null;
@@ -2288,8 +2295,9 @@ for (const f of M.floors) {
   const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE, f.skin ? skinMat(f.skin) : BURIED, BURIED];
   let lines = [];
   const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) { const l = outline(m); walls.add(l); lines.push(l); } };
-  if (part) {                                 // below the thresholds of doors that lead up, and below the higher floor's edge
-    add(prism(f.under || [], z, z - part.dz - SLAB, [WALL_TOP, WALL_SIDE], true), false);
+  const rise = part ? -part.dz : Math.max(0, ...(f.parts || []).map(p => p.dz));
+  if (part || f.under || f.sides) {           // below the thresholds of doors that lead up, and below the higher floor's edge
+    if (rise > SLAB) add(prism(f.under || [], z, z + rise - SLAB, [WALL_TOP, WALL_SIDE], true), false);
     for (const m of ledges(f.sides || [], z)) group.add(m);
   }
   if (!isRoof) {
@@ -2362,10 +2370,11 @@ for (const f of M.floors) {
   const marks = [];
   const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + low(x, y) + h, -y); group.add(o); marks.push(o); };
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
-  for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
+  for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH0 : 3);
   scene.add(group);
   floors.push({ outer, marks, marked, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
+onFloor(1);
 // street / surroundings, at ground level
 if (M.ground) {
   const r = M.ground.rect;
@@ -2462,7 +2471,8 @@ if (M.ground) {
   town.traverse(o => { o.userData.casts = o.castShadow; });
   skyline = buildProps({ props: { items: all.filter(i => tall(i) && !stays(i)), paths: paths.filter(p => up(p) && !pathStays(p)) } }, -0.04, ground.material, true);
   for (const c of M.ground.caves || []) skyline.add(...cave(c, ground.material));
-  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), clean.length ? aloft : ground.material, true));
+  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) { onFloor(f.n); floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), clean.length ? aloft : ground.material, true)); }
+  onFloor(1);
   if (lows.length) upper.add(...lows);
   scene.add(street, skyline, town, upper);
 }
@@ -3052,7 +3062,7 @@ function clearMap() {
 function show(model) {
   clearMap(); moving = SHARP; late = 0;
   M = model;
-  FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
+  FH0 = FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;
   fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);

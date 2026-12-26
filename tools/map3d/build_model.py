@@ -47,6 +47,7 @@ import under as beneath  # noqa: E402
 PX = 6.0             # render pixels per SVG unit
 M_PER_UNIT = 0.16    # metres per SVG unit (door, pillar and wall sizes put it at 0.15-0.18)
 M = M_PER_UNIT / PX  # metres per pixel
+DM = M                 # the scale by which shapes are recognised in the art; the size limits below were tuned to it
 ALPHA = 150          # floor art fainter than this is shadow, not floor
 FACADE = 27          # outer layer of an outer wall (kernel size: about half that in px)
 LINTEL = 36          # thickest wall a door or window can sit in, px
@@ -226,7 +227,7 @@ def street_picture(art, rect, box, pic_dir, mk, hd, keep=(), blank=(), trees=(),
         f = s * box[2] / mk['slab'].shape[1]
         q = np.array(ring_ if isinstance(ring_[0], (list, tuple)) else [[ring_[0], ring_[1]], [ring_[2], ring_[1]], [ring_[2], ring_[3]], [ring_[0], ring_[3]]], float)
         q = q * f + (np.array(box[:2]) - rect[:2]) * s
-        e = max(2, int(0.12 / M * f))
+        e = max(2, int(0.12 / DM * f))
         (u, v), (u1, v1) = np.maximum(q.min(0).astype(int) - 3 * e, 0), np.minimum(q.max(0).astype(int) + 3 * e, img.shape[1::-1])
         m = np.zeros((v1 - v, u1 - u), np.float32)
         cv2.fillPoly(m, [np.int32(np.round(q - [u, v]))], 1)
@@ -592,7 +593,7 @@ def void_mask(d, n, below):
     k = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r))
     v = cv2.morphologyEx(v, cv2.MORPH_OPEN, k(31))
     num, lab, st, _ = cv2.connectedComponentsWithStats(v, 8)
-    keep = st[:, 4] > 30 / (M * M)
+    keep = st[:, 4] > 30 / (DM * DM)
     keep[0] = False
     return cv2.morphologyEx(keep[lab].astype(np.uint8), cv2.MORPH_CLOSE, k(15))
 
@@ -646,7 +647,7 @@ def floor_masks(d, n):
     # which gaps are doors and windows is told from the cores; then they grow to the walls' full thickness, too. The white
     # lines along a door's symbol are thinner than any wall.
     walls = (cv2.morphologyEx(to_edge(core, mn, a), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)) | slim[0]) & (1 - soft) & (1 - slim[1])
-    L = int(2.5 / M)
+    L = int(2.5 / DM)
     band = cv2.morphologyEx(walls | soft, cv2.MORPH_CLOSE, np.ones((1, L), np.uint8)) | cv2.morphologyEx(walls | soft, cv2.MORPH_CLOSE, np.ones((L, 1), np.uint8))
     windows = thicken(slim[1], band) & (1 - soft) & (1 - slim[2]) & (1 - walls)
     doors = thicken(slim[2], band) & (1 - soft) & (1 - windows) & (1 - walls)
@@ -684,7 +685,7 @@ def open_walls(walls, soft, windows, mn, mx, a, n):
     # a wall-thick band; that band is the lintel over the door.
     faint = ((a > 200) & (mn > 170) & (mx - mn < 40)).astype(np.uint8)
     sym = cv2.dilate(faint & (1 - cv2.dilate(walls, k(3))), k(7))
-    L = int(2.5 / M)
+    L = int(2.5 / DM)
     gap = (cv2.morphologyEx(walls, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (L, 1))) |
            cv2.morphologyEx(walls, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (1, L))))
     gap = gap & (1 - walls) & (1 - soft) & (1 - windows)
@@ -754,7 +755,7 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
             if area < 100:
                 continue
             cx, cy = x + w / 2, y + h / 2
-            hw, hh = (size / M / 2, size / M / 2) if size else (w / 2 - 6, h / 2 - 6)
+            hw, hh = (size / DM / 2, size / DM / 2) if size else (w / 2 - 6, h / 2 - 6)
             m[int(cy - hh):int(cy + hh), int(cx - hw):int(cx + hw)] = 1
         return m
     ring = lambda m, r: cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_RECT, (r, r))) & (1 - m)
@@ -771,7 +772,7 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
         s = s & (1 - cut) if void is None else s & (1 - cut) & (1 - void)
         sky = boxes('sl') & s
         mk['skylight'], mk['skylight_rim'] = sky, ring(sky, 7) & s
-        mk['parapet'] = s & (1 - cv2.erode(s, k(int(0.35 / M))))
+        mk['parapet'] = s & (1 - cv2.erode(s, k(int(0.35 / DM))))
         for x0, y0, x1, y1 in extra.get('norail', []):   # a way onto the roof
             mk['parapet'][y0:y1, x0:x1] = 0
         mk['hatch'] = boxes('fh', 1.45) & s & (1 - sky)      # lids on a kerb
@@ -789,7 +790,7 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
         if 'hatches' in extra:         # centres by hand, where a wall hides part of the symbol
             hatch[:] = 0
             for x, y in extra['hatches']:
-                r = round(1.45 / M / 2)
+                r = round(1.45 / DM / 2)
                 hatch[y - r:y + r, x - r:x + r] = 1
         hatch &= s
         mk['hatch'], mk['hatch_rim'] = hatch, ring(hatch, 7) & s & (1 - hatch)
@@ -820,7 +821,7 @@ def finish(d, n, mk, void, upper, roof, extra, lean=None):
         e[y0:y1, x0:x1] = 0
     rail = e & (1 - cv2.dilate(solid, k(11)))
     num, lab, st, _ = cv2.connectedComponentsWithStats(rail, 8)
-    keep = np.maximum(st[:, 2], st[:, 3]) > 0.6 / M      # no stray bits
+    keep = np.maximum(st[:, 2], st[:, 3]) > 0.6 / DM      # no stray bits
     keep[0] = False
     mk['rail'] = keep[lab].astype(np.uint8)
     return mk
@@ -845,7 +846,7 @@ def open_air(mk, covered):
     bare = (half(covered * 255) < 128).astype(np.uint8)
     free = cv2.copyMakeBorder(free, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1)
     bare = cv2.copyMakeBorder(bare, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1)
-    r = 1.2 / M / 2                    # a gap under 2.4 m is a doorway
+    r = 1.2 / DM / 2                    # a gap under 2.4 m is a doorway
     core = (cv2.distanceTransform(cv2.copyMakeBorder(free, 1, 1, 1, 1, cv2.BORDER_REPLICATE), cv2.DIST_L2, 5)[1:-1, 1:-1] > r).astype(np.uint8)
     core[0], core[-1], core[:, 0], core[:, -1] = 1, 1, 1, 1
     def vote(m, edge):
@@ -882,11 +883,11 @@ def face_sides(ring, hole, out, solid):
             continue
         d /= ln
         nv = np.array([d[1], -d[0]]) * sign
-        m = max(1, int(ln * M / 0.15))
+        m = max(1, int(ln * DM / 0.15))
         t = (np.arange(m) + 0.5) / m * ln
         see = np.full(m, -1)
         for off in (0.45, 0.25):
-            xy = np.round(p + d * t[:, None] + nv * off / M).astype(int)
+            xy = np.round(p + d * t[:, None] + nv * off / DM).astype(int)
             x, y = np.clip(xy[:, 0], 0, w - 1), np.clip(xy[:, 1], 0, h - 1)
             ok = solid[y, x] == 0
             see[ok] = out[y, x][ok]
@@ -900,7 +901,7 @@ def face_sides(ring, hole, out, solid):
         parts = [[a, b, see[a]] for a, b in zip(cuts, cuts[1:])]
         i = 0
         while len(parts) > 1 and i < len(parts):      # drop bits shorter than 0.4 m
-            if (parts[i][1] - parts[i][0]) * ln / m * M < 0.4:
+            if (parts[i][1] - parts[i][0]) * ln / m * DM < 0.4:
                 j = i - 1 if i else 1
                 parts[j] = [min(parts[i][0], parts[j][0]), max(parts[i][1], parts[j][1]), parts[j][2]]
                 parts.pop(i)
@@ -1046,7 +1047,7 @@ def texture(d, n, out, mk=None, mirror=False, hd=False, cloths=(), paint=(), pai
             base = Image.fromarray(a, 'RGBA')
     if mk is not None:   # soft contact shadow where walls meet the floor
         solid = (mk['walls'] | mk['facade'] | mk['soft'] | mk['windows'] | mk['parapet'] | mk.get('parapet_up', 0)).astype(np.float32)
-        ao = cv2.GaussianBlur(solid, (0, 0), 0.22 / M) * 0.55 + cv2.GaussianBlur(solid, (0, 0), 0.8 / M) * 0.3
+        ao = cv2.GaussianBlur(solid, (0, 0), 0.22 / DM) * 0.55 + cv2.GaussianBlur(solid, (0, 0), 0.8 / DM) * 0.3
         f = np.clip(1 - ao, 0.45, 1)
         f = (cv2.resize(f, base.size) if hd else f)[..., None]
         a = np.array(base).astype(np.float32)
@@ -1116,22 +1117,22 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
         best = None
         for d in np.arange(0, 360, 7.5):
             dx, dy = np.sin(np.radians(d)), -np.cos(np.radians(d))
-            t = np.arange(0, 5 / M, 2)
+            t = np.arange(0, 5 / DM, 2)
             X, Y = np.clip((x + dx * t).astype(int), 0, w - 1), np.clip((y + dy * t).astype(int), 0, h - 1)
             free = solid[Y, X] == 0
             if not free.any():
                 continue
             i0 = int(np.argmax(free))                   # out of the wall, if it starts in one
             blocked = np.flatnonzero(~free[i0:])
-            run = (blocked[0] if len(blocked) else len(t) - i0) * 2 * M
-            score = run - 3 * i0 * 2 * M
+            run = (blocked[0] if len(blocked) else len(t) - i0) * 2 * DM
+            score = run - 3 * i0 * 2 * DM
             if best is None or score > best[0]:
                 best = (score, d, x + dx * t[i0], y + dy * t[i0])
         if best is None:
             return x, y, 0
         _, d, x, y = best
         dist, lab = cv2.distanceTransformWithLabels((solid == 0).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
-        for r in (int(1.6 / M), int(3.5 / M)):          # no wall that near: rather a long way off than in mid-air
+        for r in (int(1.6 / DM), int(3.5 / DM)):          # no wall that near: rather a long way off than in mid-air
             X0, Y0 = max(0, int(x) - r), max(0, int(y) - r)
             ys, xs = np.nonzero((solid & (1 - shut))[Y0:Y0 + 2 * r, X0:X0 + 2 * r])
             if len(xs):
@@ -1142,7 +1143,7 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
             if np.hypot(wx - x, wy - y) > 2:
                 d = np.degrees(np.arctan2(x - wx, -(y - wy)))
             else:                                       # drawn on the wall itself: away from it, not along it
-                r = int(.4 / M)
+                r = int(.4 / DM)
                 Y, X = np.mgrid[max(0, wy - r):min(h, wy + r + 1), max(0, wx - r):min(w, wx + r + 1)]
                 free = (solid[Y, X] == 0) & (np.hypot(X - wx, Y - wy) <= r)
                 if free.any() and np.hypot(X[free].mean() - wx, Y[free].mean() - wy) > .15 * r:
@@ -1229,7 +1230,7 @@ def split_off(extra, pts, lean=None):
 
 def share_out(masks, fits, whole, parts):
     """Which of the parts of a floor each wall, door and piece of floor belongs to: a wall goes with the lowest room beside
-    it and stands on that one's floor, a door with the highest, which has its threshold. parts: {number: "split" entry},
+    it and stands on that one's floor, a door with the highest, which has its threshold. parts: {number: "split" entry} ("z" may be above 0 too),
     its "pts" in the whole floor's picture, by the feet of walls. Adds 'own' to each part's masks, and 'under': the wall below a door that belongs to a higher part."""
     size = masks[whole]['slab'].shape
     ell = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
@@ -1247,13 +1248,13 @@ def share_out(masks, fits, whole, parts):
     height = {whole: 0, **{q: p['z'] for q, p in parts.items()}}
     owner = np.zeros(size, np.float32) + whole
     left = (mk['walls'] | mk['facade'] | mk['soft']) > 0
-    for q in sorted(parts, key=height.get):
+    for q in sorted(height if max(height.values()) > 0 or any(p.get('less') for p in parts.values()) else parts, key=height.get):
         owner[rooms[q] > 0] = q
-        near = left & (cv2.dilate(rooms[q], ell(round(parts[q].get('reach', .5) / M))) > 0)
+        near = left & (cv2.dilate(rooms[q], ell(round(parts.get(q, {}).get('reach', .5) / DM))) > 0)
         owner[near] = q
         left &= ~near
-    core = cv2.morphologyEx(rooms[whole], cv2.MORPH_OPEN, ell(round(.2 / M)))          # slivers of floor along a wall go with it
-    sliver = (rooms[whole] > 0) & (cv2.dilate(core, ell(round(.1 / M))) == 0)
+    core = cv2.morphologyEx(rooms[whole], cv2.MORPH_OPEN, ell(round(.2 / DM)))          # slivers of floor along a wall go with it
+    sliver = (rooms[whole] > 0) & (cv2.dilate(core, ell(round(.1 / DM))) == 0)
     if sliver.any():
         far = (sliver | (mk['slab'] == 0)).astype(np.uint8)
         _, lab = cv2.distanceTransformWithLabels(far, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
@@ -1261,7 +1262,7 @@ def share_out(masks, fits, whole, parts):
         by[lab[far == 0]] = owner[far == 0]
         owner[sliver] = by[lab[sliver]]
         rooms[whole] = rooms[whole] * (1 - sliver.astype(np.uint8))
-    under = {q: np.zeros(size, np.uint8) for q in parts}
+    under = {q: np.zeros(size, np.uint8) for q in height}
     num, lab = cv2.connectedComponents((mk['doors'] | mk['windows']), connectivity=8)
     for i in range(1, num):
         ys, xs = np.nonzero(lab == i)
@@ -1284,13 +1285,15 @@ def share_out(masks, fits, whole, parts):
         masks[q]['own'] = own if q == whole else carry(own, whole, q)
         if q != whole:
             masks[q]['under'] = carry(under[q], whole, q)
+        elif under[q].any():
+            masks[q]['under'] = under[q]
 
 
 def edges_open(fl, parts):
     """Where a higher part of a floor ends beside a lower one without a wall: lines for the viewer to close below the slab."""
     levels = [(0, fl)] + [(p['dz'], p) for p in parts]
-    walls = unary_union([region(f[key]) for _, f in levels for key in ('walls', 'soft', 'windows', 'doors')] + [region(p['under']) for p in parts]).buffer(.04)
-    for z, p in levels[1:]:
+    walls = unary_union([region(f[key]) for _, f in levels for key in ('walls', 'soft', 'windows', 'doors')] + [region(p.get('under', [])) for _, p in levels]).buffer(.04)
+    for z, p in levels:
         for z2, higher in levels:
             if z2 > z:
                 line = region(higher['slab']).boundary.intersection(region(p['slab']).buffer(.12)).difference(walls)
@@ -1314,7 +1317,7 @@ def sink(fl, lv, ring):
     part = Polygon(ring).buffer(0)
     rings = poly_rings
     fl.setdefault('outer', [p[0] for p in fl['slab']])         # where the ground outside ends
-    fl.setdefault('levels', []).append(dict(r=rings(whole & part), z=lv['z'], **({'c': lv['side']} if lv.get('side') else {})))
+    fl.setdefault('levels', []).append(dict(r=rings(whole & part), z=lv['z'], **({'c': lv['side']} if lv.get('side') else {}), **({'s': lv['slope']} if lv.get('slope') else {})))
     if lv['z'] < 0:                                            # its walls go down to it: outer faces, inner faces
         foot = region([p for key in ('walls', 'soft', 'windows', 'facade') for p in fl.get(key, [])]) & part.buffer(.05, join_style=2)
         edge = foot - unary_union([Polygon(r).buffer(0) for r in fl['outer']]).buffer(-.12, join_style=2)
@@ -1330,7 +1333,11 @@ def sink(fl, lv, ring):
             if part.contains(Point(it[1], it[2])):
                 it += [None] * (10 - len(it))
                 it[8] = it[8] or 0
-                it[9] = round((it[9] or 0) + lv['z'], 3)
+                z = lv['z']
+                if lv.get('slope'):
+                    a, b = np.array(lv['slope'])
+                    z = a[2] + (b[2] - a[2]) * np.clip((np.array(it[1:3]) - a[:2]) @ (b - a)[:2] / ((b - a)[:2] @ (b - a)[:2]), 0, 1)
+                it[9] = round((it[9] or 0) + float(z), 3)
 
 
 def hold(fl):
@@ -1761,8 +1768,12 @@ def main(work, mid, svg=None, hd=False):
     pf = os.path.join(HERE, 'props', mid + '.json')
     props = json.load(open(pf)) if os.path.exists(pf) else {}
     extras = props.get('floors', {})
-    global M, ALPHA, FACADE, LINTEL, TRIM, THIN, FACES
+    gf = os.path.join(HERE, 'props', 'ground', mid + '.json')
+    if os.path.exists(gf) and 'street' in extras:            # the ground as measured
+        extras['street'].setdefault('hills', {'rest': 0, 'points': []})['measured'] = json.load(open(gf))
+    global M, DM, ALPHA, FACADE, LINTEL, TRIM, THIN, FACES
     M = props.get('metres_per_px', M)      # the floor art's zoom differs between maps
+    DM = props.get('drawn_per_px', M)
     ALPHA, FACADE = props.get('alpha', ALPHA), props.get('facade', FACADE)
     LINTEL, TRIM = props.get('lintel', LINTEL), props.get('facade_trim', TRIM)
     THIN, FACES = props.get('thin_walls', THIN), props.get('faces', FACES)
@@ -1787,11 +1798,16 @@ def main(work, mid, svg=None, hd=False):
     top = model['storey'] - 0.35                                      # wall height in viewer.html
     leans = {n: tilt.Lean(*extras[str(n)]['lean'], top, extras[str(n)].get('upright', ())) for n in ns if 'lean' in extras.get(str(n), {})}
     # "split": parts of a floor that lie lower are built as floors of their own (1.9, 1.8, ... for the 2F's) and then joined
-    parts, storeys = {}, {}
+    # "heights": how high each floor really lies over 1F, for the storeys of a building differ
+    rise = {int(n): z for n, z in props.get('heights', {}).items()}
+    lies = lambda n: rise.get(n, (n - 1) * model['storey'] - (props.get('sunk', 0) if n < 1 else 0))
+    if rise:
+        model['heights'] = rise
+    parts, storeys = {}, {n: lies(n + 1) - lies(n) for n in ns if n + 1 in ns}
     for n in ns:
         for i, p in enumerate(extras.get(str(n), {}).get('split', []), 1):
             q = round(n - i / 10, 1)
-            parts[q], storeys[q] = p, model['storey'] - p['z']
+            parts[q], storeys[q] = p, storeys.get(n, model['storey']) - p['z'] - p.get('less', 0)      # "less": a ceiling that much lower
             extras[str(q)] = split_off(extras[str(n)], p['pts'], leans.get(n))
             if n in leans:                                   # their floor is farther from the camera, their walls are taller
                 c, *F = extras[str(n)]['lean']
@@ -1869,8 +1885,8 @@ def main(work, mid, svg=None, hd=False):
         air = open_air(solids, covered(n)) if outside else None
         inner = {}
         if not is_roof:                      # blocks closed off for good are drawn as solid wall: their tops get a field inside the outline
-            ring = lambda r: np.ones((int(r / M / k) * 2 + 1,) * 2, np.uint8)
-            closed = polys(cv2.dilate(cv2.erode(mk['walls'], ring(.62)), ring(.42)), min_area=1.2 / (M / k) ** 2)
+            ring = lambda r: np.ones((int(r / DM / k) * 2 + 1,) * 2, np.uint8)
+            closed = polys(cv2.dilate(cv2.erode(mk['walls'], ring(.62)), ring(.42)), min_area=1.2 / (DM / k) ** 2)
             if closed:
                 fl['closed'] = [[to_m(r) for r in p] for p in closed]
         if not is_roof:                      # an outline runs through its outermost pixels: without this every door, window and
@@ -2052,6 +2068,8 @@ def main(work, mid, svg=None, hd=False):
         n = fl['n']
         k, fx, fy = fits[n]
         for lv in extras.get(str(n), {}).get('levels', []):
+            if 'slope' in lv:                  # [[x, y, height], [x, y, height]]: a ramp, "z" its lower end
+                lv = lv | {'slope': [[round((x * k + fx) * M, 3), round((H - y * k - fy) * M, 3), z] for x, y, z in lv['slope']]}
             sink(fl, lv, [((x * k + fx) * M, (H - y * k - fy) * M) for x, y in lv['pts']])
             under = [g for f in model['floors'] if f['n'] == n - 1 for g in (f, *f.get('parts', []))]
             if lv['z'] < -.35 and under:       # the wall tops of the floor below look out of it: they wear its picture
