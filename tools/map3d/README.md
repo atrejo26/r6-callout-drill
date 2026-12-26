@@ -4,7 +4,7 @@ Work in progress. The web app shows it in a "3D maps (beta)" tab, off by default
 generated `3d/` folder at the root of the repository (the `--app` command below, from the `--hd` models, with
 callouts.json's map ids). `build_model.py` turns R6Calls' floor art into a 3D model,
 `viewer.html` shows it, and `props/<map id>.json` holds everything placed or corrected by hand.
-`props/bank.json` is the finished reference: read it before starting another map.
+`props/bank.json` is the finished reference: read it before starting another map. What is estimated or unsure on each map is listed in `OPEN-POINTS.md`.
 
     python3 tools/map3d/build_model.py <work> <map id>              # model.json + textures
     python3 -I tools/map3d/make_demo.py <work>/model/<map> out.html # one self-contained page
