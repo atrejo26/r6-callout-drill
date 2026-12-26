@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-xw2IaQEMN/LzwMkB73TPxMKnGJscHKs8zzBExi0WXqw=' 'sha256-NuaScxUm/th9EL8fSKPyXIZRANeaNwPEmahi6YgiBRM=' 'sha256-IhmWpl6F/FGxKK4T1nLR5DtA/tDVLvZYUttYeqiL7gI='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-xw2IaQEMN/LzwMkB73TPxMKnGJscHKs8zzBExi0WXqw=' 'sha256-NuaScxUm/th9EL8fSKPyXIZRANeaNwPEmahi6YgiBRM=' 'sha256-e/cI4CXArkZ1TvDMvHQgRBdQNitZ0zfw/9yLPhcHej4='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>3D map preview</title>
 <meta name="claude:search" content="Interactive 3D floor plans of nine Rainbow Six Siege maps: Bank, Border, Chalet, Clubhouse, Villa, Nighthaven Labs, Fortress, Kafe and Lair. Pick a map and a floor, look from overhead like a match replay, tilt and zoom, or fly through the rooms in freecam. Shows room names, furniture, breakable walls and hatches.">
@@ -146,8 +146,10 @@ let M = null;            // the model being shown
 let FH = 4.2;            // floor to floor, metres; set per map
 const SLAB = 0.35;       // floor thickness
 let WALL = FH - SLAB;    // wall height
-const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5, HEADER = 2.5;
-const elev = n => (n - 1) * FH - (n < 1 ? sunk : 0);   // 1F at ground level
+let FH0 = FH;            // the usual storey; where a map gives the height of each floor, FH and WALL are those of the floor being built
+const onFloor = n => { FH = M.heights && (n === 0 || M.heights[n + 1] !== undefined) ? elev(n + 1) - elev(n) : FH0; WALL = FH - SLAB; };
+const DOOR_TOP = 1.83, SILL = 0.76, WIN_TOP = 1.99, HEADER = 2.2;
+const elev = n => M?.heights?.[n] ?? (n - 1) * FH0 - (n < 1 ? sunk : 0);   // 1F at ground level
 let sunk = 0;            // a Basement that lies deeper than a storey
 
 
@@ -247,6 +249,21 @@ function shapes(polys) {
 function seenLow(g) {
   const p = g.attributes.position, q = g.attributes.normal, t = g.attributes.uv;
   if (eye) for (let i = 0; i < p.count; i++) if ((p.getY(i) < -0.1 || (M.ground.lifted || M.ground.tops) && p.getY(i) > 0.1) && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
+}
+// Under a part of the floor above that lies lower the walls end lower: such a floor is built in groups of like height
+function byHeight(f) {
+  if (!f.lowered) return [[f, 0]];
+  const keys = ['walls', 'soft', 'doors', 'windows', 'headers', 'closed', 'facade'], less = {};
+  for (const k of keys) less[k] = (f[k] || []).map(p => {
+    const ring = p[0].map(q => new THREE.Vector2(...q)), t = THREE.ShapeUtils.triangulateShape(ring, p.slice(1).map(r => r.map(q => new THREE.Vector2(...q)))), at = [...ring, ...p.slice(1).flat().map(q => new THREE.Vector2(...q))];
+    let best = 0, x = ring[0].x, y = ring[0].y;
+    for (const [a, b, c] of t) { const s = Math.abs((at[b].x - at[a].x) * (at[c].y - at[a].y) - (at[c].x - at[a].x) * (at[b].y - at[a].y)); if (s > best) { best = s; x = (at[a].x + at[b].x + at[c].x) / 3; y = (at[a].y + at[b].y + at[c].y) / 3; } }
+    return f.lowered.reduce((v, [r, z]) => encloses(r, x, y) ? Math.min(v, z) : v, 0);
+  });
+  return [...new Set(Object.values(less).flat())].map(z => {
+    const some = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, less[k] && Array.isArray(v) ? v.filter((_, i) => less[k][i] === z) : v]));
+    return [{ ...f, ...some(Object.fromEntries(keys.filter(k => f[k]).map(k => [k, f[k]]))), out: some(f.out), glow: some(f.glow), skin: f.skin && { ...f.skin, at: some(f.skin.at) } }, z];
+  });
 }
 function prism(polys, z0, z1, mats, shade = false) {
   if (!polys.length || z1 <= z0) return null;
@@ -688,6 +705,7 @@ class Kit {
   //      for a vehicle on a slope how far the ground rises to the east and north, per metre]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.parts = it[13]; this.tilt = it[14]; this.size = [it[3], it[4]]; return this; }
   place(g) {
+    if (this.high) g.scale(1, this.high, 1);
     g.rotateY(this.rot);
     if (this.tilt) { const [a, b] = this.tilt, p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + a * p.getX(i) - b * p.getZ(i)); }      // leans with the ground
     return g.translate(this.x, this.z + this.up, -this.y);
@@ -1375,7 +1393,7 @@ const BUILD = {
     const dk = c.clone().multiplyScalar(0.34), b = (col, y, h, len, more) => x ? k.box(col, w / 2 - 0.28, y, 0, len, h, d - 0.12 + more) : k.box(col, 0, y, d / 2 - 0.28, w - 0.12 + more, h, len);
     b(d2, 0.12, 0.58, 0.42, 0); for (const y of [0.31, 0.5]) b(dk, y, 0.012, 0.42, 0.008); for (const y of [0.25, 0.44, 0.63]) b(METAL_GREY, y, 0.014, 0.12, 0.03);      // three drawers with handles
   },
-  table(k, c, w, d, h = 0.76) {
+  table(k, c, w, d, h = 0.75) {
     k.shade(w, d); k.box(c, 0, h - 0.06, 0, w, 0.06, d, true);
     k.box(c.clone().multiplyScalar(0.7), 0, h - 0.14, 0, w - 0.16, 0.08, d - 0.16); legs(k, DARK, w - 0.08, d - 0.08, h - 0.06, 0.07);
   },
@@ -1394,7 +1412,7 @@ const BUILD = {
     k.cyl(c, 0, 0.4, 0.01, a * 0.9, a * 0.93, 0.07, 20, true); legs(k, DARK, w * 0.72, d * 0.72, 0.4, 0.035);
   },
   stool(k, c, w, d, h = 0.44) { k.pad(c, 0, 0.08, 0, w, h - 0.08, d, 0.05, true); legs(k, DARK, w, d, 0.08, 0.06); },
-  cabinet(k, c, w, d, h = 0.9) {
+  cabinet(k, c, w, d, h = 0.75) {
     const side = c.clone().multiplyScalar(0.8), dk = c.clone().multiplyScalar(0.4), x = w >= d, L = Math.max(w, d), n = Math.max(1, Math.round(L / 0.7));
     k.box(dk, 0, 0, 0, w - 0.025, 0.08, d - 0.025); k.box(side, 0, 0.08, 0, w, h - 0.12, d); k.box(c, 0, h - 0.04, 0, w + 0.03, 0.04, d + 0.03, true);
     for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, h - 0.2, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, h - 0.2, 0.02); }
@@ -1967,6 +1985,8 @@ function coil(k, p) {
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); k.raw(g, c, k.soft);
 }
+// how high these are as modelled, and really (metres, from recorded matches) where a map gives nothing else
+const HIGH = { desk: [0.76, 0.75], counter: [1.04, 0.75], round: [0.75, 0.74], pooltable: [0.88, 0.64], bed: [0.54, 0.65], sink: [0.86, 0.76], piano: [1, 0.75] };
 function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where trees grow from the ground
   const k = new Kit(z, wild);
   if (!photoMat) { k.crown = k.soft; k.spray = null; }
@@ -1975,7 +1995,9 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   const onRoof = (n, id) => { if (id >= 0) lists.forEach((l, i) => { for (const g of l.splice(n[i])) { g.setAttribute('house', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); k.fronts[[2, 0, 1, 2][i]].push(g); } }); };
   const below = (x, y, z) => wild ? houses.findIndex(o => Math.abs(z - o.hi) < 1.6 && encloses(o.ring, x, y)) : -1;
   for (const it of wild ? [...list.filter(base), ...list.filter(it => !base(it))] : list) {
-    const n = lists.map(l => l.length); BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
+    const n = lists.map(l => l.length), high = HIGH[it[0]];
+    k.high = high && !(it[0] === 'piano' && it[4] < it[3] * 0.8) && !(it[0] === 'sink' && it[9] > 0.1) ? ((it[0] !== 'piano' && it[7]) || high[1]) / high[0] : 0;
+    BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined); k.high = 0;
     if (k.lift < 0.05) k.footed(n[0]);
     if (it[0] !== 'house' && k.up > 1) onRoof(n, below(it[1], it[2], k.up));
   }
@@ -2100,12 +2122,12 @@ function buildFixtures(f, z) {
 // each opening is a rectangle across its wall: returns centre, unit direction along the wall, length, thickness
 function opening(ring) {
   let best = 0, d = [1, 0];
-  ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > best) { best = l; d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; } });
+  ring.forEach((a, i) => { if (i && ring.deep) return; const b = ring[(i + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > best) { best = l; d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; } });
   const u = ring.map(p => p[0] * d[0] + p[1] * d[1]), v = ring.map(p => p[1] * d[0] - p[0] * d[1]);
   const u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
-  return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0 };
+  return { x: cu * d[0] - cv * d[1], y: cu * d[1] + cv * d[0], d, l: u1 - u0, t: v1 - v0, deep: ring.deep };
 }
-const framed = o => o.l >= 0.5 && o.t <= 1.2 && o.l >= o.t;
+const framed = o => o.l >= 0.5 && o.t <= 1.2 && (o.deep || o.l >= o.t);
 // one sheet of glass in the middle of each window, with a mullion about every 1.2 m
 function panes(polys, z, f) {
   const list = [];
@@ -2180,12 +2202,16 @@ const lows = [], patches = [];
 let ground = null, far = null, street = null, skyline = null, town = null, upper = null, choices = [];
 const spawns = [];
 // part of a floor that lies lower or higher: its picture there, and the sides down or up to it
-function level({ r, z: dz, c, foot, ledge }, z, top) {
+function level({ r, z: dz, c, foot, ledge, s: ramp }, z, top) {
   const g = new THREE.ShapeGeometry(shapes(r)).rotateX(-Math.PI / 2).translate(0, z + dz, 0), out = [new THREE.Mesh(g, top)];
-  const lo = Math.min(dz, 0), hi = dz > 0 ? dz : -SLAB, p = [];           // within the slab its own edge is the side
+  const [A, B] = ramp || [], run = ramp && (B[0] - A[0]) ** 2 + (B[1] - A[1]) ** 2;
+  const at = (x, y) => ramp ? A[2] + (B[2] - A[2]) * Math.min(1, Math.max(0, ((x - A[0]) * (B[0] - A[0]) + (y - A[1]) * (B[1] - A[1])) / run)) : dz;
+  if (ramp) { const q = g.attributes.position; for (let i = 0; i < q.count; i++) q.setY(i, z + at(q.getX(i), -q.getZ(i))); g.computeVertexNormals(); }
+  const lo = Math.min(dz, 0), hi = ramp ? 0 : dz > 0 ? dz : -SLAB, p = [];           // within the slab its own edge is the side
   if (hi - lo > 0.01 && (dz > 0 || dz < -SLAB)) for (const ring of r.flat()) ring.forEach((a, i) => {
     const b = ring[(i + 1) % ring.length];
-    p.push(a[0], z + lo, -a[1], b[0], z + lo, -b[1], b[0], z + hi, -b[1], a[0], z + lo, -a[1], b[0], z + hi, -b[1], a[0], z + hi, -a[1]);
+    const l = ramp ? at(...a) : lo, m = ramp ? at(...b) : lo;
+    p.push(a[0], z + l, -a[1], b[0], z + m, -b[1], b[0], z + hi, -b[1], a[0], z + l, -a[1], b[0], z + hi, -b[1], a[0], z + hi, -a[1]);
   });
   if (p.length) {
     const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); s.computeVertexNormals();
@@ -2242,6 +2268,7 @@ function underlay(f, z) {
 function buildFloors() {
 for (const f of M.floors) {
   const isRoof = f.name === 'Roof';
+  onFloor(f.n);
   const group = new THREE.Group(); group.name = f.name;
   const walls = new THREE.Group(), asBuilt = new THREE.Group(), outer = [];
   let props, lids, softfloor = null, marked = null;
@@ -2289,42 +2316,48 @@ for (const f of M.floors) {
   const sided = [WALL_TOP, WALL_SIDE, FACADE_SIDE, f.skin ? skinMat(f.skin) : BURIED, BURIED];
   let lines = [];
   const add = (m, edges = true) => { if (!m) return; walls.add(m); if (edges) { const l = outline(m); walls.add(l); lines.push(l); } };
-  if (part) {                                 // below the thresholds of doors that lead up, and below the higher floor's edge
-    add(prism(f.under || [], z, z - part.dz - SLAB, [WALL_TOP, WALL_SIDE], true), false);
+  const rise = part ? -part.dz : Math.max(0, ...(f.parts || []).map(p => p.dz));
+  if (part || f.under || f.sides) {           // below the thresholds of doors that lead up, and below the higher floor's edge
+    if (rise > SLAB) add(prism(f.under || [], z, z + rise - SLAB, [WALL_TOP, WALL_SIDE], true), false);
     for (const m of ledges(f.sides || [], z)) group.add(m);
   }
   if (!isRoof) {
     add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE, over, SLAB_IN])), false);
-    if (f.out || f.glow) {
-      const on = k => f.out?.[k] || [], seen = joints(f);
-      add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
-      const open = p => f.arch?.length && (o => f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3))(opening(p[0]));      // an archway: dark from above, as drawn
-      for (const h of new Set(f.doors.map(p => tall(f, p)))) for (const arch of f.arch?.length ? [false, true] : [false]) {
-        const some = f.doors.map(p => tall(f, p) === h && !!open(p) === arch ? p : []);
-        if (some.some(p => p.length)) add(faces(some, on('doors'), z + h, z + WALL, z, arch ? [HEADER_TOP, ...sided.slice(1)] : sided, f.skin, 'doors', f.glow?.doors, seen));
+    const whole = f, full = WALL;
+    for (const [f, less] of byHeight(whole)) {
+      WALL = full + less;
+      if (f.out || f.glow) {
+        const on = k => f.out?.[k] || [], seen = joints(f);
+        add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
+        const open = p => f.arch?.length && (o => f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3))(opening(p[0]));      // an archway: dark from above, as drawn
+        for (const h of new Set(f.doors.map(p => tall(f, p)))) for (const arch of f.arch?.length ? [false, true] : [false]) {
+          const some = f.doors.map(p => tall(f, p) === h && !!open(p) === arch ? p : []);
+          if (some.some(p => p.length)) add(faces(some, on('doors'), z + h, z + WALL, z, arch ? [HEADER_TOP, ...sided.slice(1)] : sided, f.skin, 'doors', f.glow?.doors, seen));
+        }
+        for (const e of new Set(f.windows.map(p => sash(f, p).join()))) {
+          const some = f.windows.map(p => sash(f, p).join() === e ? p : []), [y0, y1] = e.split(',').map(Number);
+          add(faces(some, on('windows'), z, z + y0, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+          if (y1 < WALL - 0.02) add(faces(some, on('windows'), z + y1, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+        }
+      } else {
+        add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
+        add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
+        add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
+        add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
       }
-      for (const e of new Set(f.windows.map(p => sash(f, p).join()))) {
-        const some = f.windows.map(p => sash(f, p).join() === e ? p : []), [y0, y1] = e.split(',').map(Number);
-        add(faces(some, on('windows'), z, z + y0, z, sided, f.skin, 'windows', f.glow?.windows, seen));
-        if (y1 < WALL - 0.02) add(faces(some, on('windows'), z + y1, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
-      }
-    } else {
-      add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
-      add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
-      add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
-      add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
+      add(f.glow?.headers ? faces(f.headers, f.out?.headers || [], z + HEADER, z + WALL, z, [HEADER_TOP, ...sided.slice(1)], f.skin, 'headers', f.glow.headers, joints(f))
+        : prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
+      add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
+      add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
+      seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
+      add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
+      const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
+      if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
+      for (const glass of [panes(f.windows, z, f), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
+      outer.push(...boarded(f, z));
+      for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT, f)]) if (fr) walls.add(fr);
     }
-    add(f.glow?.headers ? faces(f.headers, f.out?.headers || [], z + HEADER, z + WALL, z, [HEADER_TOP, ...sided.slice(1)], f.skin, 'headers', f.glow.headers, joints(f))
-      : prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
-    add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
-    add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
-    seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
-    add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
-    const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
-    if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
-    for (const glass of [panes(f.windows, z, f), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
-    outer.push(...boarded(f, z));
-    for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT, f)]) if (fr) walls.add(fr);
+    WALL = full;
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
@@ -2363,10 +2396,11 @@ for (const f of M.floors) {
   const marks = [];
   const sign = (cls, text, x, y, h) => { const d = document.createElement('div'); d.className = 'lbl ' + cls; d.textContent = text; const o = new CSS2DObject(d); o.position.set(x, z + low(x, y) + h, -y); group.add(o); marks.push(o); };
   for (const [s, list] of Object.entries(f.marks?.sites || {})) for (const [x, y, t] of list) sign('site', s + t, x, y, 1.2);
-  for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH : 3);
+  for (const [x, y, , below] of [f, ...f.parts || []].flatMap(p => p.marks?.cameras || [])) sign('cam', 'CAM', x, y, below ? 3 - FH0 : 3);
   scene.add(group);
   floors.push({ outer, marks, marked, caps, yellow, asBuilt, n: f.n, name: f.name, group, walls, labels, spots, isRoof, softfloor, props, lids });
 }
+onFloor(1);
 // street / surroundings, at ground level
 if (M.ground) {
   const r = M.ground.rect;
@@ -2463,7 +2497,8 @@ if (M.ground) {
   town.traverse(o => { o.userData.casts = o.castShadow; });
   skyline = buildProps({ props: { items: all.filter(i => tall(i) && !stays(i)), paths: paths.filter(p => up(p) && !pathStays(p)) } }, -0.04, ground.material, true);
   for (const c of M.ground.caves || []) skyline.add(...cave(c, ground.material));
-  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), clean.length ? aloft : ground.material, true));
+  for (const f of M.floors) if (f.props?.stairs?.some(s => s.out)) { onFloor(f.n); floors.find(q => q.n === f.n).group.add(buildStairs(f, elev(f.n), clean.length ? aloft : ground.material, true)); }
+  onFloor(1);
   if (lows.length) upper.add(...lows);
   scene.add(street, skyline, town, upper);
 }
@@ -2712,7 +2747,7 @@ function angled() {
 
 // ---------- on foot ----------
 // The triangles around the walker, by 2 m squares, so a step costs next to nothing.
-const EYE = 1.65, STEP_UP = 0.5, CELL = 2;
+const EYE = 1.4, STEP_UP = 0.5, CELL = 2;
 let grid = null;
 function walkGrid() {
   const cells = new Map(), a = new THREE.Vector3(), list = [];
@@ -3053,7 +3088,9 @@ function clearMap() {
 function show(model) {
   clearMap(); moving = SHARP; late = 0;
   M = model;
-  FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
+  for (const f of M.floors) for (const g of [f, ...f.parts || []]) for (const c of g.deep || [])       // doors and windows deeper than wide: their first side runs along the wall
+    for (const p of [...g.doors, ...g.windows]) if (Math.hypot((p[0][0][0] + p[0][2][0]) / 2 - c[0], (p[0][0][1] + p[0][2][1]) / 2 - c[1]) < 0.2) p[0].deep = true;
+  FH0 = FH = M.storey || 4.2; WALL = FH - SLAB; sunk = M.sunk || 0;
   const [w, h] = M.size, S = Math.max(w, h) * 0.75;
   cx = w / 2; cz = -h / 2;
   fitDist = Math.max(w, h) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.05 / Math.min(1, camera.aspect);
