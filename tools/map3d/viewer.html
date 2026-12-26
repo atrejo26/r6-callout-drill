@@ -147,7 +147,7 @@ const SLAB = 0.35;       // floor thickness
 let WALL = FH - SLAB;    // wall height
 let FH0 = FH;            // the usual storey; where a map gives the height of each floor, FH and WALL are those of the floor being built
 const onFloor = n => { FH = M.heights && (n === 0 || M.heights[n + 1] !== undefined) ? elev(n + 1) - elev(n) : FH0; WALL = FH - SLAB; };
-const DOOR_TOP = 2.4, SILL = 1.0, WIN_TOP = 2.5, HEADER = 2.5;
+const DOOR_TOP = 1.83, SILL = 0.76, WIN_TOP = 1.99, HEADER = 2.2;
 const elev = n => M?.heights?.[n] ?? (n - 1) * FH0 - (n < 1 ? sunk : 0);   // 1F at ground level
 let sunk = 0;            // a Basement that lies deeper than a storey
 
@@ -248,6 +248,21 @@ function shapes(polys) {
 function seenLow(g) {
   const p = g.attributes.position, q = g.attributes.normal, t = g.attributes.uv;
   if (eye) for (let i = 0; i < p.count; i++) if ((p.getY(i) < -0.1 || (M.ground.lifted || M.ground.tops) && p.getY(i) > 0.1) && q.getY(i) > 0.9) { const k = eye[2] / (eye[2] - p.getY(i)); t.setXY(i, eye[0] + (p.getX(i) - eye[0]) * k, eye[1] + (-p.getZ(i) - eye[1]) * k); }
+}
+// Under a part of the floor above that lies lower the walls end lower: such a floor is built in groups of like height
+function byHeight(f) {
+  if (!f.lowered) return [[f, 0]];
+  const keys = ['walls', 'soft', 'doors', 'windows', 'headers', 'closed', 'facade'], less = {};
+  for (const k of keys) less[k] = (f[k] || []).map(p => {
+    const ring = p[0].map(q => new THREE.Vector2(...q)), t = THREE.ShapeUtils.triangulateShape(ring, p.slice(1).map(r => r.map(q => new THREE.Vector2(...q)))), at = [...ring, ...p.slice(1).flat().map(q => new THREE.Vector2(...q))];
+    let best = 0, x = ring[0].x, y = ring[0].y;
+    for (const [a, b, c] of t) { const s = Math.abs((at[b].x - at[a].x) * (at[c].y - at[a].y) - (at[c].x - at[a].x) * (at[b].y - at[a].y)); if (s > best) { best = s; x = (at[a].x + at[b].x + at[c].x) / 3; y = (at[a].y + at[b].y + at[c].y) / 3; } }
+    return f.lowered.reduce((v, [r, z]) => encloses(r, x, y) ? Math.min(v, z) : v, 0);
+  });
+  return [...new Set(Object.values(less).flat())].map(z => {
+    const some = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, less[k] && Array.isArray(v) ? v.filter((_, i) => less[k][i] === z) : v]));
+    return [{ ...f, ...some(Object.fromEntries(keys.filter(k => f[k]).map(k => [k, f[k]]))), out: some(f.out), glow: some(f.glow), skin: f.skin && { ...f.skin, at: some(f.skin.at) } }, z];
+  });
 }
 function prism(polys, z0, z1, mats, shade = false) {
   if (!polys.length || z1 <= z0) return null;
@@ -689,6 +704,7 @@ class Kit {
   //      for a vehicle on a slope how far the ground rises to the east and north, per metre]
   at(it) { this.x = it[1]; this.y = it[2]; this.rot = -THREE.MathUtils.degToRad(it[5]); this.plain = !!it[8]; this.up = it[9] || 0; this.lift = this.up - (it[10] || 0); this.pic = it[11]; this.sides = it[12]; this.parts = it[13]; this.tilt = it[14]; this.size = [it[3], it[4]]; return this; }
   place(g) {
+    if (this.high) g.scale(1, this.high, 1);
     g.rotateY(this.rot);
     if (this.tilt) { const [a, b] = this.tilt, p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + a * p.getX(i) - b * p.getZ(i)); }      // leans with the ground
     return g.translate(this.x, this.z + this.up, -this.y);
@@ -1376,7 +1392,7 @@ const BUILD = {
     const dk = c.clone().multiplyScalar(0.34), b = (col, y, h, len, more) => x ? k.box(col, w / 2 - 0.28, y, 0, len, h, d - 0.12 + more) : k.box(col, 0, y, d / 2 - 0.28, w - 0.12 + more, h, len);
     b(d2, 0.12, 0.58, 0.42, 0); for (const y of [0.31, 0.5]) b(dk, y, 0.012, 0.42, 0.008); for (const y of [0.25, 0.44, 0.63]) b(METAL_GREY, y, 0.014, 0.12, 0.03);      // three drawers with handles
   },
-  table(k, c, w, d, h = 0.76) {
+  table(k, c, w, d, h = 0.75) {
     k.shade(w, d); k.box(c, 0, h - 0.06, 0, w, 0.06, d, true);
     k.box(c.clone().multiplyScalar(0.7), 0, h - 0.14, 0, w - 0.16, 0.08, d - 0.16); legs(k, DARK, w - 0.08, d - 0.08, h - 0.06, 0.07);
   },
@@ -1395,7 +1411,7 @@ const BUILD = {
     k.cyl(c, 0, 0.4, 0.01, a * 0.9, a * 0.93, 0.07, 20, true); legs(k, DARK, w * 0.72, d * 0.72, 0.4, 0.035);
   },
   stool(k, c, w, d, h = 0.44) { k.pad(c, 0, 0.08, 0, w, h - 0.08, d, 0.05, true); legs(k, DARK, w, d, 0.08, 0.06); },
-  cabinet(k, c, w, d, h = 0.9) {
+  cabinet(k, c, w, d, h = 0.75) {
     const side = c.clone().multiplyScalar(0.8), dk = c.clone().multiplyScalar(0.4), x = w >= d, L = Math.max(w, d), n = Math.max(1, Math.round(L / 0.7));
     k.box(dk, 0, 0, 0, w - 0.025, 0.08, d - 0.025); k.box(side, 0, 0.08, 0, w, h - 0.12, d); k.box(c, 0, h - 0.04, 0, w + 0.03, 0.04, d + 0.03, true);
     for (let i = 1; i < n; i++) { const p = -L / 2 + L * i / n; x ? k.box(dk, p, 0.12, 0, 0.02, h - 0.2, d + 0.012) : k.box(dk, 0, 0.12, p, w + 0.012, h - 0.2, 0.02); }
@@ -1968,6 +1984,8 @@ function coil(k, p) {
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); k.raw(g, c, k.soft);
 }
+// how high these are as modelled, and really (metres, from recorded matches) where a map gives nothing else
+const HIGH = { desk: [0.76, 0.75], counter: [1.04, 0.75], round: [0.75, 0.74], pooltable: [0.88, 0.64], bed: [0.54, 0.65], sink: [0.86, 0.76], piano: [1, 0.75] };
 function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where trees grow from the ground
   const k = new Kit(z, wild);
   if (!photoMat) { k.crown = k.soft; k.spray = null; }
@@ -1976,7 +1994,9 @@ function buildProps(f, z, photoMat, wild) {   // wild: out in the street, where 
   const onRoof = (n, id) => { if (id >= 0) lists.forEach((l, i) => { for (const g of l.splice(n[i])) { g.setAttribute('house', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); k.fronts[[2, 0, 1, 2][i]].push(g); } }); };
   const below = (x, y, z) => wild ? houses.findIndex(o => Math.abs(z - o.hi) < 1.6 && encloses(o.ring, x, y)) : -1;
   for (const it of wild ? [...list.filter(base), ...list.filter(it => !base(it))] : list) {
-    const n = lists.map(l => l.length); BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined);
+    const n = lists.map(l => l.length), high = HIGH[it[0]];
+    k.high = high && !(it[0] === 'piano' && it[4] < it[3] * 0.8) && !(it[0] === 'sink' && it[9] > 0.1) ? ((it[0] !== 'piano' && it[7]) || high[1]) / high[0] : 0;
+    BUILD[it[0]]?.(k.at(it), sRGB(it[6]), it[3], it[4], it[7] ?? undefined); k.high = 0;
     if (k.lift < 0.05) k.footed(n[0]);
     if (it[0] !== 'house' && k.up > 1) onRoof(n, below(it[1], it[2], k.up));
   }
@@ -2302,36 +2322,41 @@ for (const f of M.floors) {
   }
   if (!isRoof) {
     add(plain(prism(f.plug || [], z - SLAB, z, [PLUG, SLAB_SIDE, over, SLAB_IN])), false);
-    if (f.out || f.glow) {
-      const on = k => f.out?.[k] || [], seen = joints(f);
-      add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
-      const open = p => f.arch?.length && (o => f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3))(opening(p[0]));      // an archway: dark from above, as drawn
-      for (const h of new Set(f.doors.map(p => tall(f, p)))) for (const arch of f.arch?.length ? [false, true] : [false]) {
-        const some = f.doors.map(p => tall(f, p) === h && !!open(p) === arch ? p : []);
-        if (some.some(p => p.length)) add(faces(some, on('doors'), z + h, z + WALL, z, arch ? [HEADER_TOP, ...sided.slice(1)] : sided, f.skin, 'doors', f.glow?.doors, seen));
+    const whole = f, full = WALL;
+    for (const [f, less] of byHeight(whole)) {
+      WALL = full + less;
+      if (f.out || f.glow) {
+        const on = k => f.out?.[k] || [], seen = joints(f);
+        add(faces(f.walls, on('walls'), z, z + WALL, z, sided, f.skin, 'walls', f.glow?.walls, seen));
+        const open = p => f.arch?.length && (o => f.arch.some(q => Math.hypot(q[0] - o.x, q[1] - o.y) < 0.3))(opening(p[0]));      // an archway: dark from above, as drawn
+        for (const h of new Set(f.doors.map(p => tall(f, p)))) for (const arch of f.arch?.length ? [false, true] : [false]) {
+          const some = f.doors.map(p => tall(f, p) === h && !!open(p) === arch ? p : []);
+          if (some.some(p => p.length)) add(faces(some, on('doors'), z + h, z + WALL, z, arch ? [HEADER_TOP, ...sided.slice(1)] : sided, f.skin, 'doors', f.glow?.doors, seen));
+        }
+        for (const e of new Set(f.windows.map(p => sash(f, p).join()))) {
+          const some = f.windows.map(p => sash(f, p).join() === e ? p : []), [y0, y1] = e.split(',').map(Number);
+          add(faces(some, on('windows'), z, z + y0, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+          if (y1 < WALL - 0.02) add(faces(some, on('windows'), z + y1, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
+        }
+      } else {
+        add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
+        add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
+        add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
+        add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
       }
-      for (const e of new Set(f.windows.map(p => sash(f, p).join()))) {
-        const some = f.windows.map(p => sash(f, p).join() === e ? p : []), [y0, y1] = e.split(',').map(Number);
-        add(faces(some, on('windows'), z, z + y0, z, sided, f.skin, 'windows', f.glow?.windows, seen));
-        if (y1 < WALL - 0.02) add(faces(some, on('windows'), z + y1, z + WALL, z, sided, f.skin, 'windows', f.glow?.windows, seen));
-      }
-    } else {
-      add(prism(f.walls, z, z + WALL, [WALL_TOP, WALL_SIDE], true));
-      add(prism(f.doors, z + DOOR_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
-      add(prism(f.windows, z, z + SILL, [WALL_TOP, WALL_SIDE], true));
-      add(prism(f.windows, z + WIN_TOP, z + WALL, [WALL_TOP, LINTEL_SIDE]));
+      add(f.glow?.headers ? faces(f.headers, f.out?.headers || [], z + HEADER, z + WALL, z, [HEADER_TOP, ...sided.slice(1)], f.skin, 'headers', f.glow.headers, joints(f))
+        : prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
+      add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
+      add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
+      seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
+      add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
+      const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
+      if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
+      for (const glass of [panes(f.windows, z, f), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
+      outer.push(...boarded(f, z));
+      for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT, f)]) if (fr) walls.add(fr);
     }
-    add(f.glow?.headers ? faces(f.headers, f.out?.headers || [], z + HEADER, z + WALL, z, [HEADER_TOP, ...sided.slice(1)], f.skin, 'headers', f.glow.headers, joints(f))
-      : prism(f.headers || [], z + HEADER, z + WALL, [HEADER_TOP, LINTEL_SIDE]));
-    add(prism(f.closed || [], z + WALL, z + WALL + 0.012, CLOSED));
-    add(prism(f.facade || [], z, z + WALL, [FACADE_TOP, FACADE_SIDE], true));
-    seamless(lines, [f.walls, f.doors, f.windows, f.facade || []].flat(2)); lines = [];
-    add(prism(f.soft, z, z + WALL, [SOFT_TOP, SOFT_SIDE], true));
-    const plainer = f.out || f.glow ? faces(f.soft, f.out?.soft || [], z, z + WALL, z, sided, f.skin, 'soft', f.glow?.soft, joints(f)) : prism(f.soft, z, z + WALL, [WALL_TOP, WALL_SIDE], true);
-    if (plainer) asBuilt.add(plainer);       // breakable walls as the game shows them, see state.yellow
-    for (const glass of [panes(f.windows, z, f), prism(f.windows.filter(p => !framed(opening(p[0]))), z + SILL, z + WIN_TOP, [GLASS_TOP, GLASS])]) if (glass) { glass.castShadow = false; glass.renderOrder = 3; walls.add(glass); }
-    outer.push(...boarded(f, z));
-    for (const fr of [frames(f.doors.filter(p => hung(f, p)), z, doorParts, FRAME), frames(f.windows, z, windowParts, SILL_MAT, f)]) if (fr) walls.add(fr);
+    WALL = full;
     // floor hatches: a steel frame round a lid that can be opened
     const rim = prism(f.hatch_rim || [], z - SLAB, z + 0.06, [METAL, METAL]);
     if (rim) group.add(rim);
@@ -2721,7 +2746,7 @@ function angled() {
 
 // ---------- on foot ----------
 // The triangles around the walker, by 2 m squares, so a step costs next to nothing.
-const EYE = 1.65, STEP_UP = 0.5, CELL = 2;
+const EYE = 1.4, STEP_UP = 0.5, CELL = 2;
 let grid = null;
 function walkGrid() {
   const cells = new Map(), a = new THREE.Vector3(), list = [];

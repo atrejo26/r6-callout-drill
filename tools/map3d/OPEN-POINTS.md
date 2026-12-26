@@ -1,10 +1,12 @@
 # Open points of the 3D maps
 
-What is estimated, unsure or left out on purpose, as of commit 249c134 (26 Dec 2026). Positions are pixels of the floor's own picture; street positions are 1F pixels.
+What is estimated, unsure or left out on purpose, as of 26 Dec 2026, after the comparison with recorded matches. Positions are pixels of the floor's own picture; street positions are 1F pixels.
 
 ## All maps
 
-The source is flat top-down art: positions, outlines and colours from above come from it, heights mostly do not. Ceilings, the shape of car sides and of counter and sink fronts are generic.
+The source is flat top-down art: outlines and colours from above come from it. Scale, floor heights, stairs, land, the faces of walls, doors, windows and about 160 objects were
+measured in recorded official matches (footsteps and bullet marks). What nobody stepped on or hit is still read from the art: ceilings, the shape of car sides,
+the fronts of furniture, roofs nobody can reach and the far scenery.
 
 ## Heights that are estimates
 
@@ -18,12 +20,32 @@ The source is flat top-down art: positions, outlines and colours from above come
 - Lair: roof masts 7/8 m, water .7 m deep, missile and rocks, dock railing 1.05 m
 - Villa: parapets, step heights, SW hut, NE outbuilding about 2 m
 
+## Settled by the recorded matches
+
+- Doors 1.83 m high, windows from 0.76 to 1.99 m on every map; other heights only where marks show them (`props/exact`)
+- Bank: the three metal detectors stand in their doorways and across the whole hallway; players walk through every bit of the hallway's middle
+- Border: the white conveyor (784,1531) and the framed gap on 2F (961,817) are walked through: floor and doorway; the strips (1694/1554,1798), (1816,1703) hang at 2.4 m
+- Fortress 1F strips (826/886,1838) are beams at 2.1 m, no partitions; Labs 1F dark panels (977/1034,1882) hang at 2.26 m
+- Kafe 2F: a walkway leads through the flower counter (992,1465); 3F red slatted thing (1807,740) hangs at 2.1-2.75 m
+- Villa 1F: pot rail (1050,1640) and pans (1117,1601) hang over the way; Chalet 2F planter strips by the terrace wall are flat
+- Clubhouse 2F (1138,1115): an upright board about 1.7 m high with cloths in front of it, kind unsure
+- Clubhouse: the Basement's dirt tunnel climbs 1.57 m and comes out through the shed by the yellow digger; the shed's roof is flat (0.25 m over 1F's floor), its
+  far end and one side are breakable, and a mound of earth lies over the tunnel
+
+## Still unsure after them
+
+- Lair Basement blue boxes (1707,1213): a narrow lane of footsteps crosses their north edge
+- Kafe 2F flower box (1139,1584): players come closer than the art allows; the one beside it (1258,1585) is solid
+- Lair 2F toilets and partitions (1210-1236,1347-1367): walked through, so probably breakable
+- Small chairs, stools and crates are walked through in many matches because they break; they are kept as drawn
+- Bank has the fewest recordings since its rework (32 rounds): half of its doors and nearly all windows have the usual size at the drawn middle
+
 ## Known differences and unsure readings
 
 - Bank: ambulances' stripe not built; helicopter on the NE tower without main rotor; hinge side of the vault door; facing of the lounge seats
 - Border: litter and small wall lamps only painted
 - Chalet: low steps at (2594-2718,1457-1524), (2527-2765,1705-1801) and the flight (228,1160)-(102,1296) only painted; SW porch corner on 2F (274,1941)
-- Clubhouse: open question: does the Basement's dirt tunnel come up inside the small shed by the yellow digger in the game; shutter drums and vents; Stock's ceiling assumed high
+- Clubhouse: shutter drums and vents; Stock's ceiling assumed high
 - Fortress: opening on 2F (1744,648) kept as a door; Hammam's fountains, garden steps and causeway only painted
 - Kafe: entrance boxes at the southern houses, 3F dark strips and the black pointed thing (606-618,1374-1394) not built; 2F window (988,1607) height
 - Labs: windows 2F (1597,1588) about .2 m and 1F (1276,360) about .4 m off; white hood (1883,1153) greyer than painted; 2F tall screens glass or solid

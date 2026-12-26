@@ -38,6 +38,7 @@ cv2.setNumThreads(1)     # floors are built side by side already
 sys.path.insert(0, os.path.dirname(HERE))
 import r6calls  # noqa: E402
 sys.path.insert(0, HERE)
+import exact  # noqa: E402
 import hills  # noqa: E402
 import houses  # noqa: E402
 import lean as tilt  # noqa: E402
@@ -1207,6 +1208,12 @@ def symbols(model, marks, box, H, fits, masks, layer_dir, extras, leans):
             sites.setdefault(e['text'][:1], []).append([*m(f['n'], *px(e)), e['text'][1:]])
         if sites:
             out['sites'] = sites
+        moved = [q for g in (f, *f.get('parts', [])) for q in g.get('faces', [])]
+        for name in ('cameras', 'extinguishers', 'pipes', 'drones'):      # they hang on the wall's true face
+            for it in out.get(name, []) if moved else []:
+                by = exact.follow(moved, it[0], it[1], .25)
+                if by is not None:
+                    it[:2] = [round(float(it[0] + by[0]), 2), round(float(it[1] + by[1]), 2)]
         if out:
             f['marks'] = out
     spawns = [e for g in ('bg', '1') for e in marks.get(g, {}).get('ip', []) if e['id'].startswith('spawn-')]
@@ -1734,9 +1741,12 @@ def signs(model, fl, pic):
             (x, y), (w, t), deg = cv2.minAreaRect(np.float32(ring))
             if t > w:
                 w, t, deg = t, w, deg + 90
+            new, was = (x, y, w, t), min((o for o in fl.get('set') or [] if o[0] == key), key=lambda o: math.dist(o[5], (x, y)), default=None)
             if key == 'doors' and any(math.hypot(q[0] - x, q[1] - y) < .3 for q in fl.get('arch', []) + fl.get('low', [])):
                 continue
             c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+            if was and math.dist(was[5], (x, y)) < .03:         # look where it is drawn, not where it really is
+                (x, y), w, t = was[1], was[3], was[4]
             at = lambda u, v: np.stack([x + u * c - v * s, y + u * s + v * c], -1)
             u, v = np.arange(-w * .3, w * .3, .02), np.arange(-t / 2, t / 2, .01)
             dark = (white(at(*np.meshgrid(u, v))) < 205).mean(1) > .6
@@ -1751,7 +1761,8 @@ def signs(model, fl, pic):
                     if 5 <= j - i <= 32 and i and j < len(u):
                         ticks.append(round(float(u[i] + u[j - 1]) / 2, 2))
                 ticks = ticks or ([0] if w < 1.6 else [round(-w * .12, 2), round(w * .12, 2)])
-            out.append([round(float(x), 3), round(float(y), 3), round(float(deg), 1), round(float(w), 3), round(float(t), 3), slots or [[0, round(float(t) * .32, 3)]], ticks[:3]])
+            slots, (x, y, w1, t1) = slots or [[0, float(t) * .32]], new
+            out.append([round(float(x), 3), round(float(y), 3), round(float(deg), 1), round(float(w1), 3), round(float(t1), 3), [[round(a * t1 / t, 3), round(b * t1 / t, 3)] for a, b in slots], [round(a * w1 / w, 2) for a in ticks[:3]]])
     return out
 
 
@@ -1768,6 +1779,7 @@ def main(work, mid, svg=None, hd=False):
     pf = os.path.join(HERE, 'props', mid + '.json')
     props = json.load(open(pf)) if os.path.exists(pf) else {}
     extras = props.get('floors', {})
+    real = exact.load(HERE, mid)
     gf = os.path.join(HERE, 'props', 'ground', mid + '.json')
     if os.path.exists(gf) and 'street' in extras:            # the ground as measured
         extras['street'].setdefault('hills', {'rest': 0, 'points': []})['measured'] = json.load(open(gf))
@@ -1792,6 +1804,8 @@ def main(work, mid, svg=None, hd=False):
     labels = label_points(dmap, layer_dir, names, os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src'), props.get('label_match', 0.7)) if dmap else {}
     model = dict(map=folder, name=dmap['name'] if dmap else folder, metres_per_px=M, storey=props.get('storey', 3.4),
                  size=[round(box[2] * PX * M, 3), round(H * M, 3)], floors=[])
+    if real:
+        model['real'] = 1                                             # walls and openings where the replays have them
     for key in ('style', 'light'):
         if key in props:
             model[key] = props[key]
@@ -1924,6 +1938,18 @@ def main(work, mid, svg=None, hd=False):
         hold(fl)
         meet(fl)
         close(fl)
+        true = (real or {}).get('floors', {}).get(str(base(n)))
+        if true and not is_roof:
+            opened, faces = exact.apply(fl, true, f'{folder} floor {n}')
+            exact.things(fl['props']['items'], faces)
+            for key, into, usual in (('doors', 'low', 4), ('windows', 'sash', 4)):       # heights of their own: [head] or [sill, head]
+                for o in true.get(key, []):
+                    if len(o) > usual and any(math.dist(np.mean(p[0][:4], 0), o[:2]) < .06 for p in fl.get(key, [])):
+                        fl.setdefault(into, []).append([*o[:2], *o[4:]])
+            fl['set'], fl['faces'] = opened, faces                # both taken out again before the model is written
+        over = [([[x * M, (H - y) * M] for x, y in p['pts']], p['z']) for q, p in parts.items() if base(q) == base(n) + 1 and p['z'] < -.3] if not is_roof else []
+        if over:
+            exact.lowered(fl, over)
         for key in ('low', 'arch', 'fixed', 'sash'):               # an opening lower than a door, such as a hearth one looks through; one without a door in it; a window nobody gets through
             mids = [[(min(v) + max(v)) / 2 for v in zip(*p[0])] for p in fl['windows' if key in ('fixed', 'sash') else 'doors']]
             for x, y, *h in extra.get(key, []):
@@ -1931,7 +1957,7 @@ def main(work, mid, svg=None, hd=False):
                 near = min(mids, key=lambda c: np.hypot(c[0] - x * M, c[1] - (H - y) * M))
                 if np.hypot(near[0] - x * M, near[1] - (H - y) * M) > 1:
                     print(f'  !! {folder} floor {n}: no opening at the {key} place {x:.0f},{y:.0f}')
-                fl.setdefault(key, []).append([*(round(v, 3) for v in near), *h])
+                fl[key] = [q for q in fl.get(key, []) if math.dist(q[:2], near) > .05] + [[*(round(v, 3) for v in near), *h]]      # one given by hand goes first
         fl['labels'] = [dict(name=p['name'], room=p['room'], x=round(x * M, 2), y=round((H - y) * M, 2))
                         for p in labels.get(base(n), []) if own is None or part_at(p['x'], p['y'], base(n)) == n for x, y in [fit(*(leans[n].move_point(p['x'], p['y']) if n in leans else (p['x'], p['y'])))]]
         print(f"{folder} floor {n}: " + ', '.join(f"{k} {len(fl[k])}" for k in mk) + f", labels {len(fl['labels'])}")
@@ -2064,6 +2090,10 @@ def main(work, mid, svg=None, hd=False):
             for it, part in zip(row, parts):
                 if any(part):
                     it += [None, None, 0, None, None, None][len(it) - 7:] + [part]
+    faces = {fl['n']: [f for g in (fl, *fl.get('parts', [])) for f in g.pop('faces', [])] for fl in model['floors']}
+    for fl in model['floors']:
+        for g in (fl, *fl.get('parts', [])):
+            exact.slabs(g, faces[fl['n']] or faces.get(fl['n'] - 1, []))
     for fl in model['floors']:
         n = fl['n']
         k, fx, fy = fits[n]
@@ -2086,7 +2116,8 @@ def main(work, mid, svg=None, hd=False):
         art = cv2.imread(os.path.join(work, 'layers', mid, f"f{fl['n']}-pic.png"), cv2.IMREAD_UNCHANGED)
         for g in (fl, *fl.get('parts', [])):
             if art is not None and (g.get('doors') or g.get('windows')):
-                g['signs'] = signs(model, {**fl, **g}, np.where(art[..., 3] > 128, art[..., :3].min(-1), 0).astype(np.uint8))
+                g['signs'] = signs(model, {**fl, 'set': [], **g}, np.where(art[..., 3] > 128, art[..., :3].min(-1), 0).astype(np.uint8))
+            g.pop('set', None)
     json.dump(model, open(os.path.join(out_dir, 'model.json'), 'w'), separators=(',', ':'))
     print('wrote', out_dir)
 

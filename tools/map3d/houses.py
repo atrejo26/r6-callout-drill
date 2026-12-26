@@ -135,6 +135,8 @@ def glazed(t, cols, rows, shades=None, parts=(), h=0, L=0, P=14):
                 cv2.rectangle(out, (u, y0), (v, y0 + 1), (c * .5).tolist(), -1)
     for x0, x1, y0, y1, c in parts:
         (u, v), (y, z), c = (int(x0 / 100 * W), max(int(x1 / 100 * W) - 1, 0)), (int(y0 / 100 * H), max(int(y1 / 100 * H) - 1, 0)), np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], float)
+        u, y = min(u, W - 1), min(y, H - 1)
+        v, z = max(u, v), max(y, z)                              # at least a pixel
         out[y:z + 1, u:v + 1] = c + (out[y:z + 1, u:v + 1] - cv2.GaussianBlur(out[y:z + 1, u:v + 1], (0, 0), 3)) * .7
         for q, f in (((u, y, v, y), 1.25), ((u, z, v, z), .6)):          # light on its upper edge, dark below
             cv2.line(out, q[:2], q[2:], (c * f).clip(0, 255).tolist(), 1)

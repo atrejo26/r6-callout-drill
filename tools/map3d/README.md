@@ -55,11 +55,14 @@ on legs. Dark floors and wall faces are lifted a little when their middle tone i
     { "metres_per_px": 0.0200,
       "floors": { "1": { ... }, "2": { ... } } }
 
-`metres_per_px` (default 0.02667, Bank's): the art's zoom differs per map. Work it out from things of
-known size, and take the median of several: pool table 2.6 x 1.45 m, double bed 2.0 m long, car
-4.3-4.6 m, van 5 m, toilet 0.7 m, office chair 0.55 m, dining chair 0.45 m, sofa seat depth 0.9 m,
-door 0.9-1.1 m wide. Set it FIRST: heights are fixed in metres (door 2.4, table 0.75),
-so a wrong scale makes everything look squashed or stretched.
+`metres_per_px`: metres of the model per pixel of 1F's drawing. All nine come from recorded matches: the places of players
+and bullet marks were laid over the drawn walls (one scale and one origin per map). **One metre here is 1.2 metres of the game**,
+on every map, so that furniture has everyday sizes. In these metres the game uses the same sizes everywhere: door 1.83 high and 1.0 or
+2.0 wide, window from 0.76 to 1.99 and 0.82 or 1.61 wide, inner wall 0.17 (some 0.34), outer wall 0.34, table, desk, counter and
+cabinet 0.75, bed 0.65, pool table 0.64. The drawings paint walls 2-4 times too thick and openings too wide, see "props/exact". `drawn_per_px` keeps
+the older scale of the drawn sizes of cars, trees and the like. For a new map without recordings take things of known size: a double door 2.0, a car 4.3-4.6.
+
+`heights`: `{"0": z, "1": 0, "2": z, "3": z}`, each floor's height, from the heights at which players stand (game height / 1.2). They replace `storey`.
 
 `storey` (default 3.4): floor to floor in metres, at the same furniture-sized scale. Bank, Clubhouse, Kafe,
 Labs and Villa come from player heights in real replays (r6-stats-app's `viewer/maps/calibration.json`:
@@ -86,18 +89,18 @@ Per floor, all optional:
 | `norail` | `[x0,y0,x1,y1]` where the railing round an opening, or the roof's parapet, must have a gap (stairs arriving or leaving) |
 | `hatches` | `[x,y]` hatch centres by hand, all of them, where a wall hides part of a symbol |
 | `not_wall` | `[x,y]` on a white object wrongly read as wall |
-| `levels` | `[{"pts": outline, "z": -0.7, "side": "#rrggbb", "items": true}, ...]`: parts of the floor that lie lower (or higher) than the rest: water basins, a pit, a sunken room. The walls round a lower part go down to it (`wall`: `"#rrggbb"` colours their feet inside). With `items` whatever stands there moves along; without, give things there their own lift (Lair's boats) |
-| `split` | `[{"pts": outline, "z": -0.85, "reach": 0.5}, ...]`: rooms of this floor that lie lower than the rest (Clubhouse's 1F). Each part is built as a floor of its own, with its own perspective, wall height, picture and doors, and joined to this one. Draw the outline along the middle of the walls, by their feet, and along the foot of open edges. Walls within `reach` metres of a part's room stand on its floor, a door on the higher of its two sides. Everything standing in the outline moves along; the steps up (`flight`, `to` = rise / (storey - z)) belong to the lower part, and so does the wall below their top |
+| `levels` | `[{"pts": outline, "z": -0.7, "side": "#rrggbb", "items": true}, ...]`: parts of the floor that lie lower (or higher) than the rest: water basins, a pit, a sunken room. The walls round a lower part go down to it (`wall`: `"#rrggbb"` colours their feet inside). With `items` whatever stands there moves along; without, give things there their own lift (Lair's boats). `slope`: `[[x, y, height], [x, y, height]]` makes it a ramp between two points, `z` its lower end |
+| `split` | `[{"pts": outline, "z": -0.85, "reach": 0.5}, ...]`: rooms of this floor that lie lower than the rest (Clubhouse's 1F) or higher (`z` above 0); `less`: metres its ceiling hangs lower than the floor above. Each part is built as a floor of its own, with its own perspective, wall height, picture and doors, and joined to this one. Draw the outline along the middle of the walls, by their feet, and along the foot of open edges. Walls within `reach` metres of a part's room stand on its floor, a door on the higher of its two sides. Everything standing in the outline moves along; the steps up (`flight`, `to` = rise / (storey - z)) belong to the lower part, and so does the wall below their top |
 | `erase` | `[x0,y0,x1,y1]` clears walls, doors, breakables and windows |
 | `pillars` | `[x,y,r]` round pillar the build missed |
 | `add` | `{"walls": [[x0,y0,x1,y1,thickness],...], "soft": ..., "windows": ..., "doors": ...}` straight pieces, any angle; replaces what is there. Use it for doors and windows in diagonal walls, and to fix a door read as a window or the reverse. Applied in the order walls, soft, windows, doors, each over the last: put a `walls` piece over a wrong opening, then the right one |
 | `fit` | `[scale, dx, dy]`: this floor's x * scale + dx, y * scale + dy is its place in 1F's picture. Never on 1F itself |
 | `lean` | `[c, x, y]` on floors painted in perspective (Clubhouse, Kafe, Chalet, Labs, Lair): the camera hangs over (x, y) of the floor's picture, and c is the height of the wall tops over the camera's. What is tall leans away from that point in the art: the white wall lines lie where the TOPS of the walls are seen and the strip beside each is its face. Everything in this file is still given where it is DRAWN, with its true height; the build moves walls, items and stairs to where they stand and straightens the floor picture (`lean.py`). `fit` is the fit between the drawn walls. `street` is not moved, except what is drawn against the building |
 | `upright` | `[[x0,y0,x1,y1], ...]` parts of such a floor that are drawn straight from above and stay where they are. A fifth value `[sx, sy, dx, dy]` gives the part a place of its own in 1F's picture: x * sx + dx, y * sy + dy (Labs' Basement tunnel, drawn at 1F's scale and not at the Basement's) |
-| `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.5 m up and wipes its picture off the floor; it wears the plaster and light of the walls beside it. A gap without a strip has none | Seen from above they are dark, as drawn, and so are plain archways (`arch`).
+| `headers` | `[x0,y0,x1,y1]` beams over open archways: on some maps (Villa, Fortress) the art fills such a gap between two wall ends with an even grey or brown strip. The build puts a beam 2.2 m up and wipes its picture off the floor; it wears the plaster and light of the walls beside it. A gap without a strip has none | Seen from above they are dark, as drawn, and so are plain archways (`arch`).
 | `arch` | `[[x, y], ...]` openings from `add.doors` that are plain archways (the drawing shows no door sign there): no frame, never boarded up |
 | `fixed` | `[[x, y], ...]` windows the drawing shows as solid wall: nobody gets through, so they are never boarded up |
-| `sash` | `[[x, y, lower, upper edge in metres], ...]` windows that don't run from 1.0 to 2.5 m, x, y as drawn. On floors seen at an angle the painted wall face shows it (Kafe's White stairs: one tall window past the floor, as a part on 2F and one on 3F) |
+| `sash` | `[[x, y, lower, upper edge in metres], ...]` windows that don't run from 0.76 to 1.99 m, x, y as drawn. On floors seen at an angle the painted wall face shows it (Kafe's White stairs: one tall window past the floor, as a part on 2F and one on 3F) |
 | `low` | `[x,y,height]` openings lower than a door, at the doorway nearest to the point: the see-through fireplace on Kafe's 2F. No door frame, and the wall goes on above |
 | `drones` | `[x,y,degrees it faces]` mouth of a drone tunnel by hand, on the face of a wall that is only a path, or where the symbol is not found |
 | `hang` | `[kind,x,y,deg]` a camera (`cam`), extinguisher (`fe`) or gas pipe (`gp`) where the picture itself shows it: its foot on the wall and the way it faces. Takes the place of the drawing's mark within 2 m, which only stands near it |
@@ -194,6 +197,18 @@ On floors seen at an angle the sides of boxes, cabinets, counters, shelves, crat
 Treads and landings wear the picture of the stairs and take the colour of their sides from it (`"color"` sets another).
 A stair outside 1F's floor picture wears the street's. Flights that climb less than 0.7 m get no handrail; `"rail"` true or
 false decides otherwise, and `"plain": true` leaves the treads in the plain `color` (Labs' outdoor stair, whose picture is black). An `arc` gets stone sides, a wooden rail and posts, and shows its `color` on the treads too (a carpet). `color` is `[r,g,b]` here, not `"#rrggbb"`.
+
+
+## props/exact/<map id>.json: measured walls and openings
+
+Bullet marks in recorded matches lie on the true faces of walls, frames and sills, and feet show the lanes through the doors.
+Per floor, in the model's metres: `faces` `[nx, ny, d, from, to]` (a wall face n . p = d), `doors` `[x, y, degrees, width, (head)]`,
+`windows` `[x, y, degrees, width, (sill, head)]`, `thin` and `thick` (usual walls). `exact.py` moves every face of the drawn walls to
+its true place: to the measured one, else in line with one, else to the other side of its wall, else to the usual thickness. An
+opening takes the thickness of the wall it is in, a gap beside a door that is narrower than drawn is closed with wall, and folds where two faces cross
+are cut. No object is added or removed; furniture that stood against a wall follows it, and so do cameras, extinguishers and pipes. Where a part of the
+floor above lies lower (`split`), the walls below are cut at its edge and end lower there (`lowered`). `DRAWN=1 python3 build_model.py ...` builds the walls as drawn, for comparison and
+for measuring again. The files hold no names and nothing of the matches but these numbers. `props/ground` (heights of the land) was measured in the same way.
 
 ## Reading the art
 
