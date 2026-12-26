@@ -107,3 +107,4 @@ the fronts of furniture, roofs nobody can reach and the far scenery.
 - Villa 1F (899,1112): a wall of the lower part stands slightly askew in the same wall of the upper part (a faint fold by "Living")
 - Kafe 2F and 3F: the west outer wall comes out .13 m thick over 10 m, thinner than the other outer walls
 - Bank's Basement columns (three): radius taken from the lobby's columns above them, nobody ever shot at them
+- Lair 1F, dark corridor (1375-1415,1160-1455): walked on in many matches up to y 1390, so its floor is right; what closes its south end (1377-1430,1455-1470) is unknown, built open

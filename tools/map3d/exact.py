@@ -1346,6 +1346,35 @@ def flights(stairs, rows):
     return n
 
 
+def faced(floors):
+    """A wall's side that has none of its storey's floor in front of it and lies outside everything its walls enclose is a facade: it wears that and not the
+    look of a room (where a wide strip of dark paint or the storey above hid from the drawing that this is outdoors). floors: a storey's parts."""
+    union = lambda keys: unary_union([Polygon(p[0]).buffer(0) for fl in floors for key in keys for p in fl.get(key) or [] if len(p[0]) > 3])
+    body, slab, n = union(('walls', 'soft', 'windows', 'doors')), union(('slab', 'softfloor')), 0
+    shell = body.buffer(.05)
+    shell = unary_union([Polygon(g.exterior) for g in getattr(shell, 'geoms', [shell])] + [slab])
+    for fl in floors:
+        at = (fl.get('skin') or {}).get('at') or {}
+        for key in ('walls', 'soft'):
+            for i, looks in enumerate((fl.get('out') or {}).get(key) or []):
+                for j, look in enumerate(looks):
+                    ring = np.array(fl[key][i][j], float)
+                    turn = (1 if shapely.LinearRing(ring).is_ccw else -1) * (1 if j == 0 else -1)
+                    for k, was in enumerate(look):
+                        a, b = ring[k], ring[(k + 1) % len(ring)]
+                        L = np.hypot(*(b - a))
+                        if was == '1' or L < .3:
+                            continue
+                        o = np.array([(b - a)[1], -(b - a)[0]]) / L * turn
+                        if any(shell.contains(Point(*(a + (b - a) * f + o * q))) for f in (.1, .3, .5, .7, .9) for q in (.12, .5)):
+                            continue
+                        looks[j] = looks[j][:k] + '1' + looks[j][k + 1:]
+                        if at.get(key) and at[key][i] and at[key][i][j]:
+                            at[key][i][j][k] = -1
+                        n += 1
+    return n
+
+
 def lowered(fl, above):
     """Walls under a part of the floor above that lies lower ("split") end there: they are cut at its edge, and the viewer builds that piece less high.
     above: [[outline, how much lower], ...] in metres."""

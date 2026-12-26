@@ -2098,6 +2098,9 @@ def main(work, mid, svg=None, hd=False):
                 blocks = region(g['plug']).buffer(-.36, join_style=2).buffer(.38, join_style=2)
                 now = unary_union([region(g.get(key, [])) for key in ('walls', 'soft', 'windows', 'doors')])
                 g['plug'] = poly_rings((now | blocks) - region(g.get('slab', [])))
+        turned = exact.faced((fl, *fl.get('parts', []))) if fl['n'] >= 1 and fl.get('out') else 0
+        if turned:
+            print(f"{folder} floor {fl['n']}: {turned} outer sides given the facade's finish")
     row = (real or {}).get('street') if model.get('street') else None      # the surroundings lie a little off as painted
     field, eye = row and stray.Stray(row['drift'], row.get('seam', 4), stray.still(model), model['ground']['far']['rect']), model['ground'].get('camera')
     if row:

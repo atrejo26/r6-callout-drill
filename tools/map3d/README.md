@@ -216,6 +216,7 @@ for measuring again. The files hold no names and nothing of the matches but thes
 No wall comes out thinner than 0.13 m: if both its sides end up closer than that, the less certain one went in line with a face of something else and follows the other side at the usual thickness.
 What ended at a wall in the drawing ends at it still: breakable walls, beams and wall ends go on to a wall that was moved back or made thinner, and a slit
 beside an opening is filled with wall (`reach`). Skins and spurs thinner than 12 mm are taken off (`shave`).
+A wall's side with none of its storey's floor before it, outside everything the walls enclose, wears the facade's finish and not a room's (`faced`).
 Marks at the same depth over a short stretch may lie on something that hangs on the wall: the wall is the plane that gets marks along most of its length.
 
 How to measure: a player's middle never comes nearer than 0.29 m to a wall or to an object's side. A real wall is therefore an empty band as wide
